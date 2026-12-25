@@ -35,6 +35,7 @@ from franki.timing import TurnTiming, current
 from franki.transcription import TranscriptionWorker
 from franki.web_http import Network, Unavailable
 from franki.web_mcp import Research
+from franki.web_sources import weather_location
 
 MAX_SECONDS = 30
 MAX_BYTES = RATE * 2 * MAX_SECONDS
@@ -572,6 +573,21 @@ class Receiver:
                     return web.json_response({"error": str(error)}, status=400)
             return web.json_response(self.settings.research.public())
 
+        async def lookup_weather(request):
+            try:
+                body = await request.json()
+                if not isinstance(body, dict):
+                    raise Unavailable("Enter a ZIP code.")
+                if not self.audit.record("admin", "weather_location", status="started"):
+                    return web.json_response({"error": "Security log unavailable."}, status=503)
+                return web.json_response(await weather_location(Network(), body.get("zip_code")))
+            except Unavailable as error:
+                return web.json_response({"error": str(error)}, status=400)
+            except Exception:  # noqa: BLE001 - No upstream errors or submitted ZIP in logs.
+                return web.json_response(
+                    {"error": "NWS lookup failed. Try again or enter coordinates."}, status=503
+                )
+
         async def research_test(request):
             try:
                 body = await request.json()
@@ -778,6 +794,7 @@ class Receiver:
         app.router.add_get("/web-settings", research_settings)
         app.router.add_post("/web-settings", research_settings)
         app.router.add_post("/web-test", research_test)
+        app.router.add_post("/web-weather-location", lookup_weather)
         app.router.add_get("/mcp-settings", mcp_settings)
         app.router.add_post("/mcp-settings", mcp_settings)
         app.router.add_post("/tool-policy", tool_policy)

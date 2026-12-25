@@ -1,14 +1,41 @@
 """Adapters for public knowledge, configured feeds, documentation and general search."""
 
+import asyncio
 import re
 from datetime import UTC, datetime
 from html.parser import HTMLParser
-from urllib.parse import quote, urljoin
+from time import monotonic
+from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 from defusedxml import ElementTree
 
 from franki.web_http import Unavailable
 from franki.web_settings import page_url
+
+
+async def weather_location(network, zip_code):
+    """Resolve a ZIP once at the administrator's request, using only the NWS."""
+    if not isinstance(zip_code, str) or not re.fullmatch("[0-9]{5}", zip_code):
+        raise Unavailable("Enter a five-digit US ZIP code.")
+    page = await network.public(
+        "https://forecast.weather.gov/zipcity.php",
+        params={"inputstring": zip_code},
+        hosts={"forecast.weather.gov"},
+    )
+    fields = parse_qs(urlsplit(page.url).query)
+    try:
+        lat, lon = float(fields["lat"][0]), float(fields["lon"][0])
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError
+    except (KeyError, ValueError):
+        raise Unavailable(
+            "No NWS location found. Check the ZIP code or enter coordinates."
+        ) from None
+    return {
+        "latitude": lat,
+        "longitude": lon,
+        "location": ", ".join(fields[k][0][:80] for k in ("CityName", "state") if k in fields),
+    }
 
 
 def clean(text):
@@ -173,6 +200,46 @@ async def wikidata_item(get, identifier):
     ]
 
 
+# The arXiv API permits one concurrent request and one request every three
+# seconds. Share this limit across foreground, background and connection tests.
+_arxiv_lock = asyncio.Lock()
+_arxiv_next = 0.0
+
+
+async def arxiv_search(network, source, query, limit, timeout):
+    global _arxiv_next
+    params = {"search_query": "all:" + query, "max_results": limit}
+    if re.search(r"\b(latest|recent|new)\b", query, re.IGNORECASE):
+        params.update(sortBy="submittedDate", sortOrder="descending")
+    async with _arxiv_lock:
+        await asyncio.sleep(max(0, _arxiv_next - monotonic()))
+        _arxiv_next = monotonic() + 3
+        doc = await network.public(
+            "https://export.arxiv.org/api/query",
+            hosts=source.hosts(),
+            params=params,
+            fmt="feed",
+            timeout=timeout,
+        )
+    root = ElementTree.fromstring(doc.text, forbid_dtd=True)
+    items = []
+    for node in root.findall("{*}entry")[:limit]:
+        url = node.findtext("{*}id", "").replace("http://arxiv.org/", "https://arxiv.org/")
+        if not url.startswith("https://arxiv.org/abs/"):
+            raise Unavailable("arXiv could not complete this search.")
+        items.append(
+            result(
+                node.findtext("{*}title", ""),
+                url,
+                node.findtext("{*}summary"),
+                node.findtext("{*}published"),
+                authors=[x.text[:100] for x in node.findall("{*}author/{*}name")[:6] if x.text],
+                content="arXiv preprint abstract, peer review not established",
+            )
+        )
+    return items
+
+
 async def direct(network, source, query, limit, timeout):
     kind = source.kind
 
@@ -187,6 +254,7 @@ async def direct(network, source, query, limit, timeout):
             source.url,
             hosts=source.hosts(),
             fmt="feed" if kind == "feed" else "page",
+            exact=source.page_only,
             timeout=timeout,
         )
         if kind == "feed":
@@ -237,6 +305,36 @@ async def direct(network, source, query, limit, timeout):
             )
             for x in data["search"][:limit]
         ]
+    if kind == "arxiv":
+        return await arxiv_search(network, source, query, limit, timeout)
+    if kind == "openalex":
+        data = await get(
+            "https://api.openalex.org/works",
+            search=query,
+            per_page=limit,
+            select="id,title,doi,publication_date,authorships,cited_by_count",
+        )
+        items = []
+        for work in data["results"][:limit]:
+            if not work.get("title"):
+                continue
+            authors = [
+                a["author"]["display_name"][:100]
+                for a in work.get("authorships", [])[:6]
+                if a.get("author", {}).get("display_name")
+            ]
+            items.append(
+                result(
+                    work["title"],
+                    work["id"],
+                    published=work.get("publication_date"),
+                    authors=authors,
+                    doi=work.get("doi"),
+                    citations=work.get("cited_by_count"),
+                    content="OpenAlex bibliographic metadata only",
+                )
+            )
+        return items
     if kind == "crossref":
         params = {"query.bibliographic": query, "rows": limit}
         if re.search(r"\b(latest|recent|new)\b", query, re.IGNORECASE):

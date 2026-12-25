@@ -1039,11 +1039,52 @@ function addWebResource(resource) {
     Object.assign(priority,{required:true,min:1,max:99,value:resource.priority ?? 1});
     input('topics','Matching topics, comma separated','list');
     input('domains','Additional permitted domains, comma separated','list');
+    if (kind === 'docs') input('page_only','Only this page (no redirects or additional domains)','checkbox');
     if (kind === 'weather') {
-      for (const key of ['latitude','longitude']) {
-        const coord = input(key,'Location '+key,'number');
-        Object.assign(coord,{step:'any',required:true});
+      const zip = input('zip_code','US ZIP code (optional)');
+      Object.assign(zip,{inputMode:'numeric',pattern:'[0-9]{5}',maxLength:5});
+      const lookup = document.createElement('button');
+      lookup.type = 'button';
+      lookup.textContent = 'Look up ZIP with NWS';
+      const location = document.createElement('p');
+      location.className = 'hint';
+      location.setAttribute('role','status');
+      location.textContent = 'Look up a ZIP code to fill in coordinates, or enter coordinates manually. Only the ZIP is sent for lookup.';
+      row.append(lookup,location);
+      const lat = input('latitude','Latitude','number');
+      const lon = input('longitude','Longitude','number');
+      for (const control of [lat,lon]) {
+        const max = control === lat ? 90 : 180;
+        Object.assign(control,{step:'any',required:true,min:-max,max});
+        control.oninput = () => {
+          zip.value = '';
+          zip.setCustomValidity('');
+          location.textContent = 'Using manually entered coordinates.';
+        };
       }
+      zip.oninput = () => {
+        zip.setCustomValidity(zip.value ? 'Look up this ZIP before saving.' : '');
+        location.textContent = zip.value ? 'Look up the new ZIP to update coordinates.' : 'Using the coordinates below.';
+      };
+      lookup.onclick = async () => {
+        const code = zip.value;
+        if (!/^[0-9]{5}$/.test(code)) {
+          location.textContent = 'Enter a five-digit US ZIP code.';
+          return;
+        }
+        lookup.disabled = true;
+        location.textContent = 'Checking with the National Weather Service…';
+        try {
+          const result = await policyRequest('/web-weather-location',{zip_code:code});
+          if (code !== zip.value) return;
+          lat.value = result.latitude;
+          lon.value = result.longitude;
+          zip.setCustomValidity('');
+          location.textContent = (result.location || code)+' · Save web settings to use these coordinates.';
+          row.oninput();
+        } catch (error) { location.textContent = error.message; }
+        finally { lookup.disabled = false; }
+      };
     }
   } else {
     if (kind === 'searxng') input('engines','Reviewed engine names, comma separated','list').required = true;

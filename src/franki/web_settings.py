@@ -16,6 +16,8 @@ HOSTS = {
     "wikidata": {"www.wikidata.org"},
     "weather": {"api.weather.gov"},
     "crossref": {"api.crossref.org"},
+    "openalex": {"api.openalex.org", "openalex.org"},
+    "arxiv": {"export.arxiv.org", "arxiv.org"},
 }
 
 
@@ -53,6 +55,8 @@ class Resource(StrictModel):
         "wikidata",
         "weather",
         "crossref",
+        "openalex",
+        "arxiv",
         "feed",
         "docs",
         "searxng",
@@ -66,8 +70,10 @@ class Resource(StrictModel):
     topics: list[str] = Field(default_factory=list, max_length=24)
     domains: list[str] = Field(default_factory=list, max_length=24)
     url: str = ""
+    page_only: bool = False
     engines: list[str] = Field(default_factory=list, max_length=24)
     language: str = Field(default="en", pattern=r"^[a-z]{2}(-[A-Za-z]{2})?$")
+    zip_code: str = Field(default="", pattern=r"^([0-9]{5})?$")
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
     token: str = Field(default="", repr=False, pattern=r"^[!-~]*$")
@@ -82,6 +88,10 @@ class Resource(StrictModel):
 
     @model_validator(mode="after")
     def validate_resource(self):
+        if self.page_only and (self.kind != "docs" or self.domains):
+            raise ValueError(
+                "Single-page access requires a documentation URL without additional domains."
+            )
         if self.kind in SERVICES:
             validate_url(self.url, bearer=bool(self.token))
         elif self.kind in ("feed", "docs"):
@@ -105,7 +115,7 @@ class Resource(StrictModel):
 
     def hosts(self):
         hosts = HOSTS.get(self.kind, set()) | set(self.domains)
-        if self.kind in ("feed", "docs"):
+        if self.kind in ("feed", "docs") and not self.page_only:
             hosts.add(page_url(self.url).host)
         return hosts
 

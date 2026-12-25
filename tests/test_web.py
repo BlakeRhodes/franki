@@ -511,3 +511,94 @@ async def test_web_archive_local_visibility_and_provider_filter(tmp_path):
                 assert bool(reply["result"]["matches"]) is share
     finally:
         store.close()
+
+
+async def test_openalex_and_arxiv_lookup():
+    net = AsyncMock()
+    manager = Research(
+        WebSettings(
+            mode="direct",
+            resources=[
+                {"name": "Crossref", "kind": "crossref", "enabled": True, "priority": 3},
+                {"name": "OpenAlex", "kind": "openalex", "enabled": True},
+                {"name": "arXiv", "kind": "arxiv", "enabled": True},
+            ],
+        ),
+        net,
+    )
+    net.public.return_value = document(
+        {
+            "results": [
+                {
+                    "title": "First article",
+                    "id": "https://openalex.org/W1",
+                    "authorships": [{"author": {"display_name": "Researcher"}}],
+                    "cited_by_count": 3,
+                }
+            ]
+        }
+    )
+    data = await manager.search("OpenAlex papers")
+    assert data["results"][0]["authors"] == ["Researcher"]
+    assert data["results"][0]["citations"] == 3
+    assert net.public.await_args.args[0] == "https://api.openalex.org/works"
+    net.public.return_value = Document(
+        URL,
+        """<feed xmlns="http://www.w3.org/2005/Atom">
+        <entry><id>http://arxiv.org/abs/1234.56789</id><title>A preprint</title>
+        <author><name>Author</name></author><summary>Example</summary></entry></feed>""",
+        "application/atom+xml",
+    )
+    data = await manager.search("arxiv papers")
+    assert data["results"][0]["authors"] == ["Author"]
+    assert data["results"][0]["url"] == "https://arxiv.org/abs/1234.56789"
+    assert net.public.await_args.kwargs["fmt"] == "feed"
+
+
+async def test_single_document_grant(monkeypatch):
+    monkeypatch.setattr(web_http, "resolve", AsyncMock(return_value="8.8.8.8"))
+    net = Network()
+    net._request = AsyncMock(return_value=Document(URL, "Official manual", "text/plain"))
+    manager = Research(
+        WebSettings(
+            mode="direct",
+            resources=[Resource(name="Manual", kind="docs", url=URL, page_only=True, enabled=True)],
+        ),
+        net,
+    )
+    assert (await manager.search("topic", source="Manual"))["results"][0][
+        "snippet"
+    ] == "Official manual"
+    assert (await manager.read(URL))["text"] == "Official manual"
+    for other in (URL + "?x=y", URL + "2", "https://example.org/other"):
+        with pytest.raises(Unavailable):
+            await manager.read(other)
+    net._request.return_value = "/other"
+    with pytest.raises(Unavailable):
+        await manager.read(URL)
+    assert net._request.await_count == 3
+
+
+async def test_weather_location_uses_only_nws_and_preserves_leading_zero():
+    from franki.web_sources import weather_location
+
+    net = AsyncMock()
+    net.public.return_value = Document(
+        "https://forecast.weather.gov/MapClick.php?CityName=Example&state=MA&lat=42.0&lon=-71.2",
+        "",
+        "text/html",
+    )
+    assert await weather_location(net, "01234") == {
+        "latitude": 42.0,
+        "longitude": -71.2,
+        "location": "Example, MA",
+    }
+    assert net.public.await_args.kwargs["params"] == {"inputstring": "01234"}
+    assert net.public.await_args.kwargs["hosts"] == {"forecast.weather.gov"}
+    for code in (1234, "1234", "123456", "1234x", None):
+        with pytest.raises(Unavailable):
+            await weather_location(net, code)
+    net.public.assert_awaited_once()
+    net.public.return_value = Document("https://forecast.weather.gov/zipcity.php", "", "text/html")
+    with pytest.raises(Unavailable, match="No NWS location"):
+        await weather_location(net, "00000")

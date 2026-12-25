@@ -14,7 +14,9 @@ from franki.web_sources import Page, direct, general, timestamp
 
 TOPICS = {
     "weather": "weather forecast temperature rain snow alerts storm",
-    "crossref": "paper papers research study studies scholarly journal doi literature",
+    "crossref": "crossref paper papers research study studies scholarly journal doi literature",
+    "openalex": "openalex",
+    "arxiv": "arxiv preprint preprints",
     "wikidata": "entity entities wikidata",
     "wikipedia": "wikipedia encyclopedia biography",
 }
@@ -72,6 +74,7 @@ class Research:
         self.hosts = (
             None if config.mode != "direct" else set().union(*(r.hosts() for r in self.direct))
         )
+        self.exact = {str(page_url(r.url)) for r in self.direct if r.page_only}
         self.attempted = set()
 
     def sources(self):
@@ -181,7 +184,10 @@ class Research:
             page, url = await self.render(url)
             method = self.renderer.kind
         else:
-            doc = await self.net.public(url, hosts=self.hosts, timeout=cfg.read_timeout)
+            exact = self.hosts is not None and str(page_url(url)) in self.exact
+            doc = await self.net.public(
+                url, hosts=self.hosts, timeout=cfg.read_timeout, exact=exact
+            )
             url = doc.url
             html = doc.mime in {"text/html", "application/xhtml+xml"}
             page = Page(doc.text, url, not html)
@@ -195,7 +201,7 @@ class Research:
                         method = "extractor"
                 except Exception:  # noqa: BLE001 - An optional service cannot disable basic reading.
                     event("Extraction failed, using basic reader", "WARN")
-            if html and len(page.text) < 120 and self.renderer:
+            if html and len(page.text) < 120 and self.renderer and not exact:
                 event("Short page, trying browser")
                 try:
                     rendered, final = await self.render(url)
@@ -210,7 +216,9 @@ class Research:
         links = [
             link
             for link in page.links
-            if self.hosts is None or page_url(link["url"]).host in self.hosts
+            if self.hosts is None
+            or link["url"] in self.exact
+            or page_url(link["url"]).host in self.hosts
         ][:16]
         end = offset + 8000
         event(f"{method} links={len(links)}")

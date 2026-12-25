@@ -70,13 +70,13 @@ class Network:
     def __init__(self, current=lambda: True):
         self.current = current
 
-    async def public(self, url, *, hosts=None, params=None, fmt="page", timeout=10):
+    async def public(self, url, *, hosts=None, params=None, fmt="page", timeout=10, exact=False):
         async with asyncio.timeout(timeout):
             target = page_url(url)
             if params:
                 target = target.copy_merge_params(params)
             for _ in range(5):
-                if hosts is not None and target.host not in hosts:
+                if not exact and hosts is not None and target.host not in hosts:
                     raise Unavailable("Destination outside approved domains.")
                 # Connect to the validated IP, keeping the original HTTP host and TLS name.
                 ip = await resolve(target)
@@ -90,6 +90,8 @@ class Network:
                 if isinstance(response, Document):
                     response.url = str(target)
                     return response
+                if exact:
+                    raise Unavailable("Single-page sources must use the final URL.")
                 target = page_url(str(target.join(response)))
             raise Unavailable("Too many redirects.")
 

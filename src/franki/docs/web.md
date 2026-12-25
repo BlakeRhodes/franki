@@ -21,10 +21,14 @@ Lower priority numbers run first, then list order. Enter comma-separated topic w
 | --- | --- |
 | Wikipedia | English article search and excerpts. General reference fallback for questions without a more specific match. |
 | Wikidata | Entity IDs, names, descriptions and links. Search by QID to read selected statements including relationships, ownership and dates. |
-| US National Weather Service | Set latitude and longitude for one US location. Franki sends coordinates to the NWS for forecasts, nearby station observations or active alerts. Name the source for the area it covers. Other places need separate entries. A failed weather lookup returns an error rather than silently sending location-related questions to general search. |
+| US National Weather Service | Enter a five-digit ZIP, choose **Look up ZIP with NWS**, check the returned location and save. Or edit the coordinates manually. Only the lookup sends the ZIP to forecast.weather.gov. Franki sends coordinates to the NWS for forecasts, nearby station observations or active alerts. Name the source for the area it covers. Other places need separate entries. A failed weather lookup returns an error rather than silently sending location-related questions to general search. |
 | Crossref literature | Publication metadata, DOIs, authors and available abstracts. An abstract alone cannot verify a full paper. |
+| OpenAlex | Find publications, publication dates, authors, DOI and citation counts. [Keyless use](https://developers.openalex.org/guides/authentication) shares a limited free budget per public IP address. |
+| arXiv | Search preprints, authors and abstracts. A preprint may lack peer review. Franki spaces API searches at least three seconds apart in accordance with the [arXiv usage policy](https://info.arxiv.org/help/api/tou.html). |
 | RSS or Atom feed | Recent entries from the configured feed. Franki ranks up to 100 entries locally. |
 | Documentation page | Text and links on the configured page. Franki can follow links to read further. This does not crawl a whole site. |
+
+For documentation on a shared host, check **Only this page** and supply the final URL. In direct-only mode this grants that page without granting the entire host. Other enabled sources can separately grant the host. Single-page entries cannot follow redirects.
 
 For a feed or manual, set topics such as “astronomy, space news” or “Python, asyncio”. Only enable endpoints you trust. Check source timestamps, especially for weather observations and alerts. Use official warnings directly for safety decisions.
 
