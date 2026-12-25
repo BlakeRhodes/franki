@@ -33,6 +33,10 @@ function timingView(timing) {
   if (!full) summary += ' This attempt used an existing recording or transcript; a full recording-to-audio time is unavailable.';
   if (metadata.whisper_cold_start) summary += ' First-use Whisper loading is included.';
   if (metadata.piper_cold_start) summary += ' First-use Piper loading is included.';
+  if (Number.isInteger(metadata.history_turns)) {
+    const count = metadata.history_turns;
+    summary += ' Context includes ' + count + (count === 1 ? ' prior exchange.' : ' prior exchanges.');
+  }
   summary += ' Substeps are included in their parent stages; do not add every row together. Audio acknowledgement approximates playback start.';
   const labels = {
     transcription_queue:'Transcription queue wait', transcription:'Transcription',
@@ -149,6 +153,14 @@ function filterEntries(entries, source, level, search) {
 
 function selectTab(selected) {
   if (selected.id === 'tab-debug') requestAnimationFrame(fitLog);
+  if (selected.id === 'tab-memory') loadMemory();
+  else if (!field('panel-memory').hidden) {
+    ++memoryVersion;
+    field('memory-search').reset();
+    field('memory-results').replaceChildren();
+    field('memory-status').textContent = '';
+    field('memory-previous').onclick = field('memory-next').onclick = null;
+  }
   if (selected.id !== 'tab-echo') {
     if (key.dataset.saved) key.value = '';
     delete key.dataset.saved;
@@ -268,6 +280,105 @@ function renderSecurity(data) {
     (data.used_bytes / 1048576).toFixed(1) + ' / ' + data.retention.storage_mib + ' MiB',
     ...queues
   ].join(' · ');
+}
+
+let memoryVersion = 0;
+
+function memoryLine(tag, text, className = '') {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+function memoryEntry(match) {
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  const kind = match.kind === 'note' ? 'Saved note' : 'Conversation';
+  const when = stamp => new Date(stamp * 1000).toLocaleString();
+  summary.append(
+    memoryLine('span', match.topic, 'memory-title'),
+    memoryLine('span', kind + ' · ' + when(match.created_at), 'memory-meta'),
+    memoryLine('span', match.excerpt, 'memory-excerpt')
+  );
+  const body = document.createElement('div');
+  details.append(summary, body);
+  async function showEntry(id, focus = false) {
+    const pending = memoryLine('p', 'Loading entry…', 'hint');
+    body.replaceChildren(pending);
+    try {
+      const entry = await policyRequest('/memory/read', {id});
+      if (!pending.isConnected) return;
+      if (!entry.found) {
+        pending.textContent = 'This entry is no longer available.';
+        return;
+      }
+      body.replaceChildren();
+      if (entry.id !== match.id) {
+        const back = memoryLine('button', '← Back to match', 'memory-jump');
+        back.onclick = () => showEntry(match.id, true);
+        body.append(back);
+      }
+      for (const turn of [...(entry.before || []), entry, ...(entry.after || [])]) {
+        const current = turn.id === entry.id;
+        const block = document.createElement('div');
+        block.className = current ? 'memory-turn selected' : 'memory-turn';
+        const stamp = when(turn.created_at);
+        if (current) {
+          block.tabIndex = -1;
+          block.append(memoryLine('div', kind + ' · ' + stamp, 'memory-meta'));
+        } else {
+          const jump = memoryLine('button', 'Open exchange · ' + stamp, 'memory-jump');
+          jump.onclick = () => showEntry(turn.id, true);
+          block.append(jump);
+        }
+        block.append(memoryLine('div', turn.content + (turn.truncated ? '…' : ''), 'memory-text'));
+        body.append(block);
+      }
+      if (focus) body.querySelector('.selected').focus();
+    } catch (error) { pending.textContent = error.message; }
+  }
+  details.ontoggle = () => {
+    if (details.open) return showEntry(match.id);
+    body.replaceChildren();
+  };
+  return details;
+}
+
+async function loadMemory(offset = 0, filters = null) {
+  const version = ++memoryVersion;
+  const results = field('memory-results');
+  const status = field('memory-status');
+  const previous = field('memory-previous');
+  const next = field('memory-next');
+  const search = filters || {
+    query:field('memory-query').value.trim(),
+    kind:field('memory-kind').value || null,
+    day:field('memory-day').value || null,
+  };
+  previous.disabled = next.disabled = true;
+  results.replaceChildren();
+  status.textContent = 'Searching…';
+  try {
+    const page = await policyRequest('/memory/search', {...search, offset});
+    if (version !== memoryVersion) return;
+    results.replaceChildren(...page.matches.map(memoryEntry));
+    const filtered = search.query || search.day || search.kind;
+    if (!page.matches.length) {
+      status.textContent = filtered ? 'No matches. Try a broader search.' : 'No entries yet.';
+    } else if (page.matches.length === 1 && !offset) {
+      status.textContent = filtered ? '1 match' : '1 recent entry';
+    } else {
+      const range = (offset + 1) + '–' + (offset + page.matches.length);
+      status.textContent = (filtered ? 'Matches ' : 'Recent entries ') + range;
+    }
+    previous.disabled = page.previous_offset === null;
+    next.disabled = page.next_offset === null;
+    previous.onclick = () => loadMemory(page.previous_offset, search);
+    next.onclick = () => loadMemory(page.next_offset, search);
+  } catch (error) {
+    if (version === memoryVersion) status.textContent = error.message;
+  }
 }
 
 async function loadDebugLog(offset, manual = false) {
@@ -602,6 +713,12 @@ field('retention').onsubmit = async event => {
   } catch (error) { field('retention-status').textContent = error.message; }
   finally { field('save-retention').disabled = false; }
 };
+
+field('memory-search').onsubmit = event => {
+  event.preventDefault();
+  loadMemory();
+};
+field('memory-kind').onchange = () => loadMemory();
 
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 tabs.forEach((tab, index) => {

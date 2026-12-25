@@ -1,13 +1,17 @@
 import json
+from datetime import datetime
+from unittest.mock import AsyncMock
 
 import httpx
+import pytest
 from openai import AsyncOpenAI
 
 from franki.conversation import Conversations
 from franki.mcp_tools import MCPRegistry
 from franki.memory import TOPIC_TIMEOUT, MemoryStore
-from franki.responses import ResponseClient, ResponseWorker
+from franki.responses import ResponseClient, ResponseError, ResponseWorker, instructions
 from franki.settings import ResponseSettings, Settings
+from franki.timing import TurnTiming
 
 
 def response_output(output):
@@ -45,6 +49,60 @@ def mock_openai(monkeypatch, handle):
         lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handle), **kwargs),
     )
     monkeypatch.setattr(responses, "AsyncOpenAI", factory)
+
+
+async def test_instructions_describe_only_tools_available_on_this_turn(tmp_path):
+    from test_responses import config_body
+
+    settings = Settings(tmp_path)
+    settings.save_tool_policy({"computer_enabled": False})
+    settings.save_response(config_body(share_memory=False))
+    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as tools:
+        prompt = instructions(settings.response, tools)
+        assert not any(server == "computer" for server, _, _ in tools.routes.values())
+        assert "memory__remember_memory" in prompt
+        assert "docs__lookup" in prompt
+        assert "memory__search_memory" not in prompt
+        assert "memory__read_memory" not in prompt
+        assert "computer__" not in prompt
+    settings.save_response(config_body(share_memory=True))
+    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as tools:
+        prompt = instructions(settings.response, tools)
+        assert "memory__read_memory" in prompt and "memory__search_memory" in prompt
+        assert "memory__forget_memory" not in prompt  # No live confirmation channel.
+    assert "memory__" not in instructions(settings.response)
+
+
+async def test_no_provider_archives_transcripts_immediately_without_inventing_a_topic(tmp_path):
+    from test_responses import transcript
+
+    store = MemoryStore(tmp_path / "memory.sqlite3")
+    client = AsyncMock()
+    worker = ResponseWorker(
+        tmp_path, Settings(tmp_path), client, conversations=Conversations(store)
+    )
+    try:
+        first = transcript(tmp_path, "question.wav", "Which bus goes north?")
+        await worker.start()
+        await worker.queue.join()
+        second = transcript(tmp_path, "another.wav", "How long to boil eggs?")
+        worker.enqueue(second)
+        await worker.queue.join()
+        assert worker.result(first)["status"] == "not_configured"
+        client.generate.assert_not_called()
+        client.choose_topic.assert_not_called()
+        assert not store.active_topics()
+        assert len(store.search("")["matches"]) == 2
+        (match,) = store.search("north")["matches"]
+        assert match["created_at"] == first.stat().st_mtime
+        entry = store.read(match["id"], context=2)
+        assert entry["content"] == "User: Which bus goes north?"
+        assert "before" not in entry and "after" not in entry
+        store.import_recordings(first.parent)
+        assert len(store.search("")["matches"]) == 2
+    finally:
+        await worker.close()
+        store.close()
 
 
 async def test_openai_tool_roundtrip_executes_real_mcp_and_preserves_only_final_reply(
@@ -276,6 +334,7 @@ async def test_voice_response_worker_topic_context_expiry_and_long_term_tool(tmp
     worker.enqueue(second)
     await worker.queue.join()
     assert len(model.histories[1]) == 2
+    assert TurnTiming.read(second)["metadata"]["history_turns"] == 1
     clock.now += TOPIC_TIMEOUT
     model.selected = None
     third = transcript(tmp_path, "third.wav", "What tea do I prefer?")
@@ -283,6 +342,7 @@ async def test_voice_response_worker_topic_context_expiry_and_long_term_tool(tmp
     await worker.queue.join()
     await worker.close()
     assert model.histories[2] == []
+    assert TurnTiming.read(third)["metadata"]["history_turns"] == 0
     assert worker.result(third)["status"] == "completed"
     assert worker.result(third)["topic"]["id"] != worker.result(first)["topic"]["id"]
     assert len(spoken) == 3
@@ -292,3 +352,81 @@ async def test_voice_response_worker_topic_context_expiry_and_long_term_tool(tmp
     assert "test-private-field" not in worker.sidecar(first).read_text()
     assert len(store.search("")["matches"]) == 4  # Three turns and one durable note.
     store.close()
+
+
+async def test_revoking_memory_during_lookup_blocks_next_model_request(tmp_path, monkeypatch):
+    from test_responses import config_body
+
+    settings = Settings(tmp_path)
+    settings.save_response(config_body())
+    count = 0
+
+    def handle(request):
+        nonlocal count
+        count += 1
+        assert count == 1
+        call = {
+            "type": "function_call",
+            "name": "memory__search_memory",
+            "arguments": json.dumps({"query": "tea"}),
+            "id": "fc_1",
+            "call_id": "call_1",
+            "status": "completed",
+        }
+        return httpx.Response(200, json=response_output([call]))
+
+    mock_openai(monkeypatch, handle)
+    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as tools:
+        original = tools.invoke
+
+        async def revoke(*args):
+            output = await original(*args)
+            assert output.status == "success"
+            settings.save_response(config_body(share_memory=False))
+            return output
+
+        monkeypatch.setattr(tools, "invoke", revoke)
+        with pytest.raises(ResponseError, match="Privacy settings changed"):
+            await ResponseClient().generate("Which tea?", settings.response, toolbox=tools)
+    assert count == 1
+
+
+async def test_retry_updates_archive_once_without_reopening_topic_or_getting_tools(tmp_path):
+    from test_memory import Clock
+    from test_responses import config_body
+
+    from franki.confirmation import VoiceConfirmations
+
+    clock = Clock()
+    clock.now = datetime(2026, 3, 8, 12).timestamp()
+    store = MemoryStore(tmp_path / "memory.sqlite3", clock)
+    settings = Settings(tmp_path)
+    settings.save_response(config_body(share_files=False, share_commands=False))
+    client = AsyncMock()
+    client.generate.return_value = "Revised answer"
+    worker = ResponseWorker(tmp_path, settings, client, conversations=Conversations(store))
+    worker.confirmations = VoiceConfirmations(settings)
+    path = tmp_path / "repeat.wav"
+    try:
+        topic = store.select_topic(None, "Earlier")
+        store.archive_turn(topic, path.name, "Earlier question", "Original answer")
+        saved = store.search("Original")["matches"][0]
+        clock.now = datetime(2026, 3, 9, 12).timestamp()
+        result = await worker.answer("Earlier question", settings.response, path, {})
+        assert result == "Revised answer"
+        client.generate.assert_awaited_once_with("Earlier question", settings.response)
+        client.choose_topic.assert_not_called()
+        (updated,) = store.search("")["matches"]
+        assert updated["id"] == saved["id"] and updated["created_at"] == saved["created_at"]
+        assert "Revised" in updated["excerpt"]
+        assert store.search("", day="yesterday")["matches"] == [updated]
+        assert not store.search("", day="today")["matches"]
+        assert not store.active_topics()
+        client.generate.return_value = "x" * 65537
+        with pytest.raises(ResponseError, match="too large"):
+            await worker.answer("Earlier question", settings.response, path, {})
+        assert store.search("")["matches"] == [updated]
+        store.sharing_mask = 0
+        assert not store.search("")["matches"]
+    finally:
+        store.close()

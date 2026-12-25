@@ -1,9 +1,13 @@
 import json
+import sqlite3
+from datetime import datetime
 
 import pytest
+from langchain_core.messages.utils import count_tokens_approximately
 
 from franki.conversation import Conversations
-from franki.memory import TOPIC_TIMEOUT, MemoryStore
+from franki.memory import MAX_TOPICS, TOPIC_TIMEOUT, MemoryStore
+from franki.retrieval import HISTORY_TOKENS, HISTORY_TURNS
 from franki.settings import ResponseSettings
 
 
@@ -252,3 +256,167 @@ def test_forget_rejects_empty_id_without_changing_entries(memory, memory_id):
     with pytest.raises(ValueError, match="memory ID"):
         store.forget(memory_id)
     assert store.read(saved["id"])["found"]
+
+
+def test_history_is_bounded_by_pairs_and_tokens_and_archive_keeps_every_turn(memory):
+    store, _ = memory
+    topic = store.select_topic(None, "Long chat")
+    for i in range(HISTORY_TURNS + 3):
+        store.archive_turn(topic, f"{i}.wav", f"Question {i}", f"Answer {i}")
+    store.archive_turn(topic, "failed.wav", "Unanswered transcript", "")
+    history = store.context(topic["id"])
+    assert len(history) == 2 * HISTORY_TURNS
+    assert history[0] == {"role": "user", "content": "Question 3"}
+    assert history[-1]["content"] == f"Answer {HISTORY_TURNS + 2}"
+    store.archive_turn(topic, "huge.wav", "Large", "a" * (HISTORY_TOKENS * 5))
+    store.archive_turn(topic, "new.wav", "Latest", "Here")
+    assert store.context(topic["id"]) == [
+        {"role": "user", "content": "Latest"},
+        {"role": "assistant", "content": "Here"},
+    ]
+    # A previous answer could fit on its own. Never send it without its question.
+    store.archive_turn(topic, "big-question.wav", "x" * (HISTORY_TOKENS * 3), "Short reply")
+    store.archive_turn(topic, "long.wav", "Long", "a" * (HISTORY_TOKENS * 2))
+    history = store.context(topic["id"])
+    assert [m["role"] for m in history] == ["user", "assistant"]
+    assert history[0]["content"] == "Long"
+    assert count_tokens_approximately(history) <= HISTORY_TOKENS
+    archive = store.search("", limit=100)["matches"]
+    assert len(archive) == HISTORY_TURNS + 8
+    assert "Question 0" in archive[-1]["excerpt"]
+    assert store.search("unanswered")["matches"]
+
+
+def test_router_limits_eligible_topics_without_losing_older_exchanges(memory):
+    store, _ = memory
+    for i in range(MAX_TOPICS + 2):
+        topic = store.select_topic(None, f"Subject {i}")
+        store.archive_turn(topic, f"{i}.wav", f"Question {i}", "OK", exposure=0)
+    private = store.select_topic(None, "Restricted")
+    store.archive_turn(private, "hidden.wav", "Confidential", "Hidden", exposure=1)
+    assert store.topic_for_recording("hidden.wav", mask=0) is None
+    candidates = store.active_topics(mask=0)
+    assert len(candidates) == MAX_TOPICS
+    assert candidates[0]["title"] == f"Subject {MAX_TOPICS + 1}"
+    assert candidates[-1]["title"] == "Subject 2"
+    store.sharing_mask = 0
+    assert len(store.search("", limit=100)["matches"]) == MAX_TOPICS + 2
+
+
+def test_nearby_turns_respect_topic_identity_order_privacy_and_forgetting(memory):
+    store, clock = memory
+    topic = store.select_topic(None, "Project")
+    unrelated = store.select_topic(None, "Project")
+    # Use identical timestamps to exercise the stable tie-breaker.
+    for i in range(8):
+        store.archive_turn(
+            unrelated if i == 3 else topic,
+            f"{i}.wav",
+            f"Turn{i}",
+            "ok",
+            exposure=1 if i == 2 else 0,
+        )
+    store.forget(store.search("Turn5")["matches"][0]["id"])
+    hidden = store.search("Turn2")["matches"][0]["id"]
+    store.sharing_mask = 0
+    store.exclude_recording = "7.wav"
+    clock.now += TOPIC_TIMEOUT
+    assert not store.context(topic["id"])
+    anchor = store.search("Turn4")["matches"][0]["id"]
+    entry = store.read(anchor, context=3)
+    assert [m["content"] for m in entry["before"]] == [
+        "User: Turn0\nFranki: ok",
+        "User: Turn1\nFranki: ok",
+    ]
+    assert [m["content"] for m in entry["after"]] == ["User: Turn6\nFranki: ok"]
+    assert "before" not in store.read(anchor)
+    assert store.read(hidden, context=2) == {"found": False}
+    assert store.search("Turn7")["matches"] == []
+    assert len(store.search("")["matches"]) == 5
+    assert not store.forget(hidden)["deleted"]
+    with pytest.raises(ValueError):
+        store.read(anchor, context=100)
+
+
+def test_long_neighbors_have_a_readable_id_and_explicit_preview_limit(memory):
+    store, _ = memory
+    topic = store.select_topic(None, "Travel")
+    store.archive_turn(topic, "a.wav", "Trip ideas?", "A" * 3000 + " Finish")
+    store.archive_turn(topic, "b.wav", "Where next?", "North")
+    anchor = store.search("North")["matches"][0]["id"]
+    (neighbor,) = store.read(anchor, context=1)["before"]
+    assert neighbor["truncated"] is True
+    assert len(neighbor["content"]) == 2000
+    assert store.read(neighbor["id"])["content"].endswith(" Finish")
+
+
+def test_search_boosts_phrases_and_paginates_each_kind(memory):
+    store, _ = memory
+    topic = store.select_topic(None, "Orders")
+    store.archive_turn(topic, "one.wav", "Tea in a green cup", "Okay")
+    first = store.remember("Orders", "Try green tea")
+    second = store.remember("Orders", "Green coffee")
+    page = store.search("green tea", limit=1, kind="note")
+    assert page["matches"][0]["id"] == first["id"]
+    assert page["next_offset"] == 1
+    page = store.search("green tea", limit=1, offset=page["next_offset"], kind="note")
+    assert page["matches"][0]["id"] == second["id"]
+    assert page["next_offset"] is None
+    assert len(store.search("", kind="conversation")["matches"]) == 1
+    assert store.search("green tea")["matches"][0]["id"] == first["id"]
+    assert "after" not in store.read(first["id"], context=1)
+    with pytest.raises(ValueError):
+        store.search("green", kind="private")
+
+
+async def test_archive_day_uses_creation_time_and_local_midnights(memory):
+    store, clock = memory
+    midnight = datetime(2026, 3, 9).timestamp()
+    clock.now = midnight - 1
+    first = store.remember("Pets", "Meet Juniper")
+    clock.now = midnight
+    topic = store.select_topic(None, "Pets")
+    store.archive_turn(topic, "today.wav", "Where is Juniper?", "On the sofa.")
+    store.remember("Pets", "Meet Juniper")  # The update does not change its creation date.
+    yesterday = await store.asearch("Juniper", day="yesterday")
+    assert [item["id"] for item in yesterday["matches"]] == [first["id"]]
+    assert yesterday == store.search("Juniper", day="2026-03-08")
+    assert not store.search("", day="today", kind="note")["matches"]
+    assert len(store.search("", day="today", kind="conversation")["matches"]) == 1
+    assert not store.search("Juniper", day="2026-03-10")["matches"]
+    for day in ("later", "2026-02-31", "9999-12-31", 1):
+        with pytest.raises(ValueError):
+            store.search("", day=day)
+
+
+def test_old_database_gets_indexed_in_place_and_forgotten_topic_stays_gone(tmp_path):
+    path = tmp_path / "memory.sqlite3"
+    old = sqlite3.connect(path)
+    old.executescript("""
+        CREATE TABLE topics(id TEXT PRIMARY KEY,title TEXT,created_at REAL,last_active REAL);
+        CREATE TABLE entries(
+            id TEXT PRIMARY KEY,kind TEXT,topic TEXT,content TEXT,created_at REAL,updated_at REAL,
+            topic_id TEXT,recording TEXT UNIQUE,user_text TEXT,assistant_text TEXT
+        );
+        INSERT INTO topics VALUES ('original','Private topic',9999,9999);
+        INSERT INTO entries VALUES
+            ('saved','conversation','Private topic','An old fact',9999,9999,
+             'original','old.wav','An old fact','Okay');
+    """)
+    old.close()
+    store = MemoryStore(path, Clock())
+    try:
+        assert store.search("fact")["matches"][0]["id"] == "saved"
+        assert not store.active_topics(mask=1)
+        store.select_topic("original", "Private topic")
+        assert store.forget("saved")["deleted"]
+        assert store.current_topic() is None
+        assert not store.active_topics()
+    finally:
+        store.close()
+    restored = MemoryStore(path, Clock())
+    try:
+        restored.archive_unrouted(tmp_path / "old.wav", "An old fact", "Reply", exposure=0)
+        assert restored.search("")["matches"] == []
+    finally:
+        restored.close()

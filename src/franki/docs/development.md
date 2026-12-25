@@ -12,9 +12,18 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | `src/franki/docs/` | Markdown guides bundled in the Python package |
 | `src/franki/documentation.py` | Guide navigation, allowed pages and HTML rendering |
 | `src/franki/docs_mcp.py` | Read-only search and retrieval for spoken questions |
+| `src/franki/conversation.py` and `memory.py` | Topic selection, SQLite storage, permissions and forgetting |
+| `src/franki/retrieval.py` and `memory_mcp.py` | LangChain message window, archive search and memory tools |
+| `src/franki/mcp_tools.py` and `responses.py` | MCP discovery, LangChain tool calls and provider adapters |
 | `tests/` | Python integration tests and JavaScript tests |
 
 Use relative Markdown links between guides. Register each new guide in `GUIDES` and link it from the index. Keep guides under 16 KiB each and use level-two headings to separate searchable sections. The local reader renders the Markdown with raw HTML disabled. Guides are available before sign-in and may be sent to the reply provider. Keep credentials, private examples and machine-specific output out of these files.
+
+## Memory and tool flow
+
+SQLite remains the source of truth for [memory](memory.md). Franki selects eligible turns before LangChain Core trims the history to complete human and assistant messages. A `BaseRetriever` runs full-text searches on a separate read-only connection through `ainvoke`. SQLite FTS5 ranks keyword and phrase matches. The retriever returns `Document` excerpts with stable entry IDs. This requires no embedding service, additional model request or second archive.
+
+The OpenAI Responses and Ollama adapters keep their native protocols. Each turn exposes permitted MCP tools as LangChain `BaseTool` instances. A `ToolCall` goes through Franki’s policy, budget, [spoken confirmation](security.md) and audit checks. A `ToolMessage` carries the result back with the corresponding call ID. Only the transcript and final answer enter conversation history. Franki disables LangSmith tracing for retrieval and tool invocation to keep private data local.
 
 ## Run checks
 
@@ -51,3 +60,4 @@ If a secret was exposed, revoke it with its issuer. Removing a file from a later
 - [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [pinned Whisper model](https://huggingface.co/Systran/faster-whisper-small.en/tree/d1d751a5f8271d482d14ca55d9e2deeebbae577f)
 - [Piper Python API](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/API_PYTHON.md) and [Lessac voice model card](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/lessac/medium/MODEL_CARD)
 - [OpenAI function calling](https://developers.openai.com/api/docs/guides/function-calling), [Ollama chat](https://docs.ollama.com/api/chat) and [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
+- [LangChain history trimming](https://reference.langchain.com/python/langchain-core/messages/utils/trim_messages), [retrievers](https://reference.langchain.com/python/langchain-core/retrievers/BaseRetriever) and [tools](https://docs.langchain.com/oss/python/langchain/tools)

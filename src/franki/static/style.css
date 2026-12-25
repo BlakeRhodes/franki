@@ -101,3 +101,42 @@ main:has(#console:not([hidden]) #panel-debug:not([hidden])){
 }
 
 #echo-ca{font-family:monospace;overflow-wrap:anywhere}
+
+#panel-memory h2{margin:5px 0}
+#panel-memory>p{margin:4px 0 20px}
+#memory-search,.memory-pages{display:flex;gap:10px;align-items:center}
+#memory-search input{flex:1;min-width:0;font:inherit}
+#memory-search input[type=date]{flex:none;width:164px;color:inherit}
+#memory-search select{width:auto}
+#memory-search button,.memory-pages button{margin:0;font-size:14px}
+#memory-search button{align-self:stretch}
+.memory-pages{margin:16px 0}
+.memory-pages button{padding:6px 10px;background:transparent}
+.memory-pages button:disabled{cursor:default}
+#memory-status{margin-right:auto}
+#memory-results{border-bottom:1px solid #35404a}
+#memory-results details{margin:0;padding:0;overflow-wrap:anywhere}
+#memory-results summary{padding:15px 12px;color:#abe5c7}
+#memory-results summary:hover{background:#192127}
+.memory-title{font-weight:600;color:#e7e9eb}
+.memory-meta{font-size:13px;color:#a2adb5}
+summary .memory-meta{display:block;margin:3px 0 0 20px}
+.memory-excerpt{display:block;margin:6px 0 0 20px;font-size:15px;color:#bac2c9}
+details[open] .memory-excerpt{display:none}
+.memory-turn{margin:0 0 10px 32px;padding:10px 15px;border-left:3px solid #35404a}
+.memory-turn.selected{background:#192925;border-color:#86cfac}
+.memory-jump{font-size:13px;margin:0;padding:4px 0;color:#abe5c7;border:0;background:transparent;text-decoration:underline;text-underline-offset:3px}
+#memory-results details>div>.memory-jump{margin:0 0 12px 32px}
+.selected .memory-meta{color:#abe5c7}
+.memory-text{white-space:pre-wrap;font-size:15px;margin-top:4px}
+@media(max-width:710px){
+  #memory-search{display:grid;grid-template-columns:minmax(0,1fr) auto}
+  #memory-search input[type=date],#memory-search select{font-size:14px;padding:9px;width:100%}
+  #memory-search input[type=date]{grid-column:1;grid-row:2}
+  #memory-search input[type=search]{font-size:14px}
+  .memory-turn{margin-left:0}
+  #memory-results details>div>.memory-jump{margin-left:0}
+  .memory-pages{flex-wrap:wrap}
+  .tabs{gap:2px}
+  .tabs button{min-width:min-content;padding-inline:2px}
+}

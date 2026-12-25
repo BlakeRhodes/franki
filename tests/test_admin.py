@@ -12,6 +12,7 @@ from franki.destinations import direct_client, validate_url
 from franki.mcp_tools import MCPRegistry
 from franki.memory import MemoryStore
 from franki.receiver import Receiver
+from franki.responses import ResponseWorker
 from franki.settings import Settings
 
 
@@ -170,5 +171,60 @@ async def test_privacy_controls_cover_routes_context_search_and_lookup(tmp_path,
         assert not context.history
         router.choose_topic.assert_not_called()
         assert "hidden command" in store.read(hidden_id)["content"]
+    finally:
+        store.close()
+
+
+async def test_local_archive_requires_sign_in_and_searches_without_provider(tmp_path):
+    settings = Settings(tmp_path)
+    settings.save_response(config_body(share_files=False, share_memory=False))
+    store = MemoryStore(tmp_path / "memory.sqlite3")
+    client = AsyncMock()
+    worker = ResponseWorker(tmp_path, settings, client, conversations=Conversations(store))
+    receiver = Receiver(tmp_path, settings=settings, responses=worker)
+    topic = store.select_topic(None, "Trips")
+    store.archive_turn(topic, "a.wav", "Which train?", "The first one.")
+    store.archive_turn(topic, "b.wav", "When is it?", "At dawn.")
+    for i in range(10):
+        store.remember("Trips", f"Note {i}")
+    try:
+        async with TestClient(TestServer(receiver.setup_app())) as ui:
+            login = {"key": (tmp_path / "admin.key").read_text().strip()}
+            session = await (await ui.post("/login", json=login)).json()
+            headers = {"X-Franki-Session": session["session"]}
+            for url in ("/memory/search", "/memory/read"):
+                assert (await ui.post(url, json={})).status == 401
+                assert (await ui.post(url, json={}, headers=headers)).status == 403
+            headers["X-Franki-CSRF"] = session["csrf"]
+
+            async def search(**args):
+                return await ui.post("/memory/search", json=args, headers=headers)
+
+            page = await (await search()).json()
+            assert page["next_offset"] == 10
+            assert len((await (await search(offset=10)).json())["matches"]) == 2
+            response = await search(query="train", kind="conversation", day="today")
+            assert response.headers["Cache-Control"] == "no-store"
+            (match,) = (await response.json())["matches"]
+            assert "a.wav" not in str(match)
+            read = await ui.post("/memory/read", json={"id": match["id"]}, headers=headers)
+            entry = await read.json()
+            assert "At dawn" in entry["after"][0]["content"]
+            assert "b.wav" not in str(entry)
+            for args in (
+                {"day": "nope"},
+                {"offset": True},
+                {"offset": -1},
+                {"query": 2},
+                {"limit": 5000},
+            ):
+                assert (await search(**args)).status == 400
+            for body in ({"id": []}, {"id": " "}, {"id": match["id"], "delete": True}):
+                bad = await ui.post("/memory/read", json=body, headers=headers)
+                assert bad.status == 400
+            client.generate.assert_not_awaited()
+            client.choose_topic.assert_not_awaited()
+        async with TestClient(TestServer(receiver.device_app())) as device:
+            assert (await device.post("/memory/search", json={})).status == 404
     finally:
         store.close()

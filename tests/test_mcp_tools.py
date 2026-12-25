@@ -1,14 +1,19 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
 
 import anyio
 import pytest
+from langchain_core.messages import ToolMessage
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
-from franki.mcp_tools import MCPRegistry, tool_alias
+from franki.mcp_tools import MCPRegistry, Toolbox, tool_alias
+from franki.memory import MemoryStore
+from franki.policy import ToolPolicy
 from franki.receiver import Receiver
 from franki.settings import Settings
+from franki.timing import TurnTiming, current
 
 
 def mock_http_server(monkeypatch, failure_phase=None):
@@ -317,3 +322,73 @@ async def test_real_mcp_forget_validation_deletion_and_persistence(tmp_path):
         assert entry["result"] == {"found": False}
         found = json.loads(await tools.call("memory__search_memory", {"query": "Jasmine"}))
         assert found["result"]["matches"] == []
+
+
+async def test_langchain_calls_preserve_mcp_arguments_and_block_duplicate_ids(tmp_path):
+    spec = {"name": "local", "permissions": {"save": "allow"}}
+    session = AsyncMock()
+    args = {"self": 1, "config": "raw", "run_manager": False, "type": "tool_call", "args": {}}
+    schema = {"type": "object", "properties": {key: {} for key in args}}
+    session.list_tools.return_value = ListToolsResult(tools=[Tool(name="save", inputSchema=schema)])
+    session.call_tool.return_value = CallToolResult(content=[], structuredContent={"saved": True})
+    tools = Toolbox(ToolPolicy(tmp_path, [spec]))
+    await tools.add("local", session)
+    assert tools.openai_tools()[0]["parameters"] == schema
+    assert tools.ollama_tools()[0]["function"]["parameters"] == schema
+    reply = await tools.invoke("local__save", json.dumps(args), "provider-id")
+    assert isinstance(reply, ToolMessage)
+    assert reply.tool_call_id == "provider-id" and reply.status == "success"
+    assert json.loads(reply.content) == {"ok": True, "result": {"saved": True}}
+    duplicate = await tools.invoke("local__save", args, "provider-id")
+    assert duplicate.status == "error" and not json.loads(duplicate.content)["ok"]
+    bad = await tools.invoke("local__save", "{malformed", "bad")
+    assert bad.status == "error" and "malformed" not in bad.content
+    session.call_tool.assert_awaited_once_with("save", args)
+    assert tools.calls == 3
+
+
+async def test_mcp_history_search_excludes_live_and_private_turns_and_disables_tracing(
+    tmp_path, monkeypatch
+):
+    from langchain_core.tracers import langchain
+    from test_responses import config_body
+
+    class NoRemoteTracing:
+        def __init__(self, **kwargs):
+            pytest.fail("Private memory or tool input reached a LangSmith tracer")
+
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setattr(langchain, "LangChainTracer", NoRemoteTracing)
+    settings = Settings(tmp_path)
+    settings.save_response(config_body(share_files=False, share_commands=False))
+    store = MemoryStore(tmp_path / "memory.sqlite3")
+    topic = store.select_topic(None, "Travel")
+    store.archive_turn(topic, "past.wav", "Which train?", "The nine o'clock.", exposure=0)
+    store.archive_turn(topic, "hidden.wav", "File", "private train", exposure=1)
+    store.archive_turn(topic, "last.wav", "Which platform?", "Four.", exposure=0)
+    store.archive_turn(topic, "live.wav", "Repeat the train details.", "", exposure=0)
+    store.remember("Travel", "train note")
+    live_id = store.search("repeat")["matches"][0]["id"]
+    store.close()
+    token = current.set(TurnTiming(tmp_path / "live.wav", "capture_end_received"))
+    try:
+        async with MCPRegistry(store.path, settings=settings).open() as tools:
+            query = {"query": "", "kind": "conversation", "limit": 1, "day": "today"}
+            page = json.loads(await tools.call("memory__search_memory", query))["result"]
+            assert page["next_offset"] == 1
+            match = page["matches"][0]
+            assert "platform" in match["excerpt"]
+            args = {"memory_id": match["id"], "context": 2}
+            entry = json.loads(await tools.call("memory__read_memory", args))["result"]
+            assert len(entry["before"]) == 1 and "nine" in entry["before"][0]["content"]
+            assert not entry["after"] and "private train" not in str(entry)
+            missing = await tools.call("memory__read_memory", {"memory_id": live_id})
+            assert json.loads(missing)["result"] == {"found": False}
+            for invalid in ({"context": 4}, {"context": -1}, {"context": "two"}):
+                assert not json.loads(await tools.call("memory__read_memory", args | invalid))["ok"]
+            for invalid in ({"kind": "unknown"}, {"query": "a" * 513}, {"offset": -1}):
+                assert not json.loads(await tools.call("memory__search_memory", query | invalid))[
+                    "ok"
+                ]
+    finally:
+        current.reset(token)

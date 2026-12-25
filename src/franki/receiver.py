@@ -562,6 +562,35 @@ class Receiver:
                 }
             )
 
+        async def memory(request):
+            # Keep private searches out of URLs and access logs. These are local
+            # admin reads, independent of the provider's narrower sharing mask.
+            if self.responses is None or self.responses.conversations is None:
+                return web.json_response({"error": "Memory is unavailable."}, status=503)
+            store = self.responses.conversations.store
+            try:
+                body = await request.json()
+                if not isinstance(body, dict):
+                    raise TypeError
+                if request.path == "/memory/search":
+                    if body.keys() - {"query", "kind", "day", "offset"}:
+                        raise ValueError
+                    page = await store.asearch(
+                        body.get("query", ""),
+                        kind=body.get("kind"),
+                        day=body.get("day"),
+                        limit=10,
+                        offset=body.get("offset", 0),
+                    )
+                    return web.json_response(page)
+                if set(body) != {"id"} or not isinstance(body["id"], str) or not body["id"].strip():
+                    raise ValueError
+                return web.json_response(store.read(body["id"], context=2))
+            except (ValueError, TypeError):
+                return web.json_response({"error": "Invalid memory request."}, status=400)
+            except sqlite3.Error:
+                return web.json_response({"error": "Could not read memory."}, status=503)
+
         async def debug_log(request):
             try:
                 offset = int(request.query.get("offset", 0))
@@ -636,6 +665,8 @@ class Receiver:
         app.router.add_post("/mcp-settings", mcp_settings)
         app.router.add_post("/tool-policy", tool_policy)
         app.router.add_post("/tool-catalog", tool_catalog)
+        app.router.add_post("/memory/search", memory)
+        app.router.add_post("/memory/read", memory)
         app.router.add_get("/debug-log", debug_log)
         app.router.add_get("/security", security)
         app.router.add_post("/security", security)

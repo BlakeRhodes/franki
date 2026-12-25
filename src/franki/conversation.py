@@ -39,12 +39,11 @@ class Conversations:
         self.store = store
 
     async def prepare(self, client, text, config, recording: str) -> TopicContext:
-        existing = self.store.topic_for_recording(recording)
         routing_error = False
         mask = config.sharing_mask
         if not config.share_memory:
             topic = self.store.select_topic(None, "Private conversation")
-        elif existing:
+        elif existing := self.store.topic_for_recording(recording, mask=mask):
             topic = self.store.select_topic(existing["id"], existing["title"])
         else:
             candidates = self.store.active_topics(mask)

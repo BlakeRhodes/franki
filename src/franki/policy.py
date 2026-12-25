@@ -41,17 +41,22 @@ class ToolPolicy:
         if BUILTIN_SERVERS & self.servers.keys() or len(self.servers) != len(servers):
             raise ValueError("Duplicate or reserved server name.")
 
+    def privacy_changed(self):
+        if self.privacy is None:
+            return False
+        current = self.settings.response
+        return (self.privacy.sharing_mask, self.privacy.share_memory) != (
+            current.sharing_mask,
+            current.share_memory,
+        )
+
     def classify(self, server, tool):
+        if self.privacy_changed():
+            return Decision.DENY
         if self.privacy is not None:
-            current = self.settings.response
-            if (self.privacy.sharing_mask, self.privacy.share_memory) != (
-                current.sharing_mask,
-                current.share_memory,
-            ):
+            if server == "memory" and not self.privacy.share_memory and tool != "remember_memory":
                 return Decision.DENY
-            if server == "memory" and not current.share_memory and tool != "remember_memory":
-                return Decision.DENY
-            if server not in BUILTIN_SERVERS and not current.share_files:
+            if server not in BUILTIN_SERVERS and not self.privacy.share_files:
                 return Decision.DENY
         if server == "docs":
             return Decision.ALLOW if tool == "lookup" else Decision.DENY

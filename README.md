@@ -17,7 +17,7 @@ Franki turns an original M5Stack ATOM Echo into a push-to-talk assistant. Hold t
 
 - [Security and spoken confirmation](src/franki/docs/security.md)
 - [Linux computer access and external MCP tools](src/franki/docs/tools.md)
-- [Topics, memory and forgetting](src/franki/docs/memory.md)
+- [Search conversations, save notes and manage memory](src/franki/docs/memory.md)
 - [Storage, updates and recovery](src/franki/docs/operations.md)
 - [Debug log and troubleshooting](src/franki/docs/troubleshooting.md)
 - [Development, testing and keeping private files out of Git](src/franki/docs/development.md)

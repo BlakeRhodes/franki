@@ -10,7 +10,8 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import Tool
 
-from franki.memory import MemoryStore
+from franki.memory import MAX_CONTEXT, MemoryStore
+from franki.retrieval import QUERY_CHARS
 
 
 def create_server(database: Path, *, allow_sources=False):
@@ -41,12 +42,19 @@ def create_server(database: Path, *, allow_sources=False):
                 description=(
                     "Search saved facts AND archived conversations by relevant keywords. Returns IDs "
                     "and excerpts, not the whole archive. Read matching IDs with read_memory. "
-                    "An empty query lists recent entries. Use offset to request another page when needed."
+                    "An empty query lists recent entries. Filter by kind to distinguish saved "
+                    "notes from past exchanges. Pass next_offset as offset for another page."
                 ),
                 inputSchema={
                     "type": "object",
                     "properties": {
-                        "query": {"type": "string"},
+                        "query": {"type": "string", "maxLength": QUERY_CHARS},
+                        "kind": {"type": "string", "enum": ["note", "conversation"]},
+                        "day": {
+                            "type": "string",
+                            "description": "Creation date on the host. Use today, yesterday or YYYY-MM-DD.",
+                            "maxLength": 10,
+                        },
                         "limit": {"type": "integer", "default": 5, "minimum": 1, "maximum": 100},
                         "offset": {"type": "integer", "default": 0, "minimum": 0},
                     },
@@ -57,12 +65,20 @@ def create_server(database: Path, *, allow_sources=False):
             Tool(
                 name="read_memory",
                 description=(
-                    "Read one saved fact or archived conversation using an ID from search_memory."
+                    "Read one saved fact or exchange by ID from search_memory. For a conversation, "
+                    "context optionally includes that many turns before and after in the same "
+                    "topic. Use the ID of a truncated turn to read it in full."
                 ),
                 inputSchema={
                     "type": "object",
                     "properties": {
-                        "memory_id": {"type": "string"},
+                        "memory_id": {"type": "string", "minLength": 1},
+                        "context": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": MAX_CONTEXT,
+                            "default": 0,
+                        },
                     },
                     "required": ["memory_id"],
                     "additionalProperties": False,
@@ -103,11 +119,15 @@ def create_server(database: Path, *, allow_sources=False):
         if name == "remember_memory":
             return store.remember(arguments["topic"], arguments["content"])
         if name == "search_memory":
-            return store.search(
-                arguments["query"], arguments.get("limit", 5), arguments.get("offset", 0)
+            return await store.asearch(
+                arguments["query"],
+                arguments.get("limit", 5),
+                arguments.get("offset", 0),
+                kind=arguments.get("kind"),
+                day=arguments.get("day"),
             )
         if name == "read_memory":
-            return store.read(arguments["memory_id"])
+            return store.read(arguments["memory_id"], context=arguments.get("context", 0))
         if name == "forget_memory":
             if arguments.get("remove_sources"):
                 state = getattr(server.request_context.meta, "approved_state", None)

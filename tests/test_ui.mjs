@@ -27,9 +27,10 @@ test('a successful large prompt is parsed without truncation', async () => {
 test('timing display distinguishes measured audio delivery from missing acknowledgement', () => {
   const measured = context.timingView({origin:'capture_end_received',
     stages:{model_requests:{seconds:1.23, calls:2}}, milestones:{first_audio_ack:2.45},
-    metadata:{whisper_cold_start:true}});
+    metadata:{whisper_cold_start:true, history_turns:4}});
   assert.match(measured.summary, /Recording end received.*2.45 s/);
   assert.match(measured.summary, /First-use Whisper loading/);
+  assert.match(measured.summary, /Context includes 4 prior exchanges/);
   assert.equal(measured.rows[0][0], 'Model requests (within answer) (2)');
   assert.equal(measured.rows[0][1], '1.23 s');
   const unconfirmed = context.timingView({origin:'capture_end_received',
@@ -91,4 +92,87 @@ test('a pending confirmation is distinct from a policy denial and an execution f
   assert.match(tools[0].line, /confirmation requested$/);
   assert.match(tools[1].line, /denied by policy$/);
   assert.match(tools[2].line, /failed$/);
+});
+
+function memoryPage() {
+  const fields = new Map();
+  const element = () => ({
+    children: [],
+    isConnected: true,
+    focus() { this.focused = true; },
+    querySelector() { return this.children.find(node => node.className === 'memory-turn selected'); },
+    append(...children) { this.children.push(...children); },
+    replaceChildren(...children) {
+      this.children.forEach(node => { node.isConnected = false; });
+      this.children = children;
+    }
+  });
+  const field = id => {
+    if (!fields.has(id)) fields.set(id, element());
+    return fields.get(id);
+  };
+  const requests = [];
+  const page = vm.createContext({
+    document: {querySelector:element, getElementById:field, createElement:element},
+    policyRequest: (url, body) => new Promise(resolve => requests.push({url, body, resolve}))
+  });
+  vm.runInContext(source.slice(0, source.indexOf('async function refresh')), page);
+  return {field, page, requests};
+}
+
+test('memory search pages the submitted filters and ignores late results', async () => {
+  const {field, page, requests} = memoryPage();
+  field('memory-query').value = 'train';
+  field('memory-kind').value = 'conversation';
+  field('memory-day').value = '2026-12-24';
+  const stale = page.loadMemory();
+  field('memory-query').value = '  station  ';
+  const latest = page.loadMemory();
+  const match = {topic:'<img>', kind:'conversation', excerpt:'<script>', created_at:10};
+  requests[1].resolve({matches:[match], previous_offset:null, next_offset:10});
+  await latest;
+  requests[0].resolve({matches:[], previous_offset:null, next_offset:null});
+  await stale;
+  const summary = field('memory-results').children[0].children[0];
+  assert.equal(summary.children[0].textContent, '<img>');
+  assert.equal(summary.children[2].textContent, '<script>');
+  assert.equal(field('memory-next').disabled, false);
+  field('memory-query').value = 'unsubmitted change';
+  const next = field('memory-next').onclick();
+  assert.equal(requests[2].url, '/memory/search');
+  assert.deepEqual({...requests[2].body}, {
+    query:'station', kind:'conversation', day:'2026-12-24', offset:10
+  });
+  requests[2].resolve({matches:[match], previous_offset:0, next_offset:null});
+  await next;
+  assert.equal(field('memory-previous').disabled, false);
+  assert.equal(field('memory-next').disabled, true);
+});
+
+test('memory navigation reads neighboring IDs and discards a late reply on close', async () => {
+  const {page, requests} = memoryPage();
+  const match = {id:'a', kind:'conversation', content:'Question', created_at:1, found:true};
+  const neighbor = {id:'b', content:'Next', created_at:2, truncated:true};
+  const details = page.memoryEntry(match);
+  const body = details.children[1];
+  details.open = true;
+  const first = details.ontoggle();
+  assert.equal(requests[0].url, '/memory/read');
+  assert.equal(requests[0].body.id, 'a');
+  requests[0].resolve({...match, after:[neighbor]});
+  await first;
+  assert.equal(body.children[1].children[1].textContent, 'Next…');
+  const follow = body.children[1].children[0].onclick();
+  assert.equal(requests[1].body.id, 'b');
+  requests[1].resolve({...neighbor, found:true, content:'Next answer', truncated:false});
+  await follow;
+  assert.equal(body.children[1].children[1].textContent, 'Next answer');
+  assert.equal(body.children[1].focused, true);
+  const back = body.children[0].onclick();
+  assert.equal(requests[2].body.id, 'a');
+  details.open = false;
+  details.ontoggle();
+  requests[2].resolve(match);
+  await back;
+  assert.equal(body.children.length, 0);
 });

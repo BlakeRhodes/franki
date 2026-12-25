@@ -35,7 +35,7 @@ For local inference use a locally installed model on the host. A remote server o
 
 Franki can send text from the [bundled guides](tools.md) to the model even when all three options are off.
 
-The choices apply to future requests. Franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. See [memory](memory.md).
+The choices apply to future requests. Franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. The signed-in [Memory tab](memory.md) searches the full archive locally, even when sharing is off.
 
 ## Save and test
 

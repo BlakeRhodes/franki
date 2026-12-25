@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Franki · Host</title>
-  <link rel="stylesheet" href="/static/style.css?v=wss1">
+  <link rel="stylesheet" href="/static/style.css?v=memory1">
 </head>
 <body>
 <main>
@@ -32,6 +32,7 @@
   </aside>
   <nav class="tabs" role="tablist" aria-label="Franki sections">
     <button id="tab-debug" type="button" role="tab" aria-controls="panel-debug" aria-selected="true">Debug log</button>
+    <button id="tab-memory" type="button" role="tab" aria-controls="panel-memory" aria-selected="false" tabindex="-1">Memory</button>
     <button id="tab-franki" type="button" role="tab" aria-controls="panel-franki" aria-selected="false" tabindex="-1">Franki configuration</button>
     <button id="tab-echo" type="button" role="tab" aria-controls="panel-echo" aria-selected="false" tabindex="-1">ATOM Echo setup</button>
   </nav>
@@ -69,6 +70,26 @@
       <span id="security-status" role="status">Checking service status…</span>
       <span id="queue-status"></span>
     </div>
+  </section>
+  <section id="panel-memory" class="tab-panel" role="tabpanel" aria-labelledby="tab-memory" hidden>
+    <h2>Memory</h2>
+    <p class="hint">Browse conversations and saved notes on this host, including entries hidden from the model. Searches stay local. <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">How memory works ↗</a></p>
+    <form id="memory-search" role="search">
+      <input id="memory-query" type="search" maxlength="512" autocomplete="off" spellcheck="false" aria-label="Search memory" placeholder="Search topics and text">
+      <select id="memory-kind" aria-label="Entry type">
+        <option value="">All entries</option>
+        <option value="conversation">Conversations</option>
+        <option value="note">Saved notes</option>
+      </select>
+      <input id="memory-day" type="date" aria-label="Date created" title="Date created on this host. Leave blank for all dates.">
+      <button type="submit">Search</button>
+    </form>
+    <div class="memory-pages">
+      <span id="memory-status" class="hint" role="status"></span>
+      <button type="button" id="memory-previous" disabled>← Previous</button>
+      <button type="button" id="memory-next" disabled>Next →</button>
+    </div>
+    <div id="memory-results"></div>
   </section>
   <section id="panel-franki" class="tab-panel" role="tabpanel" aria-labelledby="tab-franki" hidden>
     <h2>Franki configuration</h2>
@@ -170,6 +191,6 @@
   </section>
   </div>
 </main>
-<script src="/static/app.js?v=wss1"></script>
+<script src="/static/app.js?v=memory1"></script>
 </body>
 </html>

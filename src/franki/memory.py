@@ -5,9 +5,21 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from langsmith import tracing_context
+
 from franki.retention import remove_sources, source_state
+from franki.retrieval import (
+    HISTORY_TURNS,
+    QUERY_CHARS,
+    ArchiveRetriever,
+    day_bounds,
+    recent_history,
+)
 
 TOPIC_TIMEOUT = 30 * 60
+ARCHIVE_TOPIC = "recording_archive"
+MAX_CONTEXT = 3
+MAX_TOPICS = 24
 
 
 class MemoryStore:
@@ -18,13 +30,21 @@ class MemoryStore:
         # Unclassified legacy entries require both. A provider-facing store
         # receives the narrower mask from the active administration settings.
         self.sharing_mask = 3
+        self.exclude_recording = None
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not path.exists():
             path.touch(mode=0o600)
         self.connection = sqlite3.connect(path, timeout=10)
         self.connection.row_factory = sqlite3.Row
+        first_index = (
+            self.connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='entries_search'"
+            ).fetchone()
+            is None
+        )
         self.connection.executescript("""
             PRAGMA foreign_keys=ON;
+            BEGIN;
             CREATE TABLE IF NOT EXISTS topics (
                 id TEXT PRIMARY KEY, title TEXT NOT NULL,
                 created_at REAL NOT NULL, last_active REAL NOT NULL
@@ -38,6 +58,10 @@ class MemoryStore:
                 user_text TEXT, assistant_text TEXT
             );
             CREATE UNIQUE INDEX IF NOT EXISTS unique_notes ON entries(topic,content) WHERE kind='note';
+            CREATE INDEX IF NOT EXISTS topic_turns ON entries(topic_id,created_at);
+            CREATE INDEX IF NOT EXISTS recent_entries ON entries(updated_at);
+            CREATE INDEX IF NOT EXISTS entries_by_date ON entries(created_at);
+            CREATE INDEX IF NOT EXISTS recent_topics ON topics(last_active);
             CREATE VIRTUAL TABLE IF NOT EXISTS entries_search USING fts5(
                 topic, content, content='entries', content_rowid='rowid'
             );
@@ -57,12 +81,18 @@ class MemoryStore:
             END;
         """)
 
-        if "exposure" not in {
-            row[1] for row in self.connection.execute("PRAGMA table_info(entries)")
-        }:
-            self.connection.execute(
-                "ALTER TABLE entries ADD COLUMN exposure INTEGER NOT NULL DEFAULT 3"
-            )
+        with self.connection:
+            if "exposure" not in {
+                row[1] for row in self.connection.execute("PRAGMA table_info(entries)")
+            }:
+                self.connection.execute(
+                    "ALTER TABLE entries ADD COLUMN exposure INTEGER NOT NULL DEFAULT 3"
+                )
+            if first_index:
+                # External-content FTS triggers only index future writes.
+                self.connection.execute(
+                    "INSERT INTO entries_search(entries_search) VALUES ('rebuild')"
+                )
 
     def close(self):
         self.connection.close()
@@ -70,9 +100,9 @@ class MemoryStore:
     def active_topics(self, mask=3) -> list[dict]:
         rows = self.connection.execute(
             """SELECT id,title,last_active FROM topics WHERE last_active > ?
-               AND (? = 3 OR EXISTS (SELECT 1 FROM entries WHERE topic_id=topics.id AND (exposure & ~?)=0))
-               ORDER BY last_active DESC""",
-            (self.clock() - TOPIC_TIMEOUT, mask, mask),
+               AND EXISTS (SELECT 1 FROM entries WHERE topic_id=topics.id AND (exposure & ~?)=0)
+               ORDER BY last_active DESC,rowid DESC LIMIT ?""",
+            (self.clock() - TOPIC_TIMEOUT, mask, MAX_TOPICS),
         ).fetchall()
         return [dict(row) for row in rows]
 
@@ -86,13 +116,13 @@ class MemoryStore:
         ).fetchone()
         return dict(row) if row else None
 
-    def topic_for_recording(self, recording: str) -> dict | None:
+    def topic_for_recording(self, recording: str, *, mask=3) -> dict | None:
         row = self.connection.execute(
             """
             SELECT t.id,t.title,t.last_active FROM topics t JOIN entries e ON e.topic_id=t.id
-            WHERE e.recording=? AND t.last_active > ?
+            WHERE e.recording=? AND t.last_active > ? AND (e.exposure & ~?)=0
         """,
-            (recording, self.clock() - TOPIC_TIMEOUT),
+            (recording, self.clock() - TOPIC_TIMEOUT, mask),
         ).fetchone()
         return dict(row) if row else None
 
@@ -126,20 +156,20 @@ class MemoryStore:
             """
             SELECT e.user_text,e.assistant_text FROM entries e JOIN topics t ON e.topic_id=t.id
             WHERE t.id=? AND t.last_active > ? AND e.kind='conversation'
+              AND e.user_text != '' AND e.assistant_text != ''
               AND (? IS NULL OR e.recording != ?) AND (e.exposure & ~?)=0
-            ORDER BY e.created_at,e.rowid
+            ORDER BY e.created_at DESC,e.rowid DESC LIMIT ?
         """,
-            (topic_id, self.clock() - TOPIC_TIMEOUT, exclude_recording, exclude_recording, mask),
+            (
+                topic_id,
+                self.clock() - TOPIC_TIMEOUT,
+                exclude_recording,
+                exclude_recording,
+                mask,
+                HISTORY_TURNS,
+            ),
         ).fetchall()
-        return [
-            message
-            for row in rows
-            for message in (
-                {"role": "user", "content": row["user_text"]},
-                {"role": "assistant", "content": row["assistant_text"]},
-            )
-            if message["content"]
-        ]
+        return recent_history(rows)
 
     def touch_topic(self, topic_id: str):
         now = self.clock()
@@ -160,21 +190,21 @@ class MemoryStore:
         exposure=3,
     ):
         now = self.clock()
-        content = f"User: {user_text}\nFranki: {assistant_text}"
+        content = f"User: {user_text}"
+        if assistant_text:
+            content += f"\nFranki: {assistant_text}"
         with self.connection:
-            if self.connection.execute(
-                "SELECT 1 FROM forgotten_recordings WHERE recording=?", (recording,)
-            ).fetchone():
-                return
             self.connection.execute(
                 """
                 INSERT INTO entries
                 (id,kind,topic,content,created_at,updated_at,topic_id,recording,user_text,assistant_text,exposure)
-                VALUES (?,'conversation',?,?,?,?,?,?,?,?,?)
+                SELECT ?,'conversation',?,?,?,?,?,?,?,?,?
+                WHERE NOT EXISTS (SELECT 1 FROM forgotten_recordings WHERE recording=?)
                 ON CONFLICT(recording) DO UPDATE SET
                     topic=excluded.topic, content=excluded.content, updated_at=excluded.updated_at,
                     topic_id=excluded.topic_id, user_text=excluded.user_text,
-                    assistant_text=excluded.assistant_text, exposure=excluded.exposure
+                    assistant_text=excluded.assistant_text, exposure=entries.exposure | excluded.exposure
+                WHERE excluded.assistant_text != ''
             """,
                 (
                     uuid4().hex,
@@ -187,19 +217,42 @@ class MemoryStore:
                     user_text,
                     assistant_text,
                     exposure,
+                    recording,
                 ),
             )
 
-    def import_recordings(self, directory: Path):
-        """Archive old recordings without pretending their topics were classified."""
-        import json
-
-        legacy = {"id": "recording_archive", "title": "Earlier conversations"}
+    def _archive_topic(self):
+        legacy = {"id": ARCHIVE_TOPIC, "title": "Earlier conversations"}
         with self.connection:
             self.connection.execute(
                 "INSERT OR IGNORE INTO topics VALUES (?,?,?,?)",
                 (legacy["id"], legacy["title"], self.clock(), self.clock() - TOPIC_TIMEOUT - 1),
             )
+        return legacy
+
+    def archive_unrouted(self, path: Path, text: str, answer: str = "", *, exposure: int):
+        """Keep an offline transcript or retry without reviving a topic or routing it again."""
+        row = self.connection.execute(
+            "SELECT topic_id AS id, topic AS title FROM entries WHERE recording=?",
+            (path.name,),
+        ).fetchone()
+        if row and not answer:
+            return
+        created_at = None
+        if not row:
+            try:
+                created_at = path.stat().st_mtime
+            except FileNotFoundError:
+                pass  # Retention can remove the audio before a transcript is retried.
+        self.archive_turn(
+            row or self._archive_topic(), path.name, text, answer, created_at, exposure=exposure
+        )
+
+    def import_recordings(self, directory: Path):
+        """Archive old recordings without pretending their topics were classified."""
+        import json
+
+        legacy = self._archive_topic()
         for path in sorted(directory.glob("*.wav")):
             if self.connection.execute(
                 "SELECT 1 FROM forgotten_recordings WHERE recording=?", (path.name,)
@@ -240,42 +293,80 @@ class MemoryStore:
             ).fetchone()
         return {"saved": True, "id": row["id"], "topic": topic.strip()}
 
-    def search(self, query: str, limit: int = 5, offset: int = 0) -> dict:
-        import re
-
-        if not 1 <= limit <= 100 or offset < 0:
+    def _retriever(self, query, limit, offset, kind, day):
+        if (
+            type(limit) is not int
+            or type(offset) is not int
+            or not 1 <= limit <= 100
+            or not 0 <= offset < 2**63
+        ):
             raise ValueError("Use 1 to 100 results and a non-negative offset.")
-        if not query.strip():
-            rows = self.connection.execute(
-                """
-                SELECT id,kind,topic,created_at,updated_at,substr(content,1,240) AS excerpt
-                FROM entries WHERE (exposure & ~?)=0 ORDER BY updated_at DESC,rowid DESC LIMIT ? OFFSET ?
-            """,
-                (self.sharing_mask, limit, offset),
-            ).fetchall()
-            return {"matches": [dict(row) for row in rows], "offset": offset, "as_of": self.clock()}
-        words = re.findall(r"\w+", query)
-        if not words:
-            return {"matches": []}
-        expression = " OR ".join('"' + word.replace('"', '""') + '"' for word in words)
-        rows = self.connection.execute(
-            """
-            SELECT e.id,e.kind,e.topic,e.created_at,e.updated_at,
-                   snippet(entries_search,1,'','',' … ',32) AS excerpt
-            FROM entries_search JOIN entries e ON e.rowid=entries_search.rowid
-            WHERE entries_search MATCH ? AND (e.exposure & ~?)=0 ORDER BY bm25(entries_search),e.updated_at DESC
-            LIMIT ? OFFSET ?
-        """,
-            (expression, self.sharing_mask, limit, offset),
-        ).fetchall()
-        return {"matches": [dict(row) for row in rows], "offset": offset, "as_of": self.clock()}
+        if kind not in (None, "conversation", "note"):
+            raise ValueError("Choose conversation or note.")
+        if not isinstance(query, str) or len(query) > QUERY_CHARS:
+            raise ValueError(f"Use at most {QUERY_CHARS} search characters.")
+        return ArchiveRetriever(
+            database=self.path,
+            mask=self.sharing_mask,
+            exclude_recording=self.exclude_recording,
+            kind=kind,
+            bounds=day_bounds(day, self.clock()),
+            limit=limit,
+            offset=offset,
+        )
 
-    def read(self, memory_id: str) -> dict:
+    def search(self, query: str, limit: int = 5, offset: int = 0, *, kind=None, day=None) -> dict:
+        retriever = self._retriever(query, limit, offset, kind, day)
+        # Do not let environment-based LangSmith tracing export private queries or results.
+        with tracing_context(enabled=False, parent=False):
+            return retriever.page(retriever.invoke(query), self.clock())
+
+    async def asearch(
+        self, query: str, limit: int = 5, offset: int = 0, *, kind=None, day=None
+    ) -> dict:
+        retriever = self._retriever(query, limit, offset, kind, day)
+        with tracing_context(enabled=False, parent=False):
+            return retriever.page(await retriever.ainvoke(query), self.clock())
+
+    def read(self, memory_id: str, *, context: int = 0) -> dict:
+        if type(context) is not int or not 0 <= context <= MAX_CONTEXT:
+            raise ValueError(f"Use 0 to {MAX_CONTEXT} surrounding turns.")
         row = self.connection.execute(
-            "SELECT id,kind,topic,content,created_at,updated_at FROM entries WHERE id=? AND (exposure & ~?)=0",
-            (memory_id, self.sharing_mask),
+            """SELECT id,kind,topic,content,created_at,updated_at,topic_id,rowid
+               FROM entries WHERE id=? AND (exposure & ~?)=0
+                 AND (? IS NULL OR recording IS NOT ?)""",
+            (memory_id, self.sharing_mask, self.exclude_recording, self.exclude_recording),
         ).fetchone()
-        return {"found": bool(row), **(dict(row) if row else {})}
+        if not row:
+            return {"found": False}
+        entry = dict(row)
+        topic_id = entry.pop("topic_id")
+        rowid = entry.pop("rowid")
+        # Imported recordings share a placeholder topic, not a real conversation.
+        if context and topic_id and topic_id != ARCHIVE_TOPIC:
+            for side, comparison, order in (("before", "<", "DESC"), ("after", ">", "ASC")):
+                rows = self.connection.execute(
+                    f"""SELECT id,created_at,substr(content,1,2000) AS content,
+                               length(content)>2000 AS truncated
+                        FROM entries WHERE topic_id=? AND kind='conversation'
+                          AND (created_at,rowid) {comparison} (?,?)
+                          AND (exposure & ~?)=0 AND (? IS NULL OR recording IS NOT ?)
+                        ORDER BY created_at {order},rowid {order} LIMIT ?""",
+                    (
+                        topic_id,
+                        row["created_at"],
+                        rowid,
+                        self.sharing_mask,
+                        self.exclude_recording,
+                        self.exclude_recording,
+                        context,
+                    ),
+                ).fetchall()
+                entry[side] = [
+                    {**item, "truncated": bool(item["truncated"])}
+                    for item in (reversed(rows) if side == "before" else rows)
+                ]
+        return {"found": True, **entry}
 
     def source(self, memory_id):
         row = self.connection.execute(
@@ -290,7 +381,8 @@ class MemoryStore:
             raise ValueError("A non-empty memory ID is required.")
         with self.connection:
             row = self.connection.execute(
-                "SELECT recording FROM entries WHERE id=?", (memory_id,)
+                "SELECT recording,topic_id FROM entries WHERE id=? AND (exposure & ~?)=0",
+                (memory_id, self.sharing_mask),
             ).fetchone()
             if row is None:
                 return {"deleted": False, "id": memory_id, "reason": "not_found"}
@@ -301,6 +393,16 @@ class MemoryStore:
                     "INSERT OR IGNORE INTO forgotten_recordings VALUES (?)", (row["recording"],)
                 )
             self.connection.execute("DELETE FROM entries WHERE id=?", (memory_id,))
+            if row["topic_id"] and row["topic_id"] != ARCHIVE_TOPIC:
+                removed = self.connection.execute(
+                    """DELETE FROM topics WHERE id=?
+                       AND NOT EXISTS (SELECT 1 FROM entries WHERE topic_id=topics.id)""",
+                    (row["topic_id"],),
+                )
+                if removed.rowcount:
+                    self.connection.execute(
+                        "DELETE FROM state WHERE key='active_topic' AND value=?", (row["topic_id"],)
+                    )
         result = {"deleted": True, "id": memory_id}
         if approved_sources is not None:
             result["sources_removed"] = True

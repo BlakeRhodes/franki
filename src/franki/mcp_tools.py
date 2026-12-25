@@ -4,11 +4,16 @@ import asyncio
 import hashlib
 import json
 import re
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from time import perf_counter
 
+from langchain_core.messages import ToolMessage
+from langchain_core.messages.tool import tool_call
+from langchain_core.tools import BaseTool, ToolException
+from langsmith import tracing_context
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -28,6 +33,22 @@ MAX_CATALOG_BYTES = 512 * 1024
 
 class ToolLimit(Exception):
     pass
+
+
+class MCPTool(BaseTool):
+    """A turn-local LangChain tool. Franki remains the only authority for dispatch."""
+
+    dispatch: Callable[[str, dict], Awaitable[str]]
+
+    def _run(self, /, **arguments):
+        raise NotImplementedError("MCP sessions require asynchronous calls.")
+
+    async def _arun(self, /, **arguments):
+        # Preserve arbitrary MCP property names, even 'config', 'self' or 'run_manager'.
+        output = await self.dispatch(self.name, arguments)
+        if not json.loads(output)["ok"]:
+            raise ToolException(output)
+        return output
 
 
 def tool_alias(server: str, tool: str) -> str:
@@ -64,16 +85,17 @@ class Toolbox:
     def __init__(self, policy, propose=None):
         self.audit = getattr(policy.settings, "audit", None)
         self.calls = 0
+        self._provider_calls: set[str] = set()
         self.propose = propose
         self.schemas = {}
         self.policy = policy
-        self.tools: list[dict] = []
+        self._tools: dict[str, MCPTool] = {}
         self.routes: dict = {}
         self.errors: list[str] = []
         self.trace: list[dict] = []
 
     async def add(self, name: str, session):
-        tools = []
+        tools = {}
         routes = {}
         schemas = {}
         async for tool in discover(session):
@@ -90,16 +112,24 @@ class Toolbox:
             description = tool.description or tool.name
             if decision is Decision.CONFIRM:
                 description = "Requires a separate spoken confirmation. " + description
-            tools.append(
-                {
-                    "name": alias,
-                    "description": description,
-                    "parameters": tool.inputSchema,
-                }
+            tools[alias] = MCPTool(
+                name=alias,
+                description=description,
+                args_schema=tool.inputSchema,
+                dispatch=self._dispatch,
+                handle_tool_error=True,
             )
         self.schemas.update(schemas)
-        self.tools.extend(tools)
+        self._tools.update(tools)
         self.routes.update(routes)
+
+    @property
+    def tools(self) -> list[dict]:
+        # Keep the server's original JSON schema, including nested references.
+        return [
+            {"name": tool.name, "description": tool.description, "parameters": tool.args_schema}
+            for tool in self._tools.values()
+        ]
 
     def openai_tools(self) -> list[dict]:
         return [{"type": "function", **tool, "strict": False} for tool in self.tools]
@@ -108,17 +138,57 @@ class Toolbox:
         return [{"type": "function", "function": tool} for tool in self.tools]
 
     async def call(self, name: str, arguments) -> str:
-        return await self._dispatch(name, arguments)
+        return (await self.invoke(name, arguments)).content
+
+    async def invoke(self, name: str, arguments, call_id: str | None = None) -> ToolMessage:
+        """Use one call format for both providers, without logging arguments or results."""
+        if call_id:
+            if call_id in self._provider_calls:
+                self._count_call()
+                if self.audit:
+                    self.audit.record("policy", "duplicate_call", decision="deny", status="blocked")
+                return ToolMessage(
+                    content=json.dumps(
+                        {"ok": False, "error": "Duplicate call ID. Nothing ran again."}
+                    ),
+                    name=name,
+                    tool_call_id=call_id,
+                    status="error",
+                )
+            self._provider_calls.add(call_id)
+        else:
+            call_id = f"call_{self.calls + 1}"
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                arguments = None
+        tool = self._tools.get(name)
+        if tool is None or not isinstance(arguments, dict):
+            # Unknown, malformed and unadvertised calls still consume the budget
+            # and pass through the same denial, audit and command shortcut logic.
+            output = await self._dispatch(name, arguments)
+            return ToolMessage(
+                content=output,
+                name=name,
+                tool_call_id=call_id,
+                status="success" if json.loads(output)["ok"] else "error",
+            )
+        with tracing_context(enabled=False, parent=False):
+            return await tool.ainvoke(tool_call(name=name, args=arguments, id=call_id))
 
     async def execute_confirmed(self, action):
         return await self._dispatch(action.alias, json.loads(action.arguments), action)
 
-    async def _dispatch(self, name, arguments, action=None):
+    def _count_call(self):
         if self.calls >= 12:
             if self.audit:
                 self.audit.record("capacity", "tool_budget", decision="deny", status="exhausted")
             raise ToolLimit
         self.calls += 1
+
+    async def _dispatch(self, name, arguments, action=None):
+        self._count_call()
         # Exact shortcuts select structured operations. No command text reaches Bash.
         if (
             name == "computer__run_command"
@@ -353,6 +423,8 @@ class MCPRegistry:
     @asynccontextmanager
     async def memory_session(self):
         server, store = create_server(self.database, allow_sources=True)
+        if timing := current.get():
+            store.exclude_recording = timing.recording.name
         if self.policy.privacy is not None:
             store.sharing_mask = self.policy.privacy.sharing_mask
         try:
@@ -392,6 +464,8 @@ class MCPRegistry:
                 "computer": self.computer_session,
                 "docs": self.docs_session,
             }
+            if self.policy.settings is not None and not self.policy.settings.computer_enabled:
+                del builtins["computer"]
             specs = [{"name": name} for name in builtins]
             if not self.policy.privacy or self.policy.privacy.share_files:
                 specs.extend(self.external_servers[:8])
