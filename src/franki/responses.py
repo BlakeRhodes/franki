@@ -134,7 +134,7 @@ def instructions(config: ResponseSettings, toolbox=None) -> str:
     if "web__search" in names:
         capabilities += (
             " Use web__search for current public information. Check web__sources for configured "
-            "specialties, choose a matching direct source first, and use expand only if inadequate. "
+            "specialties. Choose a matching direct source first. Only expand an inadequate lookup if a general provider is available. "
             "Send minimal public keywords, never personal details, history or secrets. Use web__read "
             "for original sources and web__browse only for dynamic pages if available. Check dates, "
             "cross-check important claims, mention sources naturally and acknowledge uncertainty. "

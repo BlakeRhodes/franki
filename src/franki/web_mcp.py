@@ -11,14 +11,14 @@ from mcp.types import Tool
 from franki.timing import current
 from franki.web_http import Network, Unavailable, resolve
 from franki.web_settings import RENDER, SEARCH, SERVICES, page_url
-from franki.web_sources import Page, direct, general, timestamp
+from franki.web_sources import WIKIDATA_ID, Page, direct, general, timestamp, wikidata_term
 
 TOPICS = {
     "weather": "weather forecast temperature rain snow alerts storm",
     "crossref": "crossref paper papers research study studies scholarly journal doi literature",
     "openalex": "openalex",
     "arxiv": "arxiv preprint preprints",
-    "wikidata": "entity entities wikidata",
+    "wikidata": "entity entities wikidata population",
     "wikipedia": "wikipedia encyclopedia biography",
 }
 TEXT = {"type": "string", "minLength": 1, "maxLength": 300}
@@ -127,7 +127,7 @@ class Research:
                     return r
             raise Unavailable("Unknown or disabled direct source.")
         for r in self.direct:
-            if r.kind == "wikidata" and re.fullmatch(r"Q[1-9][0-9]*", query, re.IGNORECASE):
+            if r.kind == "wikidata" and WIKIDATA_ID.fullmatch(query.strip()):
                 return r
             topics = r.topics or TOPICS.get(r.kind, "").split()
             if any(
@@ -145,6 +145,9 @@ class Research:
         label = (
             ("General search" if r.kind in SEARCH else "Direct lookup") + " · " + resource_label(r)
         )
+        statements = r.kind == "wikidata" and WIKIDATA_ID.fullmatch(wikidata_term(query))
+        if r.kind == "wikidata":
+            label += " · statements" if statements else " · entity search"
         with lookup_events(label) as start:
             async with asyncio.timeout(cfg.search_timeout):
                 rows = await action(self.net, r, query, cfg.limit, cfg.search_timeout)
@@ -152,7 +155,14 @@ class Research:
         event(
             f"{label} · {count} result{'s' if count != 1 else ''} · {perf_counter() - start:.3f}s"
         )
-        return {"source": r.name, "kind": r.kind, "retrieved": timestamp(), "results": rows}
+        response = {"source": r.name, "kind": r.kind, "retrieved": timestamp(), "results": rows}
+        if r.kind == "wikidata" and not statements:
+            response["next_step"] = (
+                "Check the descriptions, then search this source again with just the matching entity QID for statements."
+                if rows
+                else "No entity matched. Retry with just the name, without the question or property."
+            )
+        return response
 
     async def search(self, query, source="", expand=False):
         key = " ".join(query.lower().split())
@@ -304,6 +314,13 @@ class Research:
             ).data()
             if not data.get("text"):
                 raise Unavailable("Expected extracted text.")
+        elif resource.kind == "wikidata":
+            names = await self.lookup(resource, "Douglas Adams")
+            if not names["results"]:
+                raise Unavailable("Wikidata returned no sample entities.")
+            item = await self.lookup(resource, names["results"][0]["entity"])
+            if not item["results"] or not item["results"][0]["statements"]:
+                raise Unavailable("Wikidata returned no sample statements.")
         else:
             await self.lookup(
                 resource, "weather forecast" if resource.kind == "weather" else "science"
@@ -313,6 +330,12 @@ class Research:
 def create_server(config, valid):
     server = Server("Franki web research")
     research = Research(config, Network(valid))
+    search_fields = {"query": TEXT, "source": TEXT}
+    if research.provider and research.direct:
+        search_fields["expand"] = {
+            "type": "boolean",
+            "description": "Broaden an insufficient direct lookup using the same query.",
+        }
     tools = [
         tool(
             "sources", "List permitted knowledge sources, topics, priorities and capabilities.", {}
@@ -320,10 +343,11 @@ def create_server(config, valid):
         tool(
             "search",
             "Search public information. Use minimal public keywords. Optional source selects "
-            "an exact direct source name. For Wikidata, search by name then by QID for statements. "
-            "Weather is for the named configured location only. Set expand only to broaden an insufficient direct lookup "
-            "with the same query.",
-            {"query": TEXT, "source": TEXT, "expand": {"type": "boolean"}},
+            "an exact direct source name. For Wikidata search only the entity name (omit the "
+            "property and question), then search the same source with the matching QID alone "
+            "to get statements. Include the date when reporting population. "
+            "Weather is for the named configured location only.",
+            search_fields,
             ["query"],
         ),
         tool(

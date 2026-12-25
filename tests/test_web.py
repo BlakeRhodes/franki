@@ -674,3 +674,100 @@ async def test_debug_fallback_records_failures_and_configured_sources(tmp_path):
     ):
         assert text in row["message"]
     assert "private" not in json.dumps(events).lower()
+
+
+WIKIDATA = {"kind": "wikidata", "name": "Facts", "enabled": True}
+
+
+def population_claim(amount, date, precision=11, rank="normal"):
+    return {
+        "rank": rank,
+        "mainsnak": {"datavalue": {"value": {"amount": amount}}},
+        "qualifiers": {"P585": [{"datavalue": {"value": {"time": date, "precision": precision}}}]},
+    }
+
+
+async def test_wikidata_population_lookup_from_spoken_name_to_dated_statements(tmp_path):
+    network = AsyncMock()
+    research = Research(WebSettings(mode="direct", resources=[WIKI, WIKIDATA]), network)
+    claims = [
+        population_claim("+10", "+1990-00-00T00:00:00Z", 9),
+        population_claim("+42", "+2025-01-01T00:00:00Z", rank="deprecated"),
+        {"rank": "normal", "mainsnak": {"snaktype": "novalue"}},
+        population_claim("+12", "+2010-01-01T00:00:00Z", 9),
+        population_claim("+16", "+2021-12-00T00:00:00Z", 10),
+        population_claim("+11", "+2000-01-01T00:00:00Z", 9),
+        population_claim("+13", "+2020-04-01T00:00:00Z", rank="preferred"),
+    ]
+    network.public.side_effect = [
+        document({"search": []}),
+        document({"search": [{"id": "Q866294", "label": "Cape Girardeau"}]}),
+        document({"entities": {"Q866294": {"claims": {"P1082": claims}}}}),
+    ]
+    timing = TurnTiming(tmp_path / "capture.wav", "test")
+    token = current.set(timing)
+    try:
+        match = await research.search("What is the population of Cape Girardeau Missouri?")
+        assert "QID" in match["next_step"]
+        item = await research.search(match["results"][0]["entity"])
+    finally:
+        current.reset(token)
+    calls = [call.kwargs["params"] for call in network.public.await_args_list]
+    assert [call["search"] for call in calls[:2]] == [
+        "Cape Girardeau Missouri",
+        "Cape Girardeau, Missouri",
+    ]
+    assert calls[2]["ids"] == "Q866294"
+    assert "next_step" not in item
+    counts = item["results"][0]["statements"]["population"]
+    assert [x["people"] for x in counts] == [13, 16, 12, 11, 10]
+    assert [x["as_of"] for x in counts[:3]] == ["2020-04-01", "2021-12", "2010"]
+    events = timing.data["events"]
+    assert "entity search" in events[0]["message"] and "statements" in events[2]["message"]
+    assert "Cape Girardeau" not in str(events) and "Q866294" not in str(events)
+    network.service.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Missouri population",
+        "Missouri population (P1082)",
+        "Missouri's population",
+        "Does Wikidata have the population of Missouri?",
+    ],
+)
+async def test_wikidata_uses_entity_name_and_explains_no_match(query):
+    network = AsyncMock()
+    network.public.return_value = document({"search": []})
+    research = Research(WebSettings(resources=[WIKIDATA]), network)
+    result = await research.search(query)
+    assert network.public.await_count == 1
+    assert network.public.await_args.kwargs["params"]["search"] == "Missouri"
+    assert "No entity matched" in result["next_step"]
+
+
+async def test_wikidata_connection_test_requires_both_stages():
+    network = AsyncMock()
+    research = Research(WebSettings(resources=[WIKIDATA]), network)
+    network.public.side_effect = [
+        document({"search": []}),
+        document({"search": [{"id": "Q42", "label": "Douglas Adams"}]}),
+        document({"entities": {"Q42": {"missing": ""}}}),
+    ]
+    with pytest.raises(Unavailable, match="sample entities"):
+        await research.test("Facts")
+    with pytest.raises(Unavailable, match="sample statements"):
+        await research.test("Facts")
+    assert network.public.await_args.kwargs["params"]["ids"] == "Q42"
+
+
+@pytest.mark.parametrize(
+    "mode, expansion", [("direct", False), ("first", True), ("general", False)]
+)
+async def test_web_search_only_advertises_usable_expansion(tmp_path, mode, expansion):
+    settings = Settings(tmp_path)
+    settings.save_research({**WEB, "mode": mode})
+    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as tools:
+        search = next(t for t in tools.tools if t["name"] == "web__search")
+        assert ("expand" in search["parameters"]["properties"]) == expansion

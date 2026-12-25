@@ -20,7 +20,7 @@ Lower priority numbers run first, then list order. Enter comma-separated topic w
 | Source | What Franki retrieves |
 | --- | --- |
 | Wikipedia | English article search and excerpts. General reference fallback for questions without a more specific match. |
-| Wikidata | Entity IDs, names, descriptions and links. Search by QID to read selected statements including relationships, ownership and dates. |
+| Wikidata | Entity IDs, names, descriptions and links. Search by name, then use the matching QID to read statements such as dated population counts, relationships and ownership. The connection test checks both steps. |
 | US National Weather Service | Enter a five-digit ZIP, choose **Look up ZIP with NWS**, check the returned location and save. Or edit the coordinates manually. Only the lookup sends the ZIP to forecast.weather.gov. Franki sends coordinates to the NWS for forecasts, nearby station observations or active alerts. Name the source for the area it covers. Other places need separate entries. A failed weather lookup returns an error rather than silently sending location-related questions to general search. |
 | Crossref literature | Publication metadata, DOIs, authors and available abstracts. An abstract alone cannot verify a full paper. |
 | OpenAlex | Find publications, publication dates, authors, DOI and citation counts. [Keyless use](https://developers.openalex.org/guides/authentication) shares a limited free budget per public IP address. |

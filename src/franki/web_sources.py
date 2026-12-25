@@ -149,6 +149,48 @@ def entries(doc):
                 continue
 
 
+WIKIDATA_ID = re.compile(r"Q[1-9][0-9]*", re.IGNORECASE)
+
+
+def wikidata_term(query):
+    """wbsearchentities matches labels and aliases, not questions about a property."""
+    term = clean(query).rstrip("?").strip()
+    term = re.sub(r"^wikidata[\s:]+|[\s,]+(?:on |in )?wikidata$", "", term, flags=re.IGNORECASE)
+    term = re.sub(r"\s*\(?\bP1082\b\)?\s*", " ", term, flags=re.IGNORECASE).strip()
+    population = re.search(r"\bpopulation (?:of|in) (.+)$", term, re.IGNORECASE)
+    if population:
+        term = population[1]
+    else:
+        term = re.sub(
+            r"(?:['’]s)? (?:current |latest )?population(?: \d{4})?$", "", term, flags=re.IGNORECASE
+        )
+    return term.strip() or query
+
+
+def population_values(claims):
+    values = []
+    for claim in claims:
+        if claim.get("rank") == "deprecated":
+            continue
+        quantity = claim["mainsnak"].get("datavalue", {}).get("value", {})
+        amount = quantity.get("amount", "")
+        if not re.fullmatch(r"\+?[0-9]{1,20}", amount):
+            continue
+        point = None
+        for qualifier in claim.get("qualifiers", {}).get("P585", []):
+            date = qualifier.get("datavalue", {}).get("value", {})
+            # Coarser Wikidata dates can contain placeholder months and days.
+            length = {9: 4, 10: 7, 11: 10}.get(date.get("precision"))
+            stamp = date.get("time", "")
+            if length and re.match(r"^\+\d{4}-\d\d-\d\dT", stamp):
+                point = stamp[1 : 1 + length]
+                break
+        values.append({"people": int(amount), "as_of": point, "rank": claim["rank"]})
+    # The preferred statement may be last, after decades of historical counts.
+    values.sort(key=lambda x: (x["rank"] == "preferred", x["as_of"] or ""), reverse=True)
+    return values[:5]
+
+
 async def wikidata_item(get, identifier):
     """Read selected non-deprecated statements without accepting arbitrary SPARQL."""
     url = "https://www.wikidata.org/w/api.php"
@@ -169,6 +211,7 @@ async def wikidata_item(get, identifier):
         "P17": "country",
         "P361": "part of",
         "P569": "born",
+        "P19": "place of birth",
         "P570": "died",
         "P571": "inception",
         "P50": "author",
@@ -189,6 +232,8 @@ async def wikidata_item(get, identifier):
                 break
         if values:
             facts[label] = values
+    if population := population_values(entity.get("claims", {}).get("P1082", [])):
+        facts["population"] = population
     title = entity.get("labels", {}).get("en", {}).get("value", identifier)
     return [
         result(
@@ -286,24 +331,39 @@ async def direct(network, source, query, limit, timeout):
             for x in data["query"]["search"][:limit]
         ]
     if kind == "wikidata":
-        if re.fullmatch(r"Q[1-9][0-9]*", query, re.IGNORECASE):
-            return await wikidata_item(get, query.upper())
-        data = await get(
-            "https://www.wikidata.org/w/api.php",
-            action="wbsearchentities",
-            search=query,
-            language="en",
-            limit=limit,
-            format="json",
-        )
+        term = wikidata_term(query)
+        if WIKIDATA_ID.fullmatch(term):
+            return await wikidata_item(get, term.upper())
+
+        async def find(name):
+            data = await get(
+                "https://www.wikidata.org/w/api.php",
+                action="wbsearchentities",
+                search=name,
+                language="en",
+                limit=limit,
+                format="json",
+            )
+            return data["search"][:limit]
+
+        matches = await find(term)
+        # Speech often omits the comma in a city and state alias.
+        if (
+            not matches
+            and "," not in term
+            and (term.count(" ") >= 2 or (" " in term and "population" in query.casefold()))
+        ):
+            city, region = term.rsplit(" ", 1)
+            matches = await find(f"{city}, {region}")
         return [
             result(
-                x["label"],
+                x.get("label") or x["id"],
                 "https://www.wikidata.org/wiki/" + x["id"],
                 x.get("description"),
                 entity=x["id"],
             )
-            for x in data["search"][:limit]
+            for x in matches
+            if WIKIDATA_ID.fullmatch(x["id"])
         ]
     if kind == "arxiv":
         return await arxiv_search(network, source, query, limit, timeout)
