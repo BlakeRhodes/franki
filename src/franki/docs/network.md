@@ -1,5 +1,7 @@
 # Pair and connect
 
+To pair your Echo, provision the pairing key over USB or enter it manually. Join **Franki-Echo** and open [the setup portal](http://192.168.4.1/) to configure Wi-Fi and the host address. Reserve both addresses, restrict incoming traffic and then enable LAN audio on the host.
+
 You need the [locally running receiver](install.md), the [Echo serial monitor](firmware.md) and access to your router. Keep the receiver on loopback while finding the Echo’s address. You can finish device setup even if the first connection fails.
 
 > **Use a trusted or isolated LAN.** The receiver requires encrypted WebSockets. Keep the source IP and firewall restrictions too. Never forward either port to the internet. Read the [security guide](security.md) before continuing.
@@ -63,15 +65,17 @@ Without this file both addresses default to loopback. A complete pair of `--list
 
 Wait for **ATOM Echo connected** and a green LED. Tap and release the front button. Wait for red, say “What is two plus two?” and pause for about 2½ seconds. Tap again to send sooner. You can also [hold to talk](firmware.md) and release to send. The Echo stops at 29 seconds. In **Debug log**, look for `franki.receiver` and a completed `franki.stt` transcript with the same bracketed ID.
 
+With no model configured, `not_configured` is expected. If the log is empty or the LED stays amber, see [troubleshooting](troubleshooting.md).
+
+## What the Echo light colors mean
+
 | LED | State |
 | --- | --- |
 | Amber | Connecting or offline |
 | Green | Ready |
 | Blue | Waiting for the server to start or acknowledge a recording |
-| Red | Capturing speech |
-| Cyan | Playing a reply or a working sound with the microphone off. Tap the button to interrupt a grumble. |
-
-With no model configured, `not_configured` is expected. If the log is empty or the LED stays amber, see [troubleshooting](troubleshooting.md).
+| Red | Recording. Speak now. After a quick tap, pause or tap again to send. If holding the button, release it to send. |
+| Cyan | Playing a reply, prompt, announcement or working sound with the microphone off. You can interrupt a wordless grumble. Wait for spoken audio to finish. |
 
 ---
 

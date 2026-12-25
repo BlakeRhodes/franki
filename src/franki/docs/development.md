@@ -8,6 +8,7 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | --- | --- |
 | `firmware/atom-echo/` | PlatformIO project and ESP32 firmware |
 | `src/franki/receiver.py` | Separate device and local administration listeners |
+| `firmware/atom-echo/src/CaptureButton.h`, `src/franki/listening.py` and `transcription.py` | Button gestures, endpoint detection and local transcription |
 | `src/franki/static/` | Host interface and documentation styles |
 | `src/franki/docs/` | Markdown guides bundled in the Python package |
 | `src/franki/documentation.py` | Guide navigation, allowed pages and HTML rendering |
@@ -17,12 +18,13 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | `src/franki/mcp_tools.py` and `responses.py` | MCP discovery, LangChain tool calls and provider adapters |
 | `src/franki/agent.py` and `jobs.py` | LangGraph execution, plan updates, verification, voice task controls and restart checkpoints |
 | `src/franki/working.py`, `grumbles/` and `speech.py` | Local cues, Piper speech and acknowledged Echo playback |
+| `src/franki/policy.py` and `confirmation.py` | Tool permissions, spoken decisions and checks before approved actions |
 | `src/franki/computer_mcp.py`, `shell.py` and `executor.py` | Shell tool, confirmation checks and direct host execution |
 | `tests/` | Python integration tests and JavaScript tests |
 
 Use relative Markdown links between guides. Register each new guide in `GUIDES` and link it from the index. Keep guides under 16 KiB each and use level-two headings to separate searchable sections. The local reader renders the Markdown with raw HTML disabled. Guides are available before sign-in and may be sent to the reply provider. Keep credentials, private examples and machine-specific output out of these files.
 
-## Tap-to-talk capture
+## Audio capture protocol
 
 Protocol 2 devices advertise `tap_to_talk` in `hello`. The receiver acknowledges it in `ready`. The Echo sends `tap` for a short release, including one that happened while waiting for `ready`. Only tapped recordings use `listening.py`. It runs faster-whisper’s local Silero speech detector on a rolling four-second window, measuring quiet in audio samples. A `finish` message asks the Echo to stop. The receiver accepts frames already in flight and saves the recording only after the normal `end` message. A second press or the 29-second device deadline can end capture independently. A C++ compiler lets pytest exercise the firmware’s button logic on the host.
 
@@ -36,7 +38,7 @@ Both providers use one LangGraph `StateGraph`. It requests a model step, dispatc
 
 `TaskManager` separates foreground exchanges from up to two background tasks. It saves a compact checkpoint in `tasks.sqlite3` and serializes changes to matching known paths. After a restart, a spoken resume starts a new graph with the original request and saved observations. A command with an uncertain outcome blocks recovery. The Echo only receives a progress announcement when the speaker and microphone are idle. Capture, foreground replies and approval prompts have priority.
 
- `ToolPolicy.authorize` combines a model’s optional `destructive` flag with local checks. Tree-sitter parses Bash syntax to identify common changes and literal targets for confirmation and history. A model can request more scrutiny but cannot grant approval. For confirmed actions Franki checks the original command, shell, working directory and observed targets again before launch. The executor passes the original text to the account’s shell via `asyncio.create_subprocess_exec`. Programs inherit the receiver’s privileges and environment regardless of the syntax recognized. When sharing is off, `LocalReply` stops the model loop before returning private content to the speech worker.
+`ToolPolicy.authorize` combines a model’s optional `destructive` flag with local checks. Tree-sitter parses Bash syntax to identify common changes and literal targets for confirmation and history. A model can request more scrutiny but cannot grant approval. For confirmed actions Franki checks the original command, shell, working directory and observed targets again before launch. The executor passes the original text to the account’s shell via `asyncio.create_subprocess_exec`. Programs inherit the receiver’s privileges and environment regardless of the syntax recognized. When command results must stay local, the voice handler reports approved actions directly and `LocalReply` ends the model loop for routine commands.
 
 ## Run checks
 
@@ -50,7 +52,7 @@ scripts/check-security.sh
 
 The security script audits locked dependencies and checks the pinned speech assets. It needs network access for advisories and missing downloads. Use [the firmware build](firmware.md) to verify compilation separately. The upload command replaces device firmware.
 
-Tests use simulated devices and providers. To check real hardware, record a short question, verify the transcript, listen to the reply, reconnect the Echo and repeat. Test power-bank behavior and Wi-Fi coverage in the intended room.
+Tests use simulated devices and providers. To check real hardware, tap and release, wait for red, ask a short question and let the pause end the recording. Check the transcript and listen to the reply. Repeat with a second tap to send early, then with a long hold and release. Check the [stop reasons](troubleshooting.md) for both tapped recordings. Test [working sound interruption](firmware.md), reconnect the Echo and repeat a question.
 
 ## Keep local data out of Git
 

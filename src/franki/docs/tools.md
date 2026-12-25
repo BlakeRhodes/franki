@@ -4,30 +4,49 @@ The host runs local tools under the Linux user running Franki. You can speak a r
 
 ## Ask Franki about the guides
 
-Try “How do I back up Franki?” or “What does the cyan light mean?” With a tool-capable model, Franki can use `docs__lookup` to search these guides or read a whole guide during a live conversation. The tool can only read the bundled guides. It cannot check your current settings or follow links.
+With a tool-capable model, Franki can use `docs__lookup` during a live conversation. She can list the guides, search for up to three matching sections or read a whole guide. The tool can only read the bundled guides. It cannot check your current settings or follow links.
 
-This works without computer tools, file sharing or a separate MCP service. The selected model can receive the guide text. Look for `docs.lookup` in **Debug log** to check whether Franki consulted the guides.
+Try “Check your documentation for the Echo button controls.” This works with computer tools and all three sharing options off. The selected model can receive the guide text. Look for `docs.lookup` in **Debug log** to check whether Franki consulted the guides.
 
-## Working sounds and grumbles
+## Working sounds and why Franki grumbles
 
-Franki plays a short, wordless grumble if a live reply takes about three seconds. She varies the clips and leaves a gap of six to twelve seconds between them. **Tap the front button during a grumble to interrupt it and start a recording.** Wait for red before speaking. A new recording takes priority over the previous foreground reply. Any changes already made remain in place.
+Franki may play a short, wordless grumble while you wait for a live reply. The default delay is **three seconds from the end of recording**. Grumbles stop for a reply, a confirmation, a new recording or a switch to background work. The clips play locally and stay out of the transcript.
 
-Under **Franki configuration → Working sounds**, change the volume, delay or frequency, switch grumbling off or select **Preview on Echo** while the device is idle. The default volume is 40%. The sounds are stored locally. They stop for speech, a confirmation, a new recording or a switch to background work. They never count as a reply or enter the transcript. The Echo needs [firmware that supports interruptible playback](firmware.md).
+To interrupt Franki during a grumble, **tap the front button once**. The same tap starts a recording. Wait for red before speaking. A new recording replaces the current foreground request. A command already running can finish, but Franki stops taking further steps on that request. Wait for spoken replies and announcements to finish.
 
-## Background tasks and spoken progress
+Under **Franki configuration → Working sounds**, switch grumbling on or off, set the volume (default 40%) and choose a delay of 1–30 seconds. **Frequency** sets the gap between clips. Choose **Normal** (6–12 seconds), **Occasionally** (12–22 seconds) or **Often** (4–7 seconds). Changes save automatically. Try **Preview on Echo** while the Echo is idle with [compatible firmware](firmware.md).
 
-Say “Count the files in my home folder in the background.” You can ask another question while the task runs. Franki also moves long live requests into the background after about **15 seconds** if a slot is free. Up to two background tasks can be active at a time. Franki announces the task number, gives brief spoken progress when it changes about once a minute, and speaks the result when the Echo is free. Short tasks can finish before the first update.
+## Run a task in the background
+
+Include the goal and **“in the background”** in one request. Try “Count the files in my home folder in the background.” You can also say “as a background task” or “as a background job”. Wait for the task number before asking another question. Starting another recording sooner can interrupt a foreground request.
+
+Franki can also move an unfinished live request into the background about **15 seconds after recording ends** if no approval is pending. Up to **two** tasks can be active, including tasks waiting for approval. If both slots are busy, an ordinary request stays in the foreground. For an explicit background request, Franki asks you to pause a task or try later.
+
+Background tasks use spoken progress updates instead of grumbles. Franki checks progress about once a minute and announces changes when the Echo is free. A result can replace a queued update. Short tasks may finish before you hear a task number. Look under **Debug log → Agent and working sounds** for task numbers, plan counts and checks.
+
+## Check progress, pause, resume or cancel a task
+
+Use the paired Echo with a reply provider configured. Franki handles these controls locally. Replace “one” with the number Franki gave you.
 
 | Say | What happens |
 | --- | --- |
 | “What are you working on?” | Hear task numbers, states and progress. |
+| “What’s the status of task one?” | Hear progress for one task. |
 | “Pause task one.” | Pause before the next step. An active command can finish. |
 | “Resume task one.” | Check the saved request and observed progress before continuing. |
 | “Cancel task one.” | Stop further work and interrupt a running shell command. Changes already made can remain. |
 
-With one task, “Pause it” or “Cancel that” works. With several, give the task number. A pending [confirmation](security.md) takes priority. Approving one step lets Franki continue the original request and check the result. Each additional destructive action needs its own approval. If you decline, the pending action is discarded.
+With one task, “Pause it” or “Cancel that” works. With several, give the task number. A pending [confirmation](security.md) takes priority over task controls. Approving one step lets Franki continue the original request and check the result when sharing allows. Each additional destructive action needs its own approval. Declining cancels the pending action and ends that task.
 
-A disconnect, restart or settings change pauses background work. Ask for status after reconnecting, then explicitly resume the task. Franki needs access to the original exchange with the same sharing permissions. If a step was interrupted and its outcome is unknown, check the affected files or service, cancel the old task and give a fresh request. **Retry latest** has no tool access.
+## Resume a background task after a restart
+
+Franki pauses background work and clears pending approvals when the Echo disconnects or the host restarts. Saving provider, pairing, tool or retention settings has the same effect. Changing **Working sounds** alone leaves both intact.
+
+1. Reconnect the Echo and ask “List my tasks.” A paused task stays paused until you explicitly resume it.
+2. Say “Resume task one.” Franki needs [memory sharing](providers.md), the original archived request and the same file and command sharing settings. She checks the saved progress before continuing. Any remaining destructive action needs fresh approval.
+3. If a step was interrupted and may have run, Franki will refuse to resume it. Check the affected files or service, cancel the old task and give a new request for any remaining work.
+
+**Retry latest** generates a new answer to a transcript without tool access. Use the voice controls above to resume work. See [storage and recovery](operations.md) for what survives a restart.
 
 ## Enable or disable computer access
 
@@ -37,7 +56,7 @@ Open **Franki configuration → Long-term memory and MCP tools → Enable comput
 
 ## What you can ask
 
-Franki has one built-in computer tool, `computer.run_command`. It passes the command unchanged to your shell. You can ask for a particular command, a script or a result. Settings, saved memories, bundled guides and separately connected MCP services have their own interfaces.
+Franki has one built-in computer tool. The model calls `computer__run_command` and the log shows `computer.run_command`. It passes the command unchanged to your shell. You can ask for a particular command, a script or a result. Settings, saved memories, bundled guides and separately connected MCP services have their own interfaces.
 
 | Request | Example command | When it runs |
 | --- | --- | --- |
@@ -50,7 +69,7 @@ Franki has one built-in computer tool, `computer.run_command`. It passes the com
 | “Rename groceries to shopping.” | `mv -- groceries shopping` | After approval |
 | “Delete shopping.” | `rm -- shopping` | After approval. Franki keeps no recovery copy. |
 
-For a destructive command, listen to the proposed action. The live **Debug log → Confirmations** line shows the full command and working directory. [Approve or cancel](security.md) using the paired Echo. Approval covers that exact command once. A change to a checked file, directory or setting can invalidate the request.
+For a destructive command, listen to the proposed action. The live **Debug log → Confirmations** line shows the full command and working directory. [Approve or cancel](security.md) using the paired Echo. Approval covers that exact command once, including any operations combined in it. A change to a checked file, directory or setting can invalidate the request.
 
 ## How the shell runs
 
@@ -62,7 +81,7 @@ Franki checks common shell operations and asks the model to flag destructive com
 
 The shell operates on the original files. Host file watchers see changes as they happen. Linux auditing can record executed programs and system calls according to your host configuration. Franki does not add commands to your interactive shell history. Franki’s persistent security log omits command text and output.
 
-For scripts, the model can supply up to 32 literal output paths in `write_paths` on the same shell call. Franki uses these for overwrite checks and to track observed changes. For example, after writing 500 emoji, Franki can run a separate command to count the characters. A successful check still needs to match the request. Calculated filenames and unfamiliar commands can escape detection.
+For scripts, the model can supply up to 32 literal output paths in `write_paths` on the same shell call. Franki uses these for overwrite checks and to track observed changes. With result sharing on, Franki looks for a separate read of detected new or modified files before reporting success. For example, she can count the characters in the new emoji file. A successful read still needs to match the request. Calculated filenames and unfamiliar commands can escape detection.
 
 The default timeout is 30 seconds, adjustable from 1 to 3,600 seconds per call within the task deadline. A timeout or cancellation stops the command’s process group. Prior changes can remain, and detached jobs can continue. Check the result before repeating a command.
 

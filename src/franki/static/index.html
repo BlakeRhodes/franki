@@ -119,12 +119,12 @@
       <p id="privacy-note" class="hint">OpenAI receives the transcript and permitted context. Audio transcription stays local. API use is billed separately from ChatGPT.</p>
       <fieldset>
         <legend>Provider privacy</legend>
-        <p class="hint">Applies to both providers. The current transcript and character prompt always go to the selected model. Franki can also share text from the bundled guides even when file sharing is off.</p>
+        <p class="hint">When generating an answer, Franki sends the current request and character prompt to the selected model. Spoken approvals and task controls are interpreted locally. Franki can share text from the bundled guides even when file sharing is off.</p>
         <label class="checkbox"><input type="checkbox" id="share-files"> Share file contents and external tool results</label>
         <label class="checkbox"><input type="checkbox" id="share-commands"> Share command output with the reply provider</label>
         <label class="checkbox"><input type="checkbox" id="share-memory"> Share saved memories, topic titles and earlier conversation history</label>
         <p class="hint">While memory sharing is on, Franki can use recent exchanges across topics, earlier turns from the selected topic and relevant archive excerpts. The history limit is about 300,000 tokens. Larger requests can increase model charges. See <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">how memory works</a>.</p>
-        <p class="hint">Disabling a category also hides older entries that may contain it. File sharing is required for external tools. Command output reaches the provider only if both file and command sharing are on. Franki can speak private results locally.</p>
+        <p class="hint">Disabling a category also hides older entries that may contain it. External tools require file sharing. Unless both file and command sharing are on, a shell call ends the task with a local reply. Saving these settings pauses background tasks and clears pending approvals.</p>
       </fieldset>
       <button type="submit" id="save-response" disabled>Save settings</button>
       <p id="response-settings-status" role="status"></p>
@@ -133,7 +133,7 @@
       <fieldset id="sound-controls" disabled>
         <legend>Working sounds</legend>
         <label class="checkbox"><input type="checkbox" id="sound-enabled"> Let Franki grumble while she works</label>
-        <p class="hint">Short, wordless sounds let you know Franki is thinking. Press the Echo button to interrupt a grumble and speak. Longer tasks use spoken progress updates in the background.</p>
+        <p class="hint">The delay starts when recording ends. Pressing the Echo button during a grumble starts a new recording and can interrupt the current request. Wait for red before speaking. <a href="/docs/tools.md" target="_blank" rel="noopener noreferrer">Background tasks</a> use spoken progress updates.</p>
         <div class="periods">
           <label>Volume · <output id="sound-percent" for="sound-volume">40%</output>
             <input id="sound-volume" type="range" min="0" max="100" value="40"></label>
@@ -170,7 +170,7 @@
       <h3>Computer access</h3>
       <label class="checkbox"><input type="checkbox" id="computer-enabled" disabled> Enable computer tools</label>
       <p id="computer-status" role="status" class="hint"></p>
-      <p class="hint">Franki runs commands with your Linux account’s permissions, including access to files, credentials and the network. Anyone using the paired Echo can request commands. Routine commands and new files run immediately. Franki asks before recognized destructive changes. Scripts can make changes without a prompt. <a href="/docs/tools.md">How the shell works</a></p>
+      <p class="hint">Franki runs commands with your Linux account’s permissions, including access to files, credentials and the network. Anyone using the paired Echo can request commands. Routine commands and new files can run immediately. Franki asks before recognized destructive changes. Scripts can make changes without a prompt. <a href="/docs/tools.md" target="_blank" rel="noopener noreferrer">How the shell works</a></p>
       <p class="hint">Check Debug log → Confirmations. After the Echo finishes speaking, say “Yes” or “Go ahead” to approve, or “No” or “Cancel” to stop. If Franki asks again, the original 60-second countdown continues.</p>
       <h3>Enabled external tools</h3>
       <p id="inventory" class="hint"></p>
@@ -202,7 +202,7 @@
     <ol class="setup-steps">
       <li>To reopen setup, hold the front button while pressing and releasing the small reset button on the side.</li>
       <li>Join the <strong>Franki-Echo</strong> setup Wi-Fi network. Its password is shown in the USB serial monitor.</li>
-      <li>Open <a href="http://192.168.4.1" target="_blank" rel="noopener noreferrer">192.168.4.1</a> and enter your existing home Wi-Fi details, the host’s LAN address, port <strong>8765</strong>, and the pairing key above.</li>
+      <li>Open <a href="http://192.168.4.1" target="_blank" rel="noopener noreferrer">192.168.4.1</a> and enter your Wi-Fi details, the host’s LAN address and receiver port (default <strong>8765</strong>). Leave the pairing key blank after USB pairing. For manual pairing, enter the key above.</li>
       <li>Choose a reachable NTP server for certificate date checks. The default is <code>pool.ntp.org</code>.</li>
       <li>Save and check the Echo IP in the serial monitor. Reserve it in your router and configure the host firewall and <code>.local/network.json</code> before starting LAN audio. The LED turns green when connected.</li>
     </ol>

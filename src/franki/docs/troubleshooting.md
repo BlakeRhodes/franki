@@ -10,7 +10,7 @@ The newest lines are at the bottom. **Live** checks every three seconds. Scroll 
 - **Older** and **Newer** page through 20 recordings at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
 - Choose **Agent and working sounds** for task starts, plan counts, checks, pauses and background announcements. **DEBUG+** includes working sound clips. If Franki is silent, try **Franki configuration → Working sounds → Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
 - Choose **Confirmations** to follow requests, playback, unclear replies, approvals, cancellations, expiries and outcomes. The highlighted `franki.confirm` line shows details while a decision is pending. When the action ends, the history keeps its status without the private arguments.
-- Choose **Context** to inspect what went into each model request. The `franki.context` line shows recent exchanges, older topic history, tool summaries, archive matches and estimated history tokens. At **DEBUG+** the latest 12 recording IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
+- Choose **Context** to inspect the history selected for a conversation. The `franki.context` line shows recent exchanges, older topic history, tool summaries, archive matches and estimated history tokens. At **DEBUG+** the latest 12 included recording IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
 - Times use the browser’s time zone. The console reconstructs events from saved data. Missing stage times fall back to an earlier milestone or capture time. Tool summaries use the response time. IDs abbreviate recording or session identifiers.
 
 ## Find the stopping point
@@ -26,17 +26,38 @@ The newest lines are at the bottom. **Live** checks every three seconds. Scroll 
 | TLS 1.3 failed | Check both clocks and the server certificate expiry. Compare the build CA fingerprint with **ATOM Echo setup**. Rebuild with the same public CA if different. Both host and board must support TLS 1.3. [Flash the new firmware](firmware.md) if the board still uses TLS 1.2. |
 | Blue or red without a capture | Wait for red before speaking. After a tap, pause or tap again to send. After a hold, release to send. A broken connection discards an incomplete recording. Check storage, queue counts and security events. |
 | `franki.receiver` only | First-use downloads and loading take time. Check the terminal and model verification below. Listen to the matching WAV privately to check capture quality. |
-| The microphone stops when I let go | Check **ATOM Echo setup** for [tap to talk](firmware.md) support. Release within 0.8 seconds for a tap. Older firmware and receivers require holding the button. |
-| Recording stops mid-sentence or stays red | A pause of about 2½ seconds can end a tapped recording. Hold the button for long pauses. If background voices keep the microphone active, tap again to send. **Debug log → Recordings** shows the stop reason under `franki.receiver`. |
-| `franki.stt` reports `no_speech` | Silence detection found no usable speech. Try a clear English sentence closer to the microphone. |
 | `not_configured` or a provider error | Check [model selection](providers.md), key, account access or Ollama availability. Refresh installed models. Check that the model supports the required tools and structured output. |
 | `franki.response` completed but no sound | Check `franki.speech`. Verify Piper assets, Echo connection and [firmware](firmware.md). A newer recording can supersede a pending reply. |
 | A tool is missing or denied | Check [computer access](tools.md), provider sharing and external grants. Check audit availability and disk space. Try a fresh button recording. |
 | A shell command fails to write a file | Ask Franki to run `whoami`, `pwd` and `ls -ld` on the relevant folder. Check the account’s permissions, mount options and free space. Check the target before retrying in case a command partially succeeded. |
 | Franki misses a follow-up | Check **Debug log → Context** for the earlier recording, the history budget and any search warning. Review memory and file sharing. If a target is unclear, cancel and give the exact file path. |
-| A confirmation fails | Check **Debug log → Confirmations**. After playback finishes, say “Yes” to approve or “Cancel” to stop. If Franki asks again, reply within the original 60 seconds. A changed target, disconnect, new settings or timeout can invalidate the proposal. [Review the rules](security.md). |
 
-**Retry latest** is available while live for a completed transcript when the latest response is idle and no confirmation is pending. It can incur provider charges and has no tool access. Check actual file or external state before repeating an action. Playback does not automatically resume on reconnect.
+## Why did the Echo stop listening?
+
+If recording ends as soon as you let go, check **ATOM Echo setup** for [tap to talk](firmware.md) support. Release in less than 0.8 seconds for a tap. Older firmware and receivers require holding the button. For a tapped recording, look under **Debug log → Recordings** for a `franki.receiver` line.
+
+| Tap to talk message | What happened |
+| --- | --- |
+| Pause after speech | Franki heard about 2½ seconds of quiet. Hold the button to speak through longer pauses. |
+| No speech detected | The first six seconds passed without detected speech. Wait for red, then speak clearly near the Echo. |
+| Stopped on Echo | The Echo ended the recording, for example after a second tap or at the 29-second limit. |
+| automatic stop unavailable | Speech detection failed. Tap again while red to send, or use hold-to-talk for the next recording. |
+
+If background voices keep the light red, tap again to send. The separate `franki.stt` status `no_speech` means transcription produced no usable text. A silent tap cannot approve or decline an action.
+
+## Why didn’t Franki accept my confirmation?
+
+Open **Debug log → Confirmations**. Clear the text filter, choose **INFO+** and return to **Live**. The highlighted line appears while an action is pending. Reply by voice on the Echo and check the outcome in the log.
+
+- **Wait for the Echo to finish speaking** means the prompt is still playing or awaiting playback. Once you see **Awaiting confirmation**, make a fresh recording saying “Yes” or “Cancel”.
+- If Franki asks again, listen to the prompt and reply within the original 60 seconds. Tap again after speaking to send sooner. The time includes transcription and validation.
+- An expired request, a changed target or an interrupted connection requires a fresh request. Check the outcome before repeating an action. See [spoken approval](security.md).
+
+## Where did my task go?
+
+A new recording can interrupt a foreground request, even during a grumble. Check **Debug log → Agent and working sounds** for **Working in the background** and a task number. Ask “List my tasks” after reconnecting. If the task is paused, follow the [resume instructions](tools.md). Check any file changes before starting over.
+
+**Retry latest** generates a fresh reply to the latest completed transcript without tools or earlier conversation context. It can incur provider charges. Use it while live with a configured model, an idle response and no pending confirmation. It cannot resume a background task or approve an action. Playback does not automatically resume on reconnect.
 
 ## Check model files
 

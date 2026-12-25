@@ -38,13 +38,15 @@ The admin page checks the local peer, host and browser origin. The sign-in page,
 
 Franki uses owner-only files for sensitive settings. Anyone controlling that account can still read or alter them. The files are not encrypted by Franki.
 
-## Approve one action
+## Which commands need confirmation?
 
-With [shell access](tools.md) enabled, routine commands such as `date`, listings, reads and new file creation can run immediately. Franki asks for approval when she recognizes an overwrite, move or deletion, when the model flags a destructive command, or when forgetting a memory. An approved `rm` deletes the file directly. Franki cannot undo it. External tools keep their configured permissions.
+With [shell access](tools.md) enabled, routine commands such as `date`, listings, reads and new file creation can run immediately. Franki asks for approval when she recognizes an overwrite, move or deletion, when a write target is uncertain, when the model flags a destructive command, or when forgetting a memory. An approved `rm` deletes the file directly. Franki keeps no recovery copy. External tools keep their configured permissions.
 
 **A confirmation prompt cannot guarantee that every destructive action will be caught.** A script, an unfamiliar program or a computed filename can change data without a prompt. An instruction hidden in a file, web page or tool result could mislead the model. Anything the account can access is available to a command, even if you have turned off sharing of tool results.
 
-1. To test a prompt, ask Franki to replace a test note you created earlier. Listen to the proposed action. In **Debug log**, choose **All sources** or **Confirmations** and resume **Live**. A highlighted `franki.confirm` line shows the pending action and the time left. For shell commands, check the full command and working directory on this line.
+## What to say to confirm or cancel an action
+
+1. Listen to the proposed action. To review it on the host, open **Debug log → Confirmations**, choose **INFO+** and make sure the log is **Live**. The highlighted `franki.confirm` line shows the pending action and countdown. For shell commands, check the full command and working directory, including any operations combined in that command.
 2. Wait for the Echo to finish speaking. If you want the proposed action, tap and release the button, wait for red, say **“Yes”**, then pause or tap again to send. “Yes, please”, “Yep”, “Go ahead”, “Yes, confirm” and “Yes, confirmed” also work.
 3. Say **“No”** or **“Cancel”** to decline. Words like “stop” and “wait” cancel the action even if you also said “yes”. To change the target, cancel and make a fresh request.
 
@@ -52,11 +54,15 @@ Franki checks the whole reply locally. If you ask a question or the reply is unc
 
 If you are away from the host and the spoken preview is incomplete, cancel. Avoid approving actions based only on a model’s description of what a tool might do. Files and external tool results can contain misleading instructions.
 
+## What happens after approval
+
 Franki keeps one proposal in memory and uses it only once. Before running the action, Franki checks the session, permissions and tool definition and uses the stored arguments. Franki rechecks the working directory, identified file targets and memory entries for changes. She cannot check every file a script might use. For external MCP tools, Franki does not check whether the remote data changed while you were deciding.
 
-Approval applies to one action. With result sharing enabled, Franki passes the verified tool result back to the original task so it can finish the request, check the result and report what happened. Approval words stay in the local decision process. A later destructive action needs a new spoken decision. If command results must stay local, the request ends with a local response.
+Approval applies to one action. With result sharing enabled, Franki returns the successful tool result to the original task so she can finish the request, check the result and report what happened. A later destructive action needs a new spoken decision. If command results must stay local, the request ends with a local response.
 
-A disconnect, interrupted prompt, settings change or restart can clear a pending action. A paused [background task](tools.md) retains no approval. Resuming it requires a new decision for any remaining destructive action. UI retries and startup recovery have no tool session.
+Franki interprets your decision locally. The recording, transcript and reply can still be saved. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
+
+A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool or retention settings also clears it. Adjusting **Working sounds** leaves it intact. A paused [background task](tools.md) retains no approval. UI retries and startup recovery have no tool session.
 
 ## Stop access and investigate
 

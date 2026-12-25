@@ -8,7 +8,7 @@ Franki stores private state in `.local/` under its working directory by default.
 | --- | --- |
 | `admin.key` | Local admin credential |
 | `tls/ca.key` and `tls/ca.pem` | Private CA signing key and public certificate used for the Echo connection |
-| `settings.json` | Pairing and service credentials, model, prompt, permissions and retention |
+| `settings.json` | Pairing and service credentials, model, prompt, permissions, working sounds and retention |
 | `network.json` | Optional reserved address pair for LAN audio |
 | `recordings/` | Microphone WAV, transcript text and JSON, response text and JSON, speech status and timings |
 | `speech/` | Synthesized reply WAVs |
@@ -16,7 +16,7 @@ Franki stores private state in `.local/` under its working directory by default.
 | `tasks.sqlite3` | Unfinished background task numbers, recording references, sharing permissions, step states, tool names, eligible file changes and action fingerprints |
 | `security.sqlite3` | Security events |
 | `models/`, `voices/` | Downloaded Whisper and Piper files |
-| `platformio/` | Firmware toolchain when using the documented build commands |
+| `platformio8/` | Firmware toolchain under the checkout’s `.local/` when using the documented build commands |
 
 For a custom directory, pass `--data-dir` with the same private path on every start. The receiver looks for keys, network configuration, recordings and models there. The standalone asset command uses `.local/` in the current directory. With a custom location, the receiver can download models there on first use.
 
@@ -28,11 +28,11 @@ Go to **Franki configuration → Storage and retention**. Choose separate lifeti
 - **1–3650 days** permanently removes expired data, including existing files. Cleanup runs at startup and hourly when idle. File age follows modification time. A content-free status can remain beside a WAV to prevent automatic reprocessing.
 - **Recording storage limit** defaults to 2048 MiB across recordings and speech. It accepts 64–65536 MiB. Franki reserves room for pending work and checks for at least 128 MiB of additional free space. It can reject a recording or retry near the limit. Lowering the limit does not immediately free space.
 
-These settings leave [long-term memory](memory.md), backups and model caches alone. Stored replies can contain provider output and private tool results.
+These settings leave [long-term memory](memory.md), unfinished task checkpoints, backups and model caches alone. Stored replies can contain provider output and private tool results. Saving retention settings pauses background tasks and clears any pending confirmation.
 
 ## Stop and back up
 
-Wait for playback and pending work to finish. Stop foreground Franki with **Ctrl+C**. Stop any standalone memory client. If you run an existing service, use its service manager instead. Keep the host stopped while copying the databases and any associated journal files.
+Ask “List my tasks.” Let active tasks finish, or [pause them](tools.md) and wait for any running command to finish. Wait for playback to end. Stop foreground Franki with **Ctrl+C**. Stop any standalone memory client. If you run an existing service, use its service manager instead. Keep the host stopped while copying the databases and any associated journal files.
 
 For the default directory, the following example copies all state and caches into a new private folder under home. Check available space first. Keep backups outside the checkout and out of shared or synced folders.
 
@@ -73,4 +73,8 @@ For a lost, compromised or expiring CA, stop Franki, move the old `tls/` directo
 - **Damaged settings.** Stop Franki and preserve the current data directory. Restore just `settings.json` from a known good backup with owner-only permissions. Start on loopback, review keys, provider sharing, computer access and MCP permissions, then reconnect. An older backup can restore revoked credentials.
 - **Damaged memory database.** Stop all clients and preserve the entire current database and its journals separately. Restore a consistent stopped backup as a unit. Mixing files from different snapshots risks data loss. Restoring an old archive loses newer changes and can reintroduce forgotten information.
 
-Check the [debug log](troubleshooting.md) after recovery. Startup can resume unfinished transcription and the newest unanswered turn. A configured provider can receive that transcript. Startup recovery cannot use tools.
+## What resumes after a restart
+
+Check the [debug log](troubleshooting.md) after recovery. Franki can finish pending transcriptions and generate replies for them. She also checks the newest recording for an unanswered transcript. A configured provider can receive these transcripts. Startup recovery has no tool access. If reply generation was interrupted, Franki marks the latest attempt as an error and waits for an explicit retry.
+
+Unfinished background tasks return **paused**. The task database refers to the original request in the memory database, so keep both from the same backup. Ask “List my tasks” and [resume by number](tools.md). No approval survives a restart. If a command may already have run, check its effects before giving a new request.

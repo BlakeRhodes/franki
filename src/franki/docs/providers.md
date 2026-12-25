@@ -8,7 +8,7 @@ Open **Franki configuration → Reasoning model & character**. Choose one provid
 2. Select **OpenAI** and a model your API project can access. The dropdown is a list built into Franki. Its default is `gpt-6.3-astra`. Selecting a name does not confirm account access.
 3. Enter the key in **OpenAI API key**. On later saves, leaving this blank preserves it. To clear it, select **Remove saved API key** and save.
 
-Franki uses the Responses API. Topic selection and answering can make separate requests, with additional requests for tools. The [history budget](memory.md) is a ceiling. Only the selected exchanges and matching excerpts go into the answer request. Long inputs can cost more. Check your model’s [context window and pricing](https://developers.openai.com/api/docs/models/gpt-6-luna) before extended sessions.
+Franki uses the Responses API. Topic selection and answering can make separate requests, with additional requests for tool results, verification and background work. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
 
 ## Ollama
 
@@ -35,15 +35,17 @@ For local inference use a locally installed model on the host. A remote server o
 | Share command output with the reply provider | Keeps command results out of the model request, later history and retrieval. Command output can reach the model only when both file and command sharing are enabled. |
 | Share saved memories, topic titles and earlier conversation history | Omits the router preview, earlier exchanges, past tool summaries and automatic archive matches. Disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
 
-Franki can send text from the [bundled guides](tools.md) to the model even when all three options are off.
+Franki can send text from the [bundled guides](tools.md) to the model even when all three options are off. She interprets spoken approvals and task controls locally. Those exchanges can still be archived and later shared as eligible conversation history.
+
+If either file or command sharing is off, a shell call ends the task with a local response. Franki cannot pass its output back to the model for further steps or verification. Resuming a paused [background task](tools.md) requires memory sharing, access to the original exchange and the same file and command sharing settings.
 
 The choices apply to future requests. Franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. The signed-in [Memory tab](memory.md) searches the full archive locally, even when sharing is off.
 
 ## Save and test
 
-Edit **Franki’s character prompt** for tone and length. Keep secrets out of the prompt. Select **Save settings** and record a new question. Existing queued replies keep their prior settings. Saving alone does not trigger playback.
+Edit **Franki’s character prompt** for tone and length. Keep secrets out of the prompt. Select **Save settings** and record a new question. Saving pauses background tasks and clears pending approvals. Queued replies keep their earlier model settings and can fail if sharing permissions changed.
 
-Look for `franki.response` followed by `franki.speech` in **Debug log**. The LED turns cyan as the Echo speaks, then returns to green. Use **Retry latest** while live to regenerate the last completed transcript without tools. This can incur charges.
+For a short question, look for `franki.response` followed by `franki.speech` in **Debug log**. The LED turns cyan as the Echo speaks, then returns to green. **Retry latest** generates a new answer to the latest completed transcript without tools or conversation history. This can incur charges.
 
 If models fail to load or the answer never arrives, use [logs and troubleshooting](troubleshooting.md).
 

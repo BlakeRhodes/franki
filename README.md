@@ -1,6 +1,6 @@
 # Franki
 
-Franki turns an original M5Stack ATOM Echo into a voice assistant. Tap and release the front button, wait for the red light and speak. Pause for about 2½ seconds or tap again to send. Hold-to-talk also works. A Linux host transcribes English speech with Whisper, gets a reply from OpenAI or Ollama and reads it back using Piper. Franki can also remember things, work with local files and use MCP tools.
+Franki turns an original M5Stack ATOM Echo into a voice assistant. A Linux host transcribes English speech with Whisper, gets a reply from OpenAI or Ollama and reads it back using Piper. Franki can remember conversations, run shell commands and use MCP tools.
 
 **[Start here](src/franki/docs/index.md)** for a new installation. If the receiver is running, open [Franki](http://127.0.0.1:8766/) or the [local documentation](http://127.0.0.1:8766/docs/) on the host.
 
@@ -15,9 +15,13 @@ Franki turns an original M5Stack ATOM Echo into a voice assistant. Tap and relea
 3. [Pair it, restrict network access and test speech](src/franki/docs/network.md).
 4. [Choose a reply model and review privacy](src/franki/docs/providers.md).
 
-## While Franki works
+## Use the Echo
 
-Short, wordless grumbles start after about three seconds. Tap during a grumble to interrupt it and speak. Adjust **Working sounds** in Franki configuration. For longer requests, say “Do that in the background” or let Franki switch automatically. Ask “What are you working on?” for progress. [See task controls and examples](src/franki/docs/tools.md).
+**Tap and release the front button when the light is green.** Speak when it turns red. Pause for about 2½ seconds or tap again to send. For longer pauses, hold the button while speaking and release to send. Check **ATOM Echo setup** for the controls your [firmware](src/franki/docs/firmware.md) supports.
+
+- **While waiting**, you may hear a wordless grumble after about three seconds. Tapping during a grumble starts a new recording and interrupts the foreground request. Let spoken replies finish before pressing the button.
+- **To keep working while you ask another question**, include “in the background” in the request. Long requests can also switch automatically after about 15 seconds. Wait for the task number, then ask “What are you working on?” [See task controls](src/franki/docs/tools.md).
+- **When Franki asks for confirmation**, wait for the prompt to finish. Within 60 seconds, make a new recording saying “Yes” to approve that action or “Cancel” to decline. Follow progress and [confirmations](src/franki/docs/security.md) in **Debug log**.
 
 ## Reference
 
