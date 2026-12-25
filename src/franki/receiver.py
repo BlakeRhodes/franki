@@ -23,6 +23,7 @@ from franki import documentation, echo_tls, retention, working
 from franki.admin import Administration
 from franki.confirmation import VoiceConfirmations
 from franki.conversation import Conversations
+from franki.jobs import TaskManager
 from franki.mcp_tools import HTTPMCPConnection, discover
 from franki.memory import TOPIC_TIMEOUT, MemoryStore
 from franki.policy import BLOCKED, RESTRICTED, external_decision
@@ -136,6 +137,10 @@ class Receiver:
         for worker in (speech, transcriptions, responses):
             if worker is not None:
                 worker.confirmations = self.confirmations
+        self.jobs = None
+        if speech and responses and responses.conversations:
+            self.jobs = responses.jobs = TaskManager(self.settings, speech, self.confirmations)
+            self.jobs.forget_removed(responses.conversations.store)
         self.echo_ip = echo_ip
         self.connections = MinuteLimit(12)
         self.auth_failures = MinuteLimit(5)
@@ -146,8 +151,15 @@ class Receiver:
             self.last_recording = previous[-1].name
             self.speaker.latest_recording = self.last_recording
 
+    def reset_work(self):
+        if self.jobs:
+            self.jobs.disconnect()
+        self.confirmations.reset()
+
     def capacity(self):
         outstanding = sum(w.queue.qsize() + int(w.busy) for w in self.workers.values())
+        if self.jobs:
+            outstanding += len(self.jobs.running)
         if any(w.queue.full() for w in self.workers.values()):
             return "queue"
         if not retention.has_capacity(self.settings, outstanding):
@@ -159,6 +171,7 @@ class Receiver:
             self.cleaning
             or self.speaker.capturing
             or self.confirmations.valid()
+            or (self.jobs and self.jobs.running)
             or any(w.busy or not w.queue.empty() for w in self.workers.values())
         ):
             return
@@ -249,6 +262,8 @@ class Receiver:
                                 )
                                 continue
                             pcm = bytearray()
+                            if self.jobs:
+                                self.jobs.new_capture()
                             self.confirmations.begin(ws)
                             self.speaker.begin_capture()
                             started = asyncio.get_running_loop().time()
@@ -334,7 +349,7 @@ class Receiver:
             self.connected = False
             self.tls_version = None
             self.connection = None
-            self.confirmations.reset()
+            self.reset_work()
             self.sounds.stop()
             self.speaker.disconnect(ws)
         return ws
@@ -385,7 +400,7 @@ class Receiver:
                     if not isinstance(body, dict):
                         raise TypeError("Expected settings object")
                     self.settings.save(body.get("device_token"))
-                    self.confirmations.reset()
+                    self.reset_work()
                     if self.connection is not None:
                         await self.connection.close(code=1008, message=b"Pairing key changed")
                 except (ValueError, TypeError):
@@ -456,7 +471,7 @@ class Receiver:
                     if not isinstance(body, dict):
                         raise TypeError("Expected settings object")
                     self.settings.save_response(body)
-                    self.confirmations.reset()
+                    self.reset_work()
                 except (ValueError, TypeError) as error:
                     return web.json_response({"error": str(error)}, status=400)
             return web.json_response(self.settings.response.public())
@@ -517,7 +532,7 @@ class Receiver:
                     if not isinstance(body, dict):
                         raise TypeError("Expected a settings object")
                     self.settings.save_mcp_servers(body.get("servers"))
-                    self.confirmations.reset()
+                    self.reset_work()
                 except (ValueError, TypeError) as error:
                     return web.json_response({"error": str(error)}, status=400)
             return web.json_response(
@@ -533,7 +548,7 @@ class Receiver:
             try:
                 body = await request.json()
                 self.settings.save_tool_policy(body)
-                self.confirmations.reset()
+                self.reset_work()
             except (ValueError, TypeError) as error:
                 return web.json_response({"error": str(error)}, status=400)
             return web.json_response({"computer_enabled": self.settings.computer_enabled})
@@ -570,7 +585,7 @@ class Receiver:
                     self.settings.save_retention(await request.json())
                 except (TypeError, ValueError) as error:
                     return web.json_response({"error": str(error)}, status=400)
-                self.confirmations.reset()
+                self.reset_work()
             events = self.audit.recent()
             return web.json_response(
                 {

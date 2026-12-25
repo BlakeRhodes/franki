@@ -8,6 +8,7 @@ The newest lines are at the bottom. **Live** checks every three seconds. Scroll 
 
 - **INFO+** shows the normal flow, warnings and errors. Choose **WARN+** or **ERROR** to narrow it down. **DEBUG+** adds stage times.
 - **Older** and **Newer** page through 20 recordings at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
+- Choose **Agent and working sounds** for task starts, plan counts, checks, pauses and background announcements. **DEBUG+** includes working sound clips. If Franki is silent, try **Franki configuration → Working sounds → Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
 - Choose **Confirmations** to follow requests, playback, unclear replies, approvals, cancellations, expiries and outcomes. The highlighted `franki.confirm` line shows details while a decision is pending. When the action ends, the history keeps its status without the private arguments.
 - Choose **Context** to inspect what went into each model request. The `franki.context` line shows recent exchanges, older topic history, tool summaries, archive matches and estimated history tokens. At **DEBUG+** the latest 12 recording IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
 - Times use the browser’s time zone. The console reconstructs events from saved data. Missing stage times fall back to an earlier milestone or capture time. Tool summaries use the response time. IDs abbreviate recording or session identifiers.
@@ -55,6 +56,6 @@ The latest attempt’s `.timing.json` stores elapsed seconds, stage counts, mile
 
 - Per rolling minute the configured Echo can make 12 connection attempts, five failed authentications and 12 recording starts. Reconnecting does not reset these limits.
 - Transcription, response and speech each queue up to eight jobs. Check the storage and queue line below the console.
-- Each turn has up to eight provider requests, twelve tool attempts and a 180-second response deadline. Malformed or truncated model replies can cause errors.
+- Foreground turns have up to eight provider requests, twelve tool attempts and a 180-second response deadline. [Background tasks](tools.md) can use up to 32 provider requests, 48 tool attempts and an hour per run. A command has its own timeout. Malformed or truncated model replies can cause errors.
 - Up to eight external servers are supported. Discovery allows eight pages, 128 tools and 512 KiB of catalog data per server, with 256 tools total. MCP streams are limited to 1 MiB and provider tool results to 128 KiB. Request smaller pages.
 - Admin configuration requests have a 512 KiB limit. Shorten large prompts and retry.

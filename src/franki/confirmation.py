@@ -220,12 +220,15 @@ class VoiceConfirmations:
             if self.deadline is not None and self.clock() >= self.deadline:
                 reason = "expired"
             self.audit(self.action, reason, "blocked")
+            job = getattr(self.original, "job", None)
+            if job and job.number and job.state == "waiting for approval":
+                job.stop("cancelled")
         if self.timer:
             self.timer.cancel()
         self.timer = None
         self.session = self.live = self.original = self.action = self.deadline = None
         self.phase_started = self.prompt_timing = None
-        self.config = self.text = None
+        self.config = self.text = self.continuation = None
         self.reply = False
 
     def begin(self, session):
@@ -342,7 +345,7 @@ class VoiceConfirmations:
         self.audit(self.action, "requested", "awaiting_playback")
         raise PromptRequired
 
-    async def execute(self, registry, timing, text, result, *, activity=None):
+    async def execute(self, registry, timing, text, result, *, activity=None, approved=None):
         # Claim the sole action synchronously. No provider participates in approval.
         action = self.action
         live_reply = (
@@ -373,9 +376,12 @@ class VoiceConfirmations:
             result["confirmation"] = "clarify"
             return CLARIFY
         if reply is Reply.DECLINE:
+            result["confirmation"] = "declined"
             self.reset()
             return CANCELLED
         self.action = None
+        if timing.feedback and timing.feedback.active is timing:
+            timing.feedback.refresh()
         dispatched = False
         try:
             async with registry.open() as box:
@@ -399,10 +405,29 @@ class VoiceConfirmations:
                     or self.clock() >= self.deadline
                 ):
                     return CHANGED
+
+                def still_approved():
+                    return (
+                        self.fresh(timing, text)
+                        and self.deadline is not None
+                        and self.clock() < self.deadline
+                    )
+
+                box.is_current = still_approved
                 dispatched = True
                 output = json.loads(await box.execute_confirmed(action))
                 if activity is not None:
                     activity.extend(box.activity)
+                if (
+                    approved is not None
+                    and output.get("ok")
+                    and (
+                        self.fresh(timing, text)
+                        or (timing.background and timing.job and timing.job.valid())
+                    )
+                    and not box.policy.local_only(action.server, action.tool)
+                ):
+                    approved.update(output)
                 return outcome(action, output)
         except Exception:  # noqa: BLE001 - never retry ambiguous completion
             return "I couldn't verify completion. Check the result before trying again."
@@ -410,7 +435,12 @@ class VoiceConfirmations:
             if not dispatched:
                 self.audit(action, "changed", "blocked")
             if self.live is timing:
+                session = self.session
                 self.reset()
+                if approved:
+                    # Only the original task continues. Re-arm the channel for a *new* proposal.
+                    self.session, self.live, self.text = session, timing, text
+                    self.config = self.settings.data
 
 
 def outcome(action, output):

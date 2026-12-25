@@ -69,7 +69,7 @@ Wait for **ATOM Echo connected** and a green LED. Hold the front button until re
 | Green | Ready |
 | Blue | Waiting for the server to start or acknowledge a recording |
 | Red | Capturing speech |
-| Cyan | Playing a reply, with the microphone off |
+| Cyan | Playing a reply or a working sound with the microphone off. Hold the button to interrupt a grumble. |
 
 With no model configured, `not_configured` is expected. If the log is empty or the LED stays amber, see [troubleshooting](troubleshooting.md).
 

@@ -90,7 +90,13 @@ class ToolPolicy:
         decision = self.classify(server, tool)
         if decision is Decision.DENY or server != "computer":
             return decision
-        if arguments.keys() - {"command", "working_directory", "timeout", "destructive"}:
+        if arguments.keys() - {
+            "command",
+            "working_directory",
+            "timeout",
+            "destructive",
+            "write_paths",
+        }:
             return Decision.DENY
         try:
             plan = plan_command(**arguments)

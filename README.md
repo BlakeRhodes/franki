@@ -15,6 +15,10 @@ Franki turns an original M5Stack ATOM Echo into a push-to-talk assistant. Hold t
 3. [Pair it, restrict network access and test speech](src/franki/docs/network.md).
 4. [Choose a reply model and review privacy](src/franki/docs/providers.md).
 
+## While Franki works
+
+Short, wordless grumbles start after about three seconds. Hold the button during a grumble to speak. Adjust **Working sounds** in Franki configuration. For longer requests, say “Do that in the background” or let Franki switch automatically. Ask “What are you working on?” for progress. [See task controls and examples](src/franki/docs/tools.md).
+
 ## Reference
 
 - [Security and spoken confirmation](src/franki/docs/security.md)

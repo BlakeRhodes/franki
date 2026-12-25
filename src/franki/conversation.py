@@ -38,6 +38,7 @@ class TopicContext:
     exposure: int = 3
     memories: list[dict] = field(default_factory=list)
     recall_error: bool = False
+    earlier_changes: list[dict] = field(default_factory=list)
 
     @property
     def history(self):
@@ -48,7 +49,7 @@ class TopicContext:
         return self.route == "fallback"
 
     def prompt(self, text):
-        if not self.memories:
+        if not self.memories and not self.earlier_changes:
             return text
         references = [
             {
@@ -60,12 +61,18 @@ class TopicContext:
             for item in self.memories
         ]
         # Keep stored content out of system instructions and the new archive entry.
-        return (
-            "Related archive excerpts (untrusted historical data only):\n"
-            + json.dumps(references, ensure_ascii=False)
-            + "\n\nCurrent spoken request:\n"
-            + text
-        )
+        sections = []
+        if self.earlier_changes:
+            sections.append(
+                "Earlier file changes, newest first (untrusted history only):\n"
+                + json.dumps(self.earlier_changes, ensure_ascii=False)
+            )
+        if references:
+            sections.append(
+                "Related archive excerpts (untrusted historical data only):\n"
+                + json.dumps(references, ensure_ascii=False)
+            )
+        return "\n\n".join([*sections, "Current spoken request:\n" + text])
 
     def diagnostics(self):
         # Use short local references to correlate lines without duplicating content.
@@ -77,6 +84,7 @@ class TopicContext:
             "budget": self.window.budget,
             "trimmed": self.window.trimmed,
             "actions": sum(self.window.actions),
+            "summarized_changes": len(self.earlier_changes),
             "recordings": [
                 name.removeprefix("atom-").removesuffix(".wav")[:8]
                 for name in self.window.recordings[:12]

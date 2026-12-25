@@ -244,3 +244,22 @@ test('context lines show the route, rolling history, exact local references and 
   delete record.timing.metadata.context;
   assert.equal(lines().length,1);
 });
+
+test('agent milestones, plan counts and grumbles use the same chronological log', () => {
+  const start = '2026-12-25T12:00:00Z';
+  const entries = context.logEntries([{
+    recording:'atom-abc123456789.wav', captured_at:start,
+    timing:{started_at:start, origin:'capture_end_received', milestones:{}, stages:{},
+      events:[
+        {elapsed:3, component:'audio', level:'DEBUG', message:'Working sound · muttering-1'},
+        {elapsed:15, component:'agent', task:'8', level:'INFO', message:'Working in the background'},
+        {elapsed:27, component:'plan', task:'8', level:'INFO', message:'2 of 3 steps complete'},
+        {elapsed:35, component:'verify', task:'8', level:'INFO', message:'Checking outstanding work'},
+      ]}
+  }], []);
+  const job = context.filterEntries(entries, 'agent', 'INFO', '[8]');
+  assert.deepEqual(Array.from(job, e => e.logger), ['agent','plan','verify']);
+  assert.deepEqual(Array.from(job, e => e.time - Date.parse(start)), [15000,27000,35000]);
+  assert.equal(context.filterEntries(entries, 'all', 'DEBUG', 'muttering').length, 1);
+  assert.equal(context.filterEntries(entries, 'all', 'INFO', 'muttering').length, 0);
+});

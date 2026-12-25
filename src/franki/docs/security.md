@@ -54,7 +54,9 @@ If you are away from the host and the spoken preview is incomplete, cancel. Avoi
 
 Franki keeps one proposal in memory and uses it only once. Before running the action, Franki checks the session, permissions and tool definition and uses the stored arguments. Franki rechecks the working directory, identified file targets and memory entries for changes. She cannot check every file a script might use. For external MCP tools, Franki does not check whether the remote data changed while you were deciding.
 
-A disconnect, interrupted prompt, settings change or restart can clear a pending action. UI retries and startup recovery have no tool session.
+Approval applies to one action. With result sharing enabled, Franki passes the verified tool result back to the original task so it can finish the request, check the result and report what happened. Approval words stay in the local decision process. A later destructive action needs a new spoken decision. If command results must stay local, the request ends with a local response.
+
+A disconnect, interrupted prompt, settings change or restart can clear a pending action. A paused [background task](tools.md) retains no approval. Resuming it requires a new decision for any remaining destructive action. UI retries and startup recovery have no tool session.
 
 ## Stop access and investigate
 

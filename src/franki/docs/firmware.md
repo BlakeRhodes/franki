@@ -71,4 +71,10 @@ Check the connection again and test a spoken question. The same USB procedure ca
 
 ---
 
+## Interrupting a working sound
+
+With current firmware the Echo advertises `working_sounds` when it connects. A button press during one of these short clips stops playback and starts a new push-to-talk capture on the same press. Regular answers and confirmation prompts still play to the end. Older protocol 2 devices can play ordinary replies but remain silent during processing until you update the firmware.
+
+Check the feature under **Franki configuration → Working sounds**. Choose **Preview on Echo**, hold the button during the sound and wait for red. Speak a short question and release. Look for one new recording and its transcript in the debug log.
+
 Next → [Pair and connect](network.md)

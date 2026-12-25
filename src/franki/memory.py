@@ -112,6 +112,21 @@ class MemoryStore:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def request_for_recording(self, recording, mask):
+        row = self.connection.execute(
+            "SELECT user_text FROM entries WHERE recording=? AND (exposure & ~?)=0",
+            (recording, mask),
+        ).fetchone()
+        return row["user_text"] if row else None
+
+    def forgotten(self, recording):
+        return (
+            self.connection.execute(
+                "SELECT 1 FROM forgotten_recordings WHERE recording=?", (recording,)
+            ).fetchone()
+            is not None
+        )
+
     def current_topic(self) -> dict | None:
         row = self.connection.execute(
             """

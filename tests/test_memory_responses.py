@@ -455,6 +455,7 @@ async def test_automatic_private_result_is_spoken_locally_and_excluded_from_hist
 
         client = MagicMock()
         client.return_value.__aenter__.return_value.post = respond
+        client.return_value.__aenter__.return_value.get = MagicMock()
         monkeypatch.setattr(responses, "ClientSession", client)
 
     store = MemoryStore(data / "memory.sqlite3")
@@ -572,8 +573,11 @@ async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
                     output = call(f"printf %s {shlex.quote(original)} > Frankie.md")
                 case 2:
                     assert json.loads(messages[-1]["output"])["ok"]
-                    output = [final_message("I created the alphabet table.")]
+                    output = call("cat -- Frankie.md")
                 case 3:
+                    assert json.loads(messages[-1]["output"])["result"]["stdout"] == original
+                    output = [final_message("I created the alphabet table.")]
+                case 4:
                     assert messages[0] == {"role": "user", "content": create}
                     assert messages[-1] == {"role": "user", "content": edit}
                     summary = messages[1]["content"]
@@ -584,9 +588,16 @@ async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
                     (created,) = activity[0]["created"]
                     assert created == str(target)
                     output = call(f"cat -- {shlex.quote(created)}")
-                case 4:
+                case 5:
                     assert json.loads(messages[-1]["output"])["result"]["stdout"] == original
                     output = call(f"printf %s {shlex.quote(updated)} > {shlex.quote(str(target))}")
+                case 6:
+                    assert json.loads(messages[-1]["output"])["result"]["modified"] == [str(target)]
+                    assert messages[2]["content"] == edit
+                    output = call("cat -- Frankie.md")
+                case 7:
+                    assert json.loads(messages[-1]["output"])["result"]["stdout"] == updated
+                    output = [final_message("I replaced the letters and checked the table.")]
                 case _:
                     pytest.fail("Unexpected model request")
         return httpx.Response(200, json=response_output(output))
@@ -627,7 +638,7 @@ async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
         assert str(target) in voice.action.state["targets"]
         diagnostic = timing.data["metadata"]["context"]
         assert diagnostic["recordings"] == ["aaaa0000"]
-        assert diagnostic["recent"] == diagnostic["actions"] == 1
+        assert diagnostic["recent"] == 1 and diagnostic["actions"] == 2
         assert diagnostic["memories"] == []
         assert str(target) not in str(diagnostic) + str(first) + str(second)
         assert str(target) not in str(settings.audit.recent())
@@ -641,7 +652,7 @@ async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
         assert "computer__run_command" in history
         assert "printf" not in history and "🌭" not in history
         assert not store.history(None, None, mask=0, rolling=True).messages
-        assert len(requests) == 4 and len(routes) == 2
+        assert len(requests) == (7 if approved else 5) and len(routes) == 2
     finally:
         voice.reset()
         store.close()

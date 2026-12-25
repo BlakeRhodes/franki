@@ -299,6 +299,26 @@ class SpeechWorker:
         timing.save("speech_queued")
         self.queue.put_nowait((path, text, self.speaker.token, timing, perf_counter()))
 
+    async def announce(self, text, ready):
+        # Notifications have no recording, transcript, voice approval or latency side effects.
+        token = self.speaker.token
+        try:
+            with tempfile.TemporaryDirectory(dir=self.output) as tmp:
+                path = Path(tmp) / "notice.wav"
+                await asyncio.get_running_loop().run_in_executor(
+                    self.executor, self.synthesizer.synthesize, text, path
+                )
+                with wave.open(str(path), "rb") as audio:
+                    rate = audio.getframerate()
+                    pcm = audio.readframes(audio.getnframes())
+            if not ready():
+                raise SpeechError("superseded", "Foreground speech took priority.")
+            await self.speaker.send_pcm(None, token, rate, pcm, announcement=True)
+        except SpeechError:
+            raise
+        except Exception as error:
+            raise SpeechError("error", "Could not deliver the announcement.") from error
+
     async def start(self):
         # Never replay old spoken replies merely because Franki restarted.
         self.task = asyncio.create_task(self.run())

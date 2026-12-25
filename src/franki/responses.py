@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sqlite3
 import sys
 from pathlib import Path
 from time import perf_counter
@@ -10,9 +11,11 @@ from aiohttp import ClientError, ClientSession, ClientTimeout
 from langchain_core.messages.utils import count_tokens_approximately
 from openai import APIError, AsyncOpenAI
 
+from franki.agent import PLAN_SCHEMA, Agent, Call, ResponseError, Step
 from franki.confirmation import NO_PENDING, CannotConfirm, PromptRequired, explicit_confirmation
 from franki.conversation import ROUTER_INSTRUCTIONS, ROUTER_SCHEMA, Conversations
 from franki.destinations import direct_client
+from franki.jobs import BACKGROUND_LIMIT
 from franki.mcp_tools import LocalReply, MCPRegistry, ToolLimit
 from franki.retention import QUEUE_SIZE
 from franki.settings import OPENAI_MODELS, ResponseSettings, Settings, validate_ollama_url
@@ -57,13 +60,15 @@ COMPUTER_INSTRUCTIONS = (
     "Never move a file or keep a copy when the user asks to delete it. "
     "The shell has the host account's filesystem, network and environment access. "
     "Use working_directory to choose any directory. The default is home. "
-    "You can use redirects, programs and scripts to create files. Check the current result "
+    "You can use redirects, programs and scripts to create files. Include write_paths for "
+    "script outputs. For long commands, set an appropriate timeout in seconds. Check the current result "
     "before assuming a past access problem still applies. "
     "Use exact filenames, quote literal arguments, and use -- before filenames where supported. "
     "Use recent verified file paths for follow-ups. If the target is ambiguous, ask which file. "
     "Read the current file before editing. Set destructive=true for actions that overwrite, "
     "move, delete or otherwise risk losing data, including inside scripts. Routine commands "
     "and new files do not need this flag. Franki handles confirmation. "
+    "Keep separate destructive actions in separate tool calls so each can be approved. "
     "Check the exit status and output. Never repeat a command that may already have changed "
     "something without checking the result first. Keep secrets out of commands and responses."
 )
@@ -78,8 +83,8 @@ SPOKEN_CONVERSATION_INSTRUCTIONS = (
     "Take a conversational turn rather than deliver a complete essay: usually one or two "
     "short sentences are enough. A simple question or acknowledgement can get a few words. "
     "Give more detail when the user asks for it or the situation needs it; do not leave out "
-    "essential information just to be brief. When helping with a task, give the immediate "
-    "next step and leave room for the user to respond, unless they ask for all the steps. "
+    "essential information just to be brief. For instructions, explain what to do. For delegated "
+    "tasks, do the work and report the outcome. "
     "Ask one focused question when you need clarification. Do not automatically end every "
     "reply with a question or an offer to help. Avoid canned openings, formal summaries, "
     "stock praise, and phrases such as 'Certainly', 'Here is a breakdown', or 'In conclusion'. "
@@ -100,6 +105,17 @@ def instructions(config: ResponseSettings, toolbox=None) -> str:
         if names
         else "No tools are connected on this turn. Do not claim to read/write memory or operate devices."
     )
+    if names:
+        capabilities += (
+            " Complete the user's whole request. Use write_todos for complex tasks with at least "
+            "three steps, and keep it current. Skip planning for simple tasks and conversation. "
+            "After a tool result, check the remaining objective. After approval continue the "
+            "original request. Verify requested content, counts or state with a separate read "
+            "when needed. A successful exit alone does not prove the requested content. "
+            "For a failure, inspect evidence and try a safe alternative where possible. "
+            "Check for partial changes before retrying. Never bypass a denial or replay an "
+            "uncertain change. Report what you verified and any unfinished work honestly."
+        )
     if "memory__search_memory" in names:
         capabilities += " " + MEMORY_LOOKUP_INSTRUCTIONS
     if "memory__remember_memory" in names:
@@ -141,10 +157,6 @@ def instructions(config: ResponseSettings, toolbox=None) -> str:
     )
 
 
-class ResponseError(Exception):
-    """A safe error message that may be shown in the local UI."""
-
-
 async def ollama_context_length(config):
     """After routing, ask the same Ollama server for the loaded model's actual window."""
     try:
@@ -170,8 +182,6 @@ async def ollama_context_length(config):
 
 
 async def fit_provider_history(context, text, config, toolbox):
-    if not context.history and not context.memories:
-        return
     if config.provider == "ollama":
         window = await ollama_context_length(config)
     else:
@@ -183,7 +193,10 @@ async def fit_provider_history(context, text, config, toolbox):
     overhead = count_tokens_approximately(
         [
             {"role": "system", "content": instructions(config, toolbox)},
-            {"role": "user", "content": json.dumps(toolbox.tools, ensure_ascii=False)},
+            {
+                "role": "user",
+                "content": json.dumps([*toolbox.tools, PLAN_SCHEMA], ensure_ascii=False),
+            },
         ]
     )
     remaining = window - overhead - min(4096, window // 4)
@@ -195,34 +208,50 @@ async def fit_provider_history(context, text, config, toolbox):
             break
         context.memories.pop()
     context.window.fit(available)
-
-
-def model_rounds(toolbox=None):
-    timing = current.get()
-    for _ in range(8):
-        # A result already in the continuation must not leave the host after revocation.
-        if toolbox is not None and toolbox.policy.privacy_changed():
-            raise ResponseError("Privacy settings changed. Retry this recording if needed.")
-        if timing is not None:
-            if timing.model_requests >= 8:
+    if (
+        context.window.trimmed
+        and config.share_memory
+        and config.share_files
+        and config.share_commands
+    ):
+        # Use spare space for facts observed on the host. Never displace a newer pair.
+        kept = set(context.window.ids)
+        for identifier, change in context.window.changes:
+            if identifier in kept:
+                continue
+            context.earlier_changes.append(change)
+            left = remaining - count_tokens_approximately(
+                [{"role": "user", "content": context.prompt(text)}]
+            )
+            if left < context.window.tokens:
+                context.earlier_changes.pop()
                 break
-            timing.model_requests += 1
-        yield
-    raise ResponseError(
-        "Reached the eight model requests allowed per turn. Check completed actions before retrying."
-    )
+            available = left
+    toolbox.context_available = available
 
 
 class ResponseClient:
     async def generate(
-        self, text: str, config: ResponseSettings, history=None, toolbox=None
+        self,
+        text: str,
+        config: ResponseSettings,
+        history=None,
+        toolbox=None,
+        *,
+        continuation=None,
+        approved=None,
     ) -> str:
+        agent = continuation or Agent(text, history)
+        provider = self.openai if config.provider == "openai" else self.ollama
+
+        async def request(messages, extra):
+            return await provider(messages, config, toolbox, extra)
+
         try:
-            async with asyncio.timeout(180):
-                if config.provider == "openai":
-                    return await self.openai(text, config, history, toolbox)
-                return await self.ollama(text, config, history, toolbox)
+            return await agent.drive(request, toolbox, config.provider, approved)
         except ToolLimit:
+            if (timing := current.get()) and timing.task_id:
+                raise ResponseError("Background task reached its tool limit.") from None
             raise ResponseError(
                 "Reached the twelve tool calls allowed per turn. Check completed actions before retrying."
             ) from None
@@ -286,7 +315,14 @@ class ResponseClient:
             raise ResponseError("Ollama returned a chat response without an assistant message.")
         return message
 
-    async def openai(self, text: str, config: ResponseSettings, history=None, toolbox=None) -> str:
+    async def openai(self, messages, config, toolbox, extra):
+        kwargs = self.openai_options(config)
+        if toolbox is not None and toolbox.tools:
+            kwargs["tools"] = [
+                *toolbox.openai_tools(),
+                {"type": "function", **PLAN_SCHEMA, "strict": False},
+            ]
+            kwargs["parallel_tool_calls"] = False
         try:
             async with AsyncOpenAI(
                 api_key=config.api_key,
@@ -295,119 +331,92 @@ class ResponseClient:
                 base_url="https://api.openai.com/v1",
                 http_client=direct_client(timeout=90),
             ) as client:
-                messages = [*(history or []), {"role": "user", "content": text}]
-                input_value = messages if history or toolbox is not None else text
-                kwargs = self.openai_options(config)
-                if toolbox is not None and toolbox.tools:
-                    kwargs["tools"] = toolbox.openai_tools()
-                    kwargs["parallel_tool_calls"] = False
-                for _ in model_rounds(toolbox):
-                    with stage("model_requests"):
-                        response = await client.responses.create(
-                            model=config.model,
-                            instructions=instructions(config, toolbox),
-                            input=input_value,
-                            max_output_tokens=4096,
-                            store=False,
-                            **kwargs,
-                        )
-                    if response.status != "completed":
-                        raise ResponseError(
-                            "The model did not complete a reply. Check the selected model and try a new recording."
-                        )
-                    calls = [item for item in response.output if item.type == "function_call"]
-                    if not calls:
-                        answer = response.output_text.strip()
-                        break
-                    if toolbox is None:
-                        raise ResponseError("The model requested a tool that is not connected.")
-                    # Reasoning items are forwarded internally for continuation,
-                    # never persisted in conversation history or shown/spoken.
-                    messages.extend(item.model_dump(exclude_none=True) for item in response.output)
-                    for call in calls:
-                        output = await toolbox.invoke(call.name, call.arguments, call.call_id)
-                        messages.append(
-                            {
-                                "type": "function_call_output",
-                                "call_id": output.tool_call_id,
-                                "output": output.content,
-                            }
-                        )
-                    input_value = messages
+                response = await client.responses.create(
+                    model=config.model,
+                    instructions=instructions(config, toolbox) + extra,
+                    input=messages[0]["content"]
+                    if len(messages) == 1 and toolbox is None
+                    else messages,
+                    max_output_tokens=4096,
+                    store=False,
+                    **kwargs,
+                )
         except APIError as error:
             raise self.api_error(error) from None
-        if not answer:
-            raise ResponseError("The model returned no final reply.")
-        return answer
+        if response.status != "completed":
+            raise ResponseError(
+                "The model did not complete a reply. Check the selected model and try a new recording."
+            )
+        calls = [
+            Call(item.name, item.arguments, item.call_id)
+            for item in response.output
+            if item.type == "function_call"
+        ]
+        # Opaque continuation items live for this task only.
+        return Step(
+            response.output_text,
+            calls,
+            [item.model_dump(exclude_none=True) for item in response.output],
+        )
 
-    async def ollama(self, text: str, config: ResponseSettings, history=None, toolbox=None) -> str:
-        try:
-            messages = [
-                {"role": "system", "content": instructions(config, toolbox)},
-                *(history or []),
-                {"role": "user", "content": text},
+    async def ollama(self, messages, config, toolbox, extra):
+        payload = {
+            "model": config.model,
+            "stream": False,
+            "think": False,
+            "messages": [
+                {"role": "system", "content": instructions(config, toolbox) + extra},
+                *messages,
+            ],
+            "options": {"num_predict": 4096},
+        }
+        if toolbox is not None and toolbox.tools:
+            payload["tools"] = [
+                *toolbox.ollama_tools(),
+                {"type": "function", "function": PLAN_SCHEMA},
             ]
-            async with ClientSession(timeout=ClientTimeout(total=120)) as client:
-                for _ in model_rounds(toolbox):
-                    payload = {
-                        "model": config.model,
-                        "stream": False,
-                        "think": False,
-                        "messages": messages,
-                        "options": {"num_predict": 4096},
-                    }
-                    if toolbox is not None and toolbox.tools:
-                        payload["tools"] = toolbox.ollama_tools()
-                    with stage("model_requests"):
-                        async with client.post(
-                            validate_ollama_url(config.ollama_url) + "/api/chat",
-                            allow_redirects=False,
-                            json=payload,
-                        ) as response:
-                            if response.status != 200:
-                                raise ResponseError(
-                                    f"Ollama returned HTTP {response.status}. "
-                                    "Check the server, installed model, and tool support."
-                                )
-                            body = await response.json()
-                    message = self.ollama_message(body)
-                    calls = message.get("tool_calls") or []
-                    if not isinstance(calls, list):
-                        raise ResponseError("Ollama returned an invalid tool-call list.")
-                    if not calls:
-                        break
-                    if toolbox is None:
-                        raise ResponseError("The model requested a tool that is not connected.")
-                    messages.append(message)
-                    for call in calls:
-                        function = call.get("function") if isinstance(call, dict) else None
-                        if not isinstance(function, dict) or not isinstance(
-                            function.get("name"), str
-                        ):
-                            raise ResponseError(
-                                "Ollama returned a tool call without a valid function name."
-                            )
-                        call_id = call.get("id")
-                        output = await toolbox.invoke(
-                            function["name"],
-                            function.get("arguments"),
-                            call_id if isinstance(call_id, str) else None,
-                        )
-                        messages.append(
-                            {"role": "tool", "tool_name": output.name, "content": output.content}
-                        )
-            # Ollama's separate `thinking` field is deliberately never returned.
-            answer = message.get("content", "")
-            if not isinstance(answer, str) or not answer.strip():
-                raise ResponseError(
-                    "Ollama returned no spoken answer. "
-                    "Try a model that produces a complete answer with thinking disabled."
-                )
-            return answer.strip()
+        try:
+            async with (
+                ClientSession(timeout=ClientTimeout(total=120)) as client,
+                client.post(
+                    validate_ollama_url(config.ollama_url) + "/api/chat",
+                    allow_redirects=False,
+                    json=payload,
+                ) as response,
+            ):
+                if response.status != 200:
+                    raise ResponseError(
+                        f"Ollama returned HTTP {response.status}. "
+                        "Check the server, installed model, and tool support."
+                    )
+                message = self.ollama_message(await response.json())
         except (ClientError, TimeoutError, ValueError, TypeError, AttributeError):
             raise ResponseError(
                 "Could not complete the Ollama request. Check its server URL and availability."
             ) from None
+        raw_calls = message.get("tool_calls") or []
+        if not isinstance(raw_calls, list):
+            raise ResponseError("Ollama returned an invalid tool-call list.")
+        calls = []
+        for call in raw_calls:
+            function = call.get("function") if isinstance(call, dict) else None
+            if not isinstance(function, dict) or not isinstance(function.get("name"), str):
+                raise ResponseError("Ollama returned a tool call without a valid function name.")
+            identifier = call.get("id")
+            calls.append(
+                Call(
+                    function["name"],
+                    function.get("arguments"),
+                    identifier if isinstance(identifier, str) else None,
+                )
+            )
+        answer = message.get("content") or ""
+        if not isinstance(answer, str) or (not calls and not answer.strip()):
+            raise ResponseError(
+                "Ollama returned no spoken answer. "
+                "Try a model that produces a complete answer with thinking disabled."
+            )
+        return Step(answer, calls, [{k: v for k, v in message.items() if k != "thinking"}])
 
     async def choose_topic(self, text, config, candidates, active) -> dict:
         if timing := current.get():
@@ -517,7 +526,7 @@ class ResponseWorker:
         self.on_response = on_response
         self.conversations = conversations
         self.registry_factory = registry_factory
-        self.confirmations = None
+        self.confirmations = self.jobs = None
         self.queue: asyncio.Queue[tuple[Path, ResponseSettings, TurnTiming, float]] = asyncio.Queue(
             QUEUE_SIZE
         )
@@ -590,6 +599,8 @@ class ResponseWorker:
                 self.enqueue_unanswered(path)
 
     async def close(self):
+        if self.jobs:
+            await self.jobs.close()
         await self.queue.join()
         if self.task is not None:
             self.task.cancel()
@@ -613,6 +624,11 @@ class ResponseWorker:
         voice = self.confirmations
         timing = current.get()
         live = voice is not None and voice.fresh(timing, text)
+        if live and timing.control_reply:
+            self.conversations.store.archive_unrouted(
+                path, text, timing.control_reply, exposure=config.sharing_mask
+            )
+            return timing.control_reply
         registry = (
             self.registry_factory()
             if self.registry_factory
@@ -622,58 +638,85 @@ class ResponseWorker:
                 settings=self.settings,
             )
         )
+        continuation = None
+        activity = []
+        approved = {}
+        context = None
+        exposure = config.sharing_mask
         if live and voice.reply:
-            store = self.conversations.store
-            topic = store.topic_for_recording(voice.original.recording.name)
-            activity = []
-            answer = await voice.execute(registry, timing, text, result, activity=activity)
-            self._check_size(answer)
-            if topic:
-                result["topic"] = {"id": topic["id"], "title": topic["title"]}
-                store.touch_topic(topic["id"])
-                store.archive_turn(
-                    topic, path.name, text, answer, exposure=config.sharing_mask, activity=activity
-                )
-            return answer
-        if voice and explicit_confirmation(text):
+            topic = self.conversations.store.topic_for_recording(voice.original.recording.name)
+            continuation = voice.continuation
+            answer = await voice.execute(
+                registry,
+                timing,
+                text,
+                result,
+                activity=activity,
+                approved=approved if continuation else None,
+            )
+            if self.jobs:
+                self.jobs.forget_removed(self.conversations.store)
+            if not approved:
+                self.archive_reply(topic, path, text, answer, result, exposure, activity)
+                return answer
+        elif voice and explicit_confirmation(text):
             return NO_PENDING
-        if voice and not live:
+        elif voice and not live:
             # Recovery and UI retries never receive a tool session.
             with stage("answer_generation"):
                 answer = await self.client.generate(text, config)
             self._check_size(answer)
-            self.conversations.store.archive_unrouted(
-                path, text, answer, exposure=config.sharing_mask
-            )
+            self.conversations.store.archive_unrouted(path, text, answer, exposure=exposure)
             return answer
+        else:
+            with stage("topic_selection"):
+                context = await self.conversations.prepare(self.client, text, config, path.name)
+            topic = context.topic
+            result["topic_routing_error"] = context.routing_error
+
+        def is_current():
+            if timing.background and timing.job:
+                return timing.job.valid()
+            return voice.fresh(timing, text)
 
         async def propose(box, alias, args):
+            if timing.background and timing.job:
+                async with timing.job.manager.approval_lock:
+                    await timing.job.prepare_approval(text)
+                    return await voice.propose(box, alias, args, timing, text)
             await voice.propose(box, alias, args, timing, text)
 
-        with stage("topic_selection"):
-            context = await self.conversations.prepare(self.client, text, config, path.name)
-        result["topic"] = {"id": context.topic["id"], "title": context.topic["title"]}
-        result["topic_routing_error"] = context.routing_error
-        session = (
-            registry.open(propose=propose, is_current=lambda: voice.fresh(timing, text))
-            if live
-            else registry.open()
-        )
+        session = registry.open(propose=propose, is_current=is_current) if live else registry.open()
         async with session as toolbox:
-            await fit_provider_history(context, text, config, toolbox)
-            metadata(history_turns=len(context.history) // 2, context=context.diagnostics())
+            if context:
+                goal = timing.resume_goal if timing and timing.resume_goal else text
+                await fit_provider_history(context, goal, config, toolbox)
+                metadata(history_turns=len(context.history) // 2, context=context.diagnostics())
             if timing:
                 timing.mark("context_ready")
             try:
                 with stage("answer_generation"):
-                    answer = await self.client.generate(
-                        context.prompt(text), config, history=context.history, toolbox=toolbox
-                    )
+                    if continuation:
+                        answer = await self.client.generate(
+                            continuation.text,
+                            config,
+                            toolbox=toolbox,
+                            continuation=continuation,
+                            approved=approved,
+                        )
+                    else:
+                        answer = await self.client.generate(
+                            context.prompt(goal),
+                            config,
+                            history=context.history,
+                            toolbox=toolbox,
+                        )
             except LocalReply as local:
-                # Keep private speech out of subsequent model history and searches too.
-                context.exposure |= local.exposure
+                exposure |= local.exposure
                 answer = local.answer
             except PromptRequired:
+                if voice and voice.original is timing:
+                    voice.continuation = getattr(toolbox, "continuation", None)
                 result["confirmation"] = "requested"
                 # The full prompt and command live only in the pending action.
                 answer = "Spoken confirmation requested for one action."
@@ -681,12 +724,26 @@ class ResponseWorker:
                 answer = (
                     "I couldn't verify the target for confirmation. Please give a specific target."
                 )
+            except ResponseError:
+                if not approved:
+                    raise
+                answer = "The approved action ran, but I couldn't finish checking the request."
             finally:
-                result["tools_used"] = toolbox.trace
-                result["tool_errors"] = toolbox.errors
-        self._check_size(answer)
-        self.conversations.complete(context, path.name, text, answer, activity=toolbox.activity)
+                result.setdefault("tools_used", []).extend(toolbox.trace)
+                result.setdefault("tool_errors", []).extend(toolbox.errors)
+                activity.extend(toolbox.activity)
+        self.archive_reply(topic, path, text, answer, result, exposure, activity)
         return answer
+
+    def archive_reply(self, topic, path, text, answer, result, exposure, activity):
+        self._check_size(answer)
+        if topic:
+            result["topic"] = {"id": topic["id"], "title": topic["title"]}
+            store = self.conversations.store
+            store.touch_topic(topic["id"])
+            store.archive_turn(topic, path.name, text, answer, exposure=exposure, activity=activity)
+        else:
+            self.conversations.store.archive_unrouted(path, text, answer, exposure=exposure)
 
     @staticmethod
     def _check_size(answer):
@@ -697,72 +754,100 @@ class ResponseWorker:
         while True:
             path, config, timing, queued = await self.queue.get()
             self.busy = True
-            timing_context = current.set(timing)
-            timing.duration("response_queue", perf_counter() - queued)
-            timing.data["metadata"].update(provider=config.provider, model=config.model)
-            result = {"recording": path.name, "status": "pending", "text": ""}
             try:
-                transcript = TranscriptionWorker.result(path)
-                if (
-                    transcript.get("status") != "completed"
-                    or not transcript.get("text", "").strip()
-                ):
-                    result["status"] = "no_speech"
-                elif not config.ready:
-                    result["status"] = "not_configured"
-                    if self.conversations is not None:
-                        self.conversations.store.archive_unrouted(
-                            path, transcript["text"], exposure=config.sharing_mask
-                        )
+                if self.jobs and timing.device_session:
+                    await self.jobs.run(self, path, config, timing, queued)
                 else:
-                    result.update(status="generating", provider=config.provider, model=config.model)
-                    write_private(self.sidecar(path), json.dumps(result))
-                    async with asyncio.timeout(180):
-                        with stage("response"):
-                            answer = await self.answer(transcript["text"], config, path, result)
-                    timing.mark("response_ready")
-                    result.update(status="completed", text=answer)
-                    write_private(path.with_suffix(".response.txt"), answer + "\n")
-            except TimeoutError:
-                result.update(
-                    status="error",
-                    error="The turn timed out. Check completed actions before retrying.",
-                )
-                self.settings.audit.record("capacity", "turn_timeout", status="interrupted")
-            except Exception as error:  # noqa: BLE001 - Response failures must not stop capture.
-                # Never log provider response bodies or credentials.
-                result.update(
-                    status="error",
-                    error=str(error)
-                    if isinstance(error, ResponseError)
-                    else "Response generation failed. Check your saved model settings and connection.",
-                )
-                print(f"Response failed for {path.name}: {type(error).__name__}", file=sys.stderr)
-            finally:
-                try:
-                    write_private(self.sidecar(path), json.dumps(result, ensure_ascii=False))
-                except OSError:
-                    print(f"Could not save response status for {path.name}", file=sys.stderr)
-                if (
-                    result.get("status") != "completed"
-                    or self.on_response is None
-                    or result.get("confirmation")
-                ):
-                    timing.quiet()
-                if result.get("status") == "completed" and self.on_response is not None:
-                    try:
-                        spoken = result["text"]
-                        if result.get("confirmation") in {"requested", "clarify"}:
-                            spoken = self.confirmations.prompt_for(timing)
-                        if spoken:
-                            self.on_response(path, spoken)
-                    except Exception as error:  # noqa: BLE001 - Keep the written response on delivery failure.
-                        print(
-                            f"Could not queue speech for {path.name}: {type(error).__name__}",
-                            file=sys.stderr,
-                        )
-                timing.save("response_" + result["status"])
-                current.reset(timing_context)
+                    await self.process(path, config, timing, queued)
+            except (sqlite3.Error, OSError):
+                # Failure before the worker starts must not stop the voice queue.
+                if timing.job and timing.job.runner and not timing.job.runner.done():
+                    timing.job.stop("paused")
+                timing.quiet()
+                timing.event("agent", "Could not access local task storage", "ERROR")
+                timing.save("response_error")
                 self.queued.discard(path)
+                self.settings.audit.record("service", "task", status="failed")
+            finally:
                 self.busy = False
                 self.queue.task_done()
+
+    async def process(self, path, config, timing, queued):
+        timing_context = current.set(timing)
+        timing.duration("response_queue", perf_counter() - queued)
+        timing.data["metadata"].update(provider=config.provider, model=config.model)
+        result = {"recording": path.name, "status": "pending", "text": ""}
+        try:
+            transcript = TranscriptionWorker.result(path)
+            if transcript.get("status") != "completed" or not transcript.get("text", "").strip():
+                result["status"] = "no_speech"
+            elif not config.ready:
+                result["status"] = "not_configured"
+                if self.conversations is not None:
+                    self.conversations.store.archive_unrouted(
+                        path, transcript["text"], exposure=config.sharing_mask
+                    )
+            else:
+                result.update(status="generating", provider=config.provider, model=config.model)
+                write_private(self.sidecar(path), json.dumps(result))
+                # The manager promotes live work independently of the foreground queue.
+                async with asyncio.timeout(
+                    BACKGROUND_LIMIT if timing.background else 180
+                ) as timeout:
+                    if timing.job:
+                        timing.job.timeout = timeout
+                    with stage("response"):
+                        answer = await self.answer(transcript["text"], config, path, result)
+                timing.mark("response_ready")
+                result.update(status="completed", text=answer)
+                write_private(path.with_suffix(".response.txt"), answer + "\n")
+        except asyncio.CancelledError:
+            if not timing.job:
+                raise
+            result.update(
+                status=timing.job.state if timing.job.state != "running" else "interrupted"
+            )
+        except TimeoutError:
+            result.update(
+                status="error",
+                error="The turn timed out. Check completed actions before retrying.",
+            )
+            self.settings.audit.record("capacity", "turn_timeout", status="interrupted")
+        except Exception as error:  # noqa: BLE001 - Response failures must not stop capture.
+            # Never log provider response bodies or credentials.
+            result.update(
+                status="error",
+                error=str(error)
+                if isinstance(error, ResponseError)
+                else "Response generation failed. Check your saved model settings and connection.",
+            )
+            print(f"Response failed for {path.name}: {type(error).__name__}", file=sys.stderr)
+        finally:
+            try:
+                write_private(self.sidecar(path), json.dumps(result, ensure_ascii=False))
+            except OSError:
+                print(f"Could not save response status for {path.name}", file=sys.stderr)
+            if (
+                result.get("status") != "completed"
+                or self.on_response is None
+                or result.get("confirmation")
+            ):
+                timing.quiet()
+            spoken = result["text"] if result.get("status") == "completed" else None
+            if result.get("confirmation") in {"requested", "clarify"}:
+                spoken = self.confirmations.prompt_for(timing)
+            if self.jobs and timing.job:
+                timing.job.timeout = None
+                self.jobs.finish(timing, result, spoken)
+            if spoken and self.on_response and not timing.background:
+                try:
+                    self.on_response(path, spoken)
+                except Exception as error:  # noqa: BLE001 - Keep the written response on delivery failure.
+                    timing.quiet()
+                    print(
+                        f"Could not queue speech for {path.name}: {type(error).__name__}",
+                        file=sys.stderr,
+                    )
+            timing.save("response_" + result["status"])
+            current.reset(timing_context)
+            self.queued.discard(path)

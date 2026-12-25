@@ -146,6 +146,7 @@ function logEntries(records, events, pending = null, notices = []) {
           '≈' + count(selection.tokens) + ' / ' + count(selection.budget) + ' history tokens',
         ];
         if (selection.trimmed) parts.push('oldest exchanges omitted');
+        if (selection.summarized_changes) parts.push(selection.summarized_changes + ' earlier file changes summarized');
         log(ready, 'INFO', 'context', parts.join(' · '));
         if (selection.recordings.length) log(ready, 'DEBUG', 'context',
           'Latest included recording IDs, newest first  ' + selection.recordings.join(' '));

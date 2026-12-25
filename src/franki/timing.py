@@ -24,6 +24,8 @@ class TurnTiming:
         self.feedback = None
         self.background = False
         self.task_id = None
+        self.job = None
+        self.control_reply = self.resume_goal = None
         self.data = {
             "attempt": uuid4().hex,
             "recording": recording.name,

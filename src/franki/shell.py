@@ -12,6 +12,7 @@ from tree_sitter import Language, Parser, Query, QueryCursor
 
 from franki.storage import fingerprint
 
+MAX_TIMEOUT = 3600
 BASH = Language(tree_sitter_bash.language())
 ACTIONS = Query(BASH, "[(command) (file_redirect)] @action")
 
@@ -169,13 +170,13 @@ class ShellCommand:
         }
 
 
-def plan_command(command, working_directory=".", timeout=30, destructive=False):
+def plan_command(command, working_directory=".", timeout=30, destructive=False, write_paths=None):
     if not isinstance(command, str) or not command.strip() or "\0" in command:
         raise ValueError("Use a nonempty command.")
     if not isinstance(working_directory, str) or not working_directory or "\0" in working_directory:
         raise ValueError("Invalid working directory.")
-    if type(timeout) is not int or not 1 <= timeout <= 120:
-        raise ValueError("Use a timeout from 1 to 120 seconds.")
+    if type(timeout) is not int or not 1 <= timeout <= MAX_TIMEOUT:
+        raise ValueError(f"Use a timeout from 1 to {MAX_TIMEOUT} seconds.")
     if type(destructive) is not bool:
         raise ValueError("Invalid destructive flag.")
     folder = (Path.home() / Path(working_directory).expanduser()).resolve()
@@ -183,7 +184,19 @@ def plan_command(command, working_directory=".", timeout=30, destructive=False):
     targets = {}
     operations = set()
     simple_delete = False
-    for operation, paths, simple in changes(command, folder):
+    operations_found = list(changes(command, folder))
+    if write_paths is not None:
+        if (
+            not isinstance(write_paths, list)
+            or len(write_paths) > 32
+            or not all(isinstance(p, str) and p and "\0" not in p for p in write_paths)
+        ):
+            raise ValueError("Use up to 32 literal paths for script outputs.")
+        if write_paths:
+            operations_found.append(
+                ("write", [folder / Path(p).expanduser() for p in write_paths], False)
+            )
+    for operation, paths, simple in operations_found:
         operations.add(operation)
         destructive |= operation in {"delete", "move", "change"}
         for path in paths:
@@ -201,3 +214,47 @@ def plan_command(command, working_directory=".", timeout=30, destructive=False):
     return ShellCommand(
         command, user_shell(), folder, timeout, operation, state, simple_delete, destructive
     )
+
+
+def referenced_outputs(arguments, result, pending):
+    """Which pending output paths does this successful follow-up mention?
+
+    This tracks whether a check was attempted. Only the model can compare readback
+    with the user's requested content. It never grants permission to run a shell.
+    """
+    if not pending or not isinstance(arguments, dict):
+        return set()
+    command = arguments.get("command", "")
+    folder = Path(result.get("working_directory") or Path.home())
+    if not command or arguments.get("destructive") or arguments.get("write_paths"):
+        return set()
+    if any(changes(command, folder)):
+        return set()
+    root = Parser(BASH).parse(command.encode()).root_node
+    checked = set()
+    for node in QueryCursor(ACTIONS).captures(root).get("action", ()):
+        if node.type == "file_redirect":
+            args = [node.child_by_field_name("destination")]
+        else:
+            name, args = command_parts(node)
+            if name in {"printf", "echo", "true", "date", "pwd"}:
+                continue
+            if name.startswith(("python", "ruby", "perl", "node")):
+                # A script may refer to a path inside its source string.
+                for path in pending:
+                    target = Path(path)
+                    literals = [path]
+                    if target.is_relative_to(folder):
+                        literals.append(str(target.relative_to(folder)))
+                    if any(
+                        quote + value + quote in word(arg)
+                        for arg in args
+                        for value in literals
+                        for quote in ("'", '"')
+                    ):
+                        checked.add(path)
+        for arg in args:
+            value = literal_path(arg, folder)
+            if value is not None and str(value) in pending:
+                checked.add(str(value))
+    return checked

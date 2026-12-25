@@ -8,6 +8,27 @@ Try “How do I back up Franki?” or “What does the cyan light mean?” With 
 
 This works without computer tools, file sharing or a separate MCP service. The selected model can receive the guide text. Look for `docs.lookup` in **Debug log** to check whether Franki consulted the guides.
 
+## Working sounds and grumbles
+
+Franki plays a short, wordless grumble if a live reply takes about three seconds. She varies the clips and leaves a gap of six to twelve seconds between them. **Hold the front button during a grumble to interrupt it and start a recording.** Wait for red before speaking. A new recording takes priority over the previous foreground reply. Any changes already made remain in place.
+
+Under **Franki configuration → Working sounds**, change the volume, delay or frequency, switch grumbling off or select **Preview on Echo** while the device is idle. The default volume is 40%. The sounds are stored locally. They stop for speech, a confirmation, a new recording or a switch to background work. They never count as a reply or enter the transcript. The Echo needs [firmware that supports interruptible playback](firmware.md).
+
+## Background tasks and spoken progress
+
+Say “Count the files in my home folder in the background.” You can ask another question while the task runs. Franki also moves long live requests into the background after about **15 seconds** if a slot is free. Up to two background tasks can be active at a time. Franki announces the task number, gives brief spoken progress when it changes about once a minute, and speaks the result when the Echo is free. Short tasks can finish before the first update.
+
+| Say | What happens |
+| --- | --- |
+| “What are you working on?” | Hear task numbers, states and progress. |
+| “Pause task one.” | Pause before the next step. An active command can finish. |
+| “Resume task one.” | Check the saved request and observed progress before continuing. |
+| “Cancel task one.” | Stop further work and interrupt a running shell command. Changes already made can remain. |
+
+With one task, “Pause it” or “Cancel that” works. With several, give the task number. A pending [confirmation](security.md) takes priority. Approving one step lets Franki continue the original request and check the result. Each additional destructive action needs its own approval. If you decline, the pending action is discarded.
+
+A disconnect, restart or settings change pauses background work. Ask for status after reconnecting, then explicitly resume the task. Franki needs access to the original exchange with the same sharing permissions. If a step was interrupted and its outcome is unknown, check the affected files or service, cancel the old task and give a fresh request. **Retry latest** has no tool access.
+
 ## Enable or disable computer access
 
 Open **Franki configuration → Long-term memory and MCP tools → Enable computer tools**. This switch is on by default and saves immediately. It affects subsequent dispatches. Built-in memory and separately configured MCP services have their own permissions.
@@ -41,7 +62,9 @@ Franki checks common shell operations and asks the model to flag destructive com
 
 The shell operates on the original files. Host file watchers see changes as they happen. Linux auditing can record executed programs and system calls according to your host configuration. Franki does not add commands to your interactive shell history. Franki’s persistent security log omits command text and output.
 
-The default timeout is 30 seconds, adjustable from 1 to 120 seconds per call. A timeout or cancellation stops the command’s process group. Prior changes can remain, and detached jobs can continue. Check the result before repeating a command.
+For scripts, the model can supply up to 32 literal output paths in `write_paths` on the same shell call. Franki uses these for overwrite checks and to track observed changes. For example, after writing 500 emoji, Franki can run a separate command to count the characters. A successful check still needs to match the request. Calculated filenames and unfamiliar commands can escape detection.
+
+The default timeout is 30 seconds, adjustable from 1 to 3,600 seconds per call within the task deadline. A timeout or cancellation stops the command’s process group. Prior changes can remain, and detached jobs can continue. Check the result before repeating a command.
 
 Franki retains up to 32 KiB each of standard output and standard error. [Provider privacy](providers.md) controls whether the model can receive command output. Franki can speak up to 500 characters of private output locally.
 

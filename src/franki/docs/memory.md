@@ -18,6 +18,10 @@ Try “Create a file called alphabet.md with letters A through Z in a table.” 
 
 The history budget is about **300,000 tokens**. Franki adds each exchange once and drops whole pairs starting with the oldest when space runs out. Smaller models may have less room. Longer inputs can increase latency and provider charges.
 
+For smaller context windows Franki can keep a short summary of earlier observed file changes when the full exchanges no longer fit. During a long task she keeps tool calls with their results and can replace older rounds with a progress summary. These summaries use spare context space. The original exchanges stay in the archive.
+
+Unfinished [background tasks](tools.md) reference the original recording in a separate local checkpoint. Only explicit voice requests resume them. Forgetting the original exchange prevents recovery. Completion or cancellation removes the task checkpoint. The provider conversation, raw commands, output and spoken approvals are excluded from this checkpoint.
+
 Open **Debug log → Context** to see the topic, recent and older exchange counts, completed tool count, memory matches and estimated history tokens. **DEBUG+** shows the latest included recording IDs and matching memory IDs. You can match these against the recording log and the Memory tab. Automatic history and retrieval are disabled when memory sharing is off.
 
 ## Browse the archive on this computer

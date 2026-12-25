@@ -13,6 +13,7 @@ Franki stores private state in `.local/` under its working directory by default.
 | `recordings/` | Microphone WAV, transcript text and JSON, response text and JSON, speech status and timings |
 | `speech/` | Synthesized reply WAVs |
 | `memory.sqlite3` | Topics, notes, archived conversations, completed tool summaries with eligible file paths and forgotten-recording markers |
+| `tasks.sqlite3` | Unfinished background task numbers, recording references, sharing permissions, step states, tool names, eligible file changes and action fingerprints |
 | `security.sqlite3` | Security events |
 | `models/`, `voices/` | Downloaded Whisper and Piper files |
 | `platformio/` | Firmware toolchain when using the documented build commands |

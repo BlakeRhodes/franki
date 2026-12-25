@@ -6,7 +6,7 @@ from mcp.server import Server
 from mcp.types import CallToolResult, TextContent, Tool
 
 from franki.executor import execute
-from franki.shell import user_shell
+from franki.shell import MAX_TIMEOUT, user_shell
 
 
 def create_server():
@@ -39,7 +39,22 @@ def create_server():
                                 "False cannot override local confirmation checks."
                             ),
                         },
-                        "timeout": {"type": "integer", "minimum": 1, "maximum": 120, "default": 30},
+                        "write_paths": {
+                            "type": "array",
+                            "items": {"type": "string", "minLength": 1},
+                            "maxItems": 32,
+                            "description": (
+                                "For scripts, include known output filenames as literal paths so "
+                                "Franki can check for overwrites and track what actually changed. "
+                                "Omit for reads and simple redirects."
+                            ),
+                        },
+                        "timeout": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": MAX_TIMEOUT,
+                            "default": 30,
+                        },
                     },
                     "required": ["command"],
                     "additionalProperties": False,

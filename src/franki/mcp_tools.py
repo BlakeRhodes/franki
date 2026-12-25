@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from datetime import timedelta
 from pathlib import Path
 from time import perf_counter
@@ -24,6 +24,7 @@ from franki.destinations import mcp_client, validate_url
 from franki.docs_mcp import create_server as create_docs_server
 from franki.memory_mcp import create_server
 from franki.policy import Decision, ToolPolicy
+from franki.shell import MAX_TIMEOUT
 from franki.timing import current, stage
 
 MAX_TOOL_BYTES = 128 * 1024
@@ -207,7 +208,9 @@ class Toolbox:
         return await self._dispatch(action.alias, json.loads(action.arguments), action)
 
     def _count_call(self):
-        if self.calls >= 12:
+        timing = current.get()
+        limit = 48 if timing and timing.task_id else 12
+        if self.calls >= limit:
             if self.audit:
                 self.audit.record("capacity", "tool_budget", decision="deny", status="exhausted")
             raise ToolLimit
@@ -235,6 +238,7 @@ class Toolbox:
             )
 
         authorization = "deny"
+        timing = current.get()
         try:
             if not isinstance(arguments, dict):
                 raise TypeError("Tool arguments must be an object")
@@ -246,6 +250,21 @@ class Toolbox:
                 if self.is_current is not None and not self.is_current()
                 else self.policy.authorize(server, original, arguments)
             )
+            job = timing.job if timing else None
+            if (
+                job
+                and action is None
+                and decision is not Decision.DENY
+                and job.repeated(server, original, arguments)
+            ):
+                self.trace.append({**trace, "ok": False, "decision": "deny"})
+                log("deny", "blocked")
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": "That exact change was already attempted. Check its result without running it again.",
+                    }
+                )
             if action is not None:
                 if (
                     decision is not Decision.CONFIRM
@@ -279,29 +298,47 @@ class Toolbox:
                         ),
                     }
                 )
-            authorization = "approved" if action else "allow"
-            if not log(authorization, "started"):
-                self.trace.append({**trace, "ok": False, "decision": "deny"})
-                return json.dumps({"ok": False, "error": "Security log unavailable. Nothing ran."})
-            with stage("tool_calls"):
-                if action is not None and server in {"computer", "memory"}:
-                    result = await session.call_tool(
-                        original, arguments, meta={"approved_state": action.state}
+            guard = job.dispatch(server, original, arguments) if job else nullcontext()
+            async with guard:
+                # Another task could have changed the target while we waited for its lock.
+                if job and (
+                    (self.is_current and not self.is_current())
+                    or self.policy.authorize(server, original, arguments) != decision
+                ):
+                    raise CannotConfirm
+                authorization = "approved" if action else "allow"
+                if not log(authorization, "started"):
+                    self.trace.append({**trace, "ok": False, "decision": "deny"})
+                    return json.dumps(
+                        {"ok": False, "error": "Security log unavailable. Nothing ran."}
                     )
+                with stage("tool_calls"):
+                    if action is not None and server in {"computer", "memory"}:
+                        result = await session.call_tool(
+                            original, arguments, meta={"approved_state": action.state}
+                        )
+                    else:
+                        result = await session.call_tool(original, arguments)
+                ok = not result.isError
+                if result.structuredContent is not None:
+                    payload = result.structuredContent
                 else:
-                    result = await session.call_tool(original, arguments)
-            ok = not result.isError
-            if result.structuredContent is not None:
-                payload = result.structuredContent
-            else:
-                payload = "\n".join(
-                    c.text for c in result.content if getattr(c, "type", None) == "text"
-                )
-                try:
-                    payload = json.loads(payload)
-                except ValueError:
-                    pass
-            output = {"ok": ok, "result": payload}
+                    payload = "\n".join(
+                        c.text for c in result.content if getattr(c, "type", None) == "text"
+                    )
+                    try:
+                        payload = json.loads(payload)
+                    except ValueError:
+                        pass
+                output = {"ok": ok, "result": payload}
+                if job:
+                    privacy = self.policy.privacy
+                    share = not self.policy.local_only(server, original) and (
+                        privacy is None or (privacy.share_memory and privacy.share_files)
+                    )
+                    job.observed(
+                        ok, completed_activity(server, original, payload if share else None)
+                    )
         except CannotConfirm:
             log("deny", "unverified")
             raise
@@ -315,6 +352,12 @@ class Toolbox:
                 "ok": False,
                 "error": f"MCP server {server} could not complete {original}. Do not claim success.",
             }
+        if timing and timing.job and (timing.job.pausing or timing.job.state != "running"):
+            log(authorization, "completed" if ok else "failed")
+            self.trace.append({**trace, "ok": ok})
+            if timing.job.pausing and timing.job.state == "running":
+                timing.job.stop("paused")
+            raise asyncio.CancelledError
         # Confirmed commands already return directly to the local voice handler.
         if action is None and self.policy.local_only(server, original):
             log(authorization, "completed" if ok else "failed")
@@ -465,7 +508,7 @@ class MCPRegistry:
 
     def computer_session(self):
         return create_connected_server_and_client_session(
-            create_computer_server(), read_timeout_seconds=timedelta(seconds=150)
+            create_computer_server(), read_timeout_seconds=timedelta(seconds=MAX_TIMEOUT + 30)
         )
 
     def docs_session(self):

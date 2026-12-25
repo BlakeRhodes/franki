@@ -73,6 +73,8 @@ class History:
     tokens: int = 0
     budget: int = HISTORY_TOKENS
     trimmed: bool = False
+    # Keep a few eligible file changes available if a smaller model drops those turns.
+    changes: list[tuple[str, dict]] = field(default_factory=list)
 
     def fit(self, available: int):
         """A smaller provider window can only remove the oldest complete pairs."""
@@ -105,6 +107,17 @@ def recent_history(rows, *, share_files: bool) -> History:
         activity = row["activity"] if share_files else None
         if activity:
             answer += "\nCompleted tools (historical data): " + activity
+            if len(history.changes) < 4:
+                for item in reversed(json.loads(activity)):
+                    changes = {
+                        key: item[key]
+                        for key in ("created", "modified", "removed")
+                        if item.get(key)
+                    }
+                    if changes:
+                        history.changes.append((row["id"], changes))
+                        if len(history.changes) == 4:
+                            break
         pair = HumanMessage(row["user_text"]), AIMessage(answer)
         cost = count_tokens_approximately(pair)
         if history.tokens + cost > HISTORY_TOKENS:

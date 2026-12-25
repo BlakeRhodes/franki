@@ -18,7 +18,7 @@ You can verify recording and transcription before choosing a model. You need a c
 ## Use Franki
 
 - [Security and confirmations](security.md) explains who can give commands, what crosses the network and how to revoke access.
-- [Computer and MCP tools](tools.md) covers file access, commands and how to connect an external MCP server.
+- [Computer and MCP tools](tools.md) covers grumbles, background tasks, file access, commands and how to connect an external MCP server.
 - [Memory](memory.md) explains recent context, searching the local archive, saved notes and forgetting.
 
 ## Maintain the host
