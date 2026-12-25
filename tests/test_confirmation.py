@@ -659,3 +659,15 @@ async def test_private_approval_finishes_locally_without_archiving_paths(flow, t
     assert answer == "I deleted the file."
     assert not target.exists() and activity == []
     assert "unshared" not in str(result) + str(voice.settings.audit.recent())
+
+
+async def test_script_can_request_confirmation_but_cannot_approve_itself(flow, tmp_path):
+    voice, registry, record, propose = flow
+    path = tmp_path / "report"
+    path.write_text("original")
+    command = """python3 -c 'from pathlib import Path; Path("report").write_text("edited")'"""
+    await propose("computer__run_command", {"command": command, "destructive": True})
+    assert path.read_text() == "original"
+    assert "write_text" in voice.public()["detail"]
+    assert await voice.execute(registry, record("Yes"), "Yes", {}) == "The command completed."
+    assert path.read_text() == "edited"

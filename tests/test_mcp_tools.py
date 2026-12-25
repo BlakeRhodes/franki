@@ -331,7 +331,7 @@ async def test_langchain_calls_preserve_mcp_arguments_and_block_duplicate_ids(tm
     schema = {"type": "object", "properties": {key: {} for key in args}}
     session.list_tools.return_value = ListToolsResult(tools=[Tool(name="save", inputSchema=schema)])
     session.call_tool.return_value = CallToolResult(content=[], structuredContent={"saved": True})
-    tools = Toolbox(ToolPolicy(tmp_path, [spec]))
+    tools = Toolbox(ToolPolicy([spec]))
     await tools.add("local", session)
     assert tools.openai_tools()[0]["parameters"] == schema
     assert tools.ollama_tools()[0]["function"]["parameters"] == schema

@@ -109,7 +109,7 @@ async def test_limits_for_discovery_result_and_turn(tmp_path):
     session.call_tool.return_value = CallToolResult(
         content=[TextContent(type="text", text="x" * 140000)]
     )
-    box = Toolbox(ToolPolicy(tmp_path))
+    box = Toolbox(ToolPolicy())
     await box.add("memory", session)
     for _ in range(12):
         output = await box.call("memory__read_memory", {})
@@ -196,7 +196,7 @@ async def test_eight_provider_requests_include_router(tmp_path, monkeypatch, pro
             await ResponseClient().generate(
                 "test",
                 ResponseSettings(api_key="dummy", provider=provider),
-                toolbox=Toolbox(ToolPolicy(tmp_path)),
+                toolbox=Toolbox(ToolPolicy()),
             )
         assert len(calls) == 7
     finally:

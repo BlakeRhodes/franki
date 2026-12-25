@@ -9,7 +9,7 @@ Run these commands on the Linux computer that will stay on while you use Franki.
 - Internet access for the initial packages, firmware toolchain and speech models. Allow several GiB of disk space plus room for recordings and any local reply model. The Echo needs a reachable NTP time server for certificate checks. For offline use, choose a LAN time server during setup.
 - Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/getting-started/installation/). The project selects Python 3.12. uv can install it for you.
 
-You can run the receiver without Home Assistant, an external MCP server or a separate speech API. [Computer tools](tools.md) have additional Linux requirements. [OpenAI or Ollama](providers.md) supplies spoken answers.
+You can run the receiver without Home Assistant, an external MCP server or a separate speech API. [Computer tools](tools.md) start enabled and run commands with your Linux account’s permissions. [OpenAI or Ollama](providers.md) supplies spoken answers.
 
 ## Install the software
 

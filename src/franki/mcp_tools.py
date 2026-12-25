@@ -22,7 +22,6 @@ from franki.computer_mcp import create_server as create_computer_server
 from franki.confirmation import CannotConfirm, PromptRequired
 from franki.destinations import mcp_client, validate_url
 from franki.docs_mcp import create_server as create_docs_server
-from franki.executor import require_isolation
 from franki.memory_mcp import create_server
 from franki.policy import Decision, ToolPolicy
 from franki.timing import current, stage
@@ -446,7 +445,7 @@ class MCPRegistry:
         )
         if self.docs_conflict:
             self.external_servers = [s for s in self.external_servers if s["name"] != "docs"]
-        self.policy = ToolPolicy(self.database.parent, self.external_servers, settings)
+        self.policy = ToolPolicy(self.external_servers, settings)
 
     @asynccontextmanager
     async def memory_session(self):
@@ -464,14 +463,10 @@ class MCPRegistry:
         finally:
             store.close()
 
-    @asynccontextmanager
-    async def computer_session(self):
-        await require_isolation(self.policy.data_dir)
-        async with create_connected_server_and_client_session(
-            create_computer_server(self.policy.data_dir),
-            read_timeout_seconds=timedelta(seconds=150),
-        ) as session:
-            yield session
+    def computer_session(self):
+        return create_connected_server_and_client_session(
+            create_computer_server(), read_timeout_seconds=timedelta(seconds=150)
+        )
 
     def docs_session(self):
         return create_connected_server_and_client_session(

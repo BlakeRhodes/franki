@@ -141,7 +141,7 @@ async def test_docs_tool_rejects_unlisted_files_links_and_invalid_requests(tmp_p
 
 def test_external_server_cannot_impersonate_docs(tmp_path):
     with pytest.raises(ValueError, match="reserved"):
-        ToolPolicy(tmp_path, [{"name": "docs", "permissions": {"lookup": "allow"}}])
+        ToolPolicy([{"name": "docs", "permissions": {"lookup": "allow"}}])
 
 
 async def test_spoken_question_uses_bundled_docs_even_with_legacy_server_name(

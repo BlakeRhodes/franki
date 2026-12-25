@@ -9,7 +9,6 @@ import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
-from franki.host_worker import TOOLS
 from franki.timing import current
 
 _KEY = secrets.token_bytes(32)
@@ -77,7 +76,7 @@ class Audit:
 
     def tool(self, server, tool, args, **event):
         if (
-            (server == "computer" and tool in TOOLS)
+            (server == "computer" and tool == "run_command")
             or (server == "memory" and tool in MEMORY)
             or (server == "docs" and tool == "lookup")
         ):

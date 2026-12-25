@@ -6,9 +6,10 @@ from mcp.server import Server
 from mcp.types import CallToolResult, TextContent, Tool
 
 from franki.executor import execute
+from franki.shell import user_shell
 
 
-def create_server(data_dir):
+def create_server():
     server = Server("Franki host shell")
 
     @server.list_tools()
@@ -17,19 +18,27 @@ def create_server(data_dir):
             Tool(
                 name="run_command",
                 description=(
-                    "Run a noninteractive shell command on the host as the current user. "
-                    "Use this for all computer tasks, including date, ls, cat, file changes "
-                    "and pipelines. The working directory defaults to the user's home. "
-                    "Use the target file's parent as working_directory. Each call starts a fresh "
-                    "Bash shell. Franki handles destructive command "
-                    "approval locally. Check exit_code, timed_out, stdout and stderr. "
-                    "Each output stream is capped at 32768 bytes."
+                    f"Run a command on the host with {user_shell()} -c as the current user. "
+                    "Use for all computer tasks, including file creation, scripts and pipelines. "
+                    "Each call starts a fresh noninteractive shell with Franki's environment, "
+                    "normal filesystem and network access, and the user's home as default cwd. "
+                    "Set destructive for changes that need confirmation. Check exit_code, "
+                    "timed_out, stdout and stderr. Each stream is capped at 32768 bytes."
                 ),
                 inputSchema={
                     "type": "object",
                     "properties": {
                         "command": {"type": "string", "minLength": 1},
                         "working_directory": {"type": "string", "default": "."},
+                        "destructive": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "Set true to request confirmation for destructive effects, "
+                                "including overwrites, moves or removals inside scripts. "
+                                "False cannot override local confirmation checks."
+                            ),
+                        },
                         "timeout": {"type": "integer", "minimum": 1, "maximum": 120, "default": 30},
                     },
                     "required": ["command"],
@@ -44,7 +53,7 @@ def create_server(data_dir):
             raise ValueError("Unknown computer tool")
         try:
             state = getattr(server.request_context.meta, "approved_state", None)
-            result = await execute(name, arguments, data_dir, state)
+            result = await execute(arguments, state)
             failed = "error" in result or result["timed_out"] or result["exit_code"] != 0
         except (OSError, ValueError) as error:
             result, failed = {"error": str(error)}, True

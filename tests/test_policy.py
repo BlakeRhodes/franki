@@ -15,7 +15,7 @@ URL = "https://example.invalid/mcp"
 async def test_external_tools_need_local_grants_and_revocation_is_live(tmp_path):
     settings = Settings(tmp_path)
     settings.save_mcp_servers([{"name": "notes", "url": URL, "token": "test-secret"}])
-    policy = ToolPolicy(tmp_path, settings.mcp_servers, settings)
+    policy = ToolPolicy(settings.mcp_servers, settings)
     session = AsyncMock()
     session.list_tools.return_value = ListToolsResult(
         tools=[
@@ -73,7 +73,7 @@ async def test_external_tools_need_local_grants_and_revocation_is_live(tmp_path)
 def test_external_tool_grants_apply_equally_to_note_servers(tmp_path, server):
     settings = Settings(tmp_path)
     settings.save_mcp_servers([{"name": server, "url": URL}])
-    policy = ToolPolicy(tmp_path, settings.mcp_servers, settings)
+    policy = ToolPolicy(settings.mcp_servers, settings)
     tools = ["delete_vault_file", "execute_obsidian_command", "execute_template", "rename_tag"]
     for choice in ("allow", "confirm", "deny"):
         settings.save_tool_policy(
@@ -120,7 +120,7 @@ async def test_local_ui_catalog_and_master_switch(tmp_path, monkeypatch):
         assert not any(t["name"].startswith("computer__") for t in box.tools)
 
 
-async def test_no_side_effects_for_unapproved_or_sensitive_targets(tmp_path, monkeypatch):
+async def test_no_side_effects_for_unapproved_deletions(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     data = tmp_path / "Documents" / "Franki"
     data.mkdir(parents=True)
@@ -141,10 +141,8 @@ async def test_no_side_effects_for_unapproved_or_sensitive_targets(tmp_path, mon
             "Documents/Franki/settings.txt",
             "Documents/../.ssh/key.txt",
             "credentials.txt",
-            "/proc/self/environ",
-            "/etc/passwd",
         ]:
-            assert (await run(f"rm -- {path}"))["error"] == "denied"
+            assert (await run(f"rm -- {path}"))["error"] == "confirmation_required"
         assert (await run("rm -- note.txt", approved=True))["error"] == "denied"
         assert (await run("rm -- note.txt"))["error"] == "confirmation_required"
         assert (await run("printf after > note.txt"))["error"] == "confirmation_required"
@@ -237,15 +235,15 @@ async def test_extensionless_text_document_preserves_name_and_guards(tmp_path, m
 
         assert (await run("printf hello > ~/test-franky"))["ok"]
         path = tmp_path / "test-franky"
-        assert path.stat().st_mode & 0o777 == 0o600
+        assert path.is_file()
         assert (await run("cat ~/test-franky"))["result"]["stdout"] == "hello"
         assert (await run("printf again > ~/test-franky"))["error"] == "confirmation_required"
         assert path.read_text() == "hello"
         for name in ("~/.profile", "~/credentials"):
-            assert (await run(f"printf after > {name}"))["error"] == "denied"
+            assert (await run(f"printf after > {name}"))["ok"]
 
 
-async def test_shell_lists_hidden_names_without_reading_their_contents(tmp_path, monkeypatch):
+async def test_shell_can_list_and_read_hidden_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     for name in (".one", ".two", "visible"):
         (tmp_path / name).mkdir()
@@ -264,7 +262,8 @@ async def test_shell_lists_hidden_names_without_reading_their_contents(tmp_path,
         for arguments in (
             {"command": "cat .file"},
             {"command": "cat .one/note"},
-            {"command": "ls", "working_directory": "~/.one"},
+            {"command": "cat note", "working_directory": "~/.one"},
         ):
             output = json.loads(await box.call("computer__run_command", arguments))
-            assert not output["ok"] and "private contents" not in str(output)
+            assert output["ok"] and output["result"]["stdout"] == "private contents"
+        assert "private contents" not in str(box.trace)

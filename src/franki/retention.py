@@ -7,8 +7,7 @@ import shutil
 import stat
 import time
 
-from franki.host_worker import fingerprint
-from franki.storage import write_private
+from franki.storage import fingerprint, write_private
 
 MIB = 1024**2
 QUEUE_SIZE = 8

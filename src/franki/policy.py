@@ -1,9 +1,8 @@
 """Authorization for model-initiated actions. No approval comes from model arguments."""
 
 from enum import StrEnum
-from pathlib import Path
 
-from franki.host_worker import TOOLS, Workspace
+from franki.shell import plan_command
 
 
 class Decision(StrEnum):
@@ -33,8 +32,7 @@ def external_decision(tool, permissions):
 
 
 class ToolPolicy:
-    def __init__(self, data_dir, servers=(), settings=None):
-        self.data_dir = Path(data_dir).resolve()
+    def __init__(self, servers=(), settings=None):
         self.settings = settings
         self.privacy = settings.response if settings else None
         self.servers = {spec["name"]: spec for spec in servers}
@@ -67,7 +65,7 @@ class ToolPolicy:
                 return Decision.ALLOW
             return Decision.DENY
         if server == "computer":
-            if tool not in TOOLS or (
+            if tool != "run_command" or (
                 self.settings is not None and not self.settings.computer_enabled
             ):
                 return Decision.DENY
@@ -92,10 +90,10 @@ class ToolPolicy:
         decision = self.classify(server, tool)
         if decision is Decision.DENY or server != "computer":
             return decision
-        if arguments.keys() - {"command", "working_directory", "timeout"}:
+        if arguments.keys() - {"command", "working_directory", "timeout", "destructive"}:
             return Decision.DENY
         try:
-            plan = Workspace(data_dir=self.data_dir).plan(**arguments)
+            plan = plan_command(**arguments)
         except (ValueError, TypeError, OSError, RuntimeError):
             return Decision.DENY
         arguments["working_directory"] = str(plan.folder)

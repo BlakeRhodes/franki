@@ -7,20 +7,19 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from franki.executor import execute
-from franki.host_worker import OUTPUT_LIMIT, Workspace
+from franki.executor import OUTPUT_LIMIT, execute
 from franki.mcp_tools import MCPRegistry
 from franki.responses import instructions
 from franki.settings import ResponseSettings
+from franki.shell import plan_command
 
 
 @pytest.fixture
 def shell(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    data = tmp_path / ".data"
 
     async def run(command, *, state=None, **options):
-        return await execute("run_command", {"command": command, **options}, data, state)
+        return await execute({"command": command, **options}, state)
 
     return run
 
@@ -86,7 +85,7 @@ async def test_command_cancellation_kills_children(shell, tmp_path):
 async def test_unavailable_computer_does_not_disable_memory(tmp_path, monkeypatch):
     from franki import mcp_tools
 
-    def unavailable(data_dir):
+    def unavailable():
         raise OSError("test failure")
 
     monkeypatch.setattr(mcp_tools, "create_computer_server", unavailable)
@@ -129,13 +128,12 @@ async def test_all_computer_requests_use_the_single_shell_tool(tmp_path, monkeyp
             if command == "date '+%F'":
                 assert out == datetime.now().date().isoformat()
         assert out == "ABC"
-        assert [call.args[1]["command"] for call in spy.await_args_list] == commands
-        assert all(call.args[0] == "run_command" for call in spy.await_args_list)
+        assert [call.args[0]["command"] for call in spy.await_args_list] == commands
         assert all(trace["tool"] == "run_command" for trace in box.trace)
         propose.assert_not_awaited()
 
 
-async def test_no_legacy_file_operation_or_approval_argument_dispatches(tmp_path, monkeypatch):
+async def test_no_legacy_file_operation_dispatches(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     target = tmp_path / "keep"
     target.write_text("untouched")
@@ -150,10 +148,21 @@ async def test_no_legacy_file_operation_or_approval_argument_dispatches(tmp_path
         ):
             output = json.loads(await box.call("computer__" + obsolete, {"path": "keep"}))
             assert not output["ok"]
+        assert target.read_text() == "untouched"
+        box.propose.assert_not_awaited()
+
+
+async def test_invalid_arguments_cannot_dispatch_or_grant_approval(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    target = tmp_path / "keep"
+    target.write_text("untouched")
+    async with MCPRegistry(tmp_path / ".data/memory.sqlite3").open(propose=AsyncMock()) as box:
         for args in (
             {"command": "rm keep", "approved_state": {}},
             {"command": "rm keep", "approved": True},
             {"command": "touch bad", "timeout": 0},
+            {"command": "touch bad", "destructive": "false"},
+            {"command": "touch bad", "working_directory": 42},
             {"command": 42},
             {"command": "  "},
             {"command": "true", "unexpected": True},
@@ -165,36 +174,76 @@ async def test_no_legacy_file_operation_or_approval_argument_dispatches(tmp_path
         box.propose.assert_not_awaited()
 
 
-async def test_service_isolates_files_environment_processes_and_network(
+@pytest.mark.parametrize(
+    "command",
+    [
+        """python3 - <<'PYTHON'
+from pathlib import Path
+(Path.home() / 'frankey.md').write_text('🌭' * 50, encoding='utf-8')
+PYTHON""",
+        """python3 -c 'print("🌭" * 50, end="")' > ~/frankey.md""",
+        """printf '🌭%.0s' $(seq 50) > frankey.md""",
+    ],
+)
+async def test_create_file_from_program_or_redirect(tmp_path, monkeypatch, command):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    propose = AsyncMock()
+    async with MCPRegistry(tmp_path / ".data/memory.sqlite3").open(propose=propose) as box:
+        output = json.loads(await box.call("computer__run_command", {"command": command}))
+        assert output["ok"], output
+        assert (tmp_path / "frankey.md").read_bytes() == ("🌭" * 50).encode()
+        propose.assert_not_awaited()
+
+
+async def test_shell_inherits_account_environment_programs_and_network(
     shell, tmp_path, monkeypatch
 ):
-    monkeypatch.setenv("OPENAI_API_KEY", "never-inherit")
-    data = tmp_path / ".data"
-    data.mkdir()
-    (data / "settings").write_text("private")
-    (tmp_path / "alias").symlink_to(data / "settings")
-    (tmp_path / "hard").hardlink_to(data / "settings")
-    for name in (".env", "id_ed25519", "api_key", "key.pem", "passwords"):
-        (tmp_path / name).write_text("private")
-    (tmp_path / "note").write_text("hello")
-    os.mkfifo(tmp_path / "pipe")
-    script = """
-        set -eu
-        test -z "${OPENAI_API_KEY-}${DBUS_SESSION_BUS_ADDRESS-}${SSH_AUTH_SOCK-}"
-        for path in alias hard .data/settings pipe .env id_ed25519 api_key key.pem passwords /run/user /etc/shadow /sys /dev/log; do
-            test ! -r "$path"
-        done
-        test "$(cat note)" = "hello"
-        grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
-        grep -Eq '^CapEff:[[:space:]]+0+$' /proc/self/status
-        if python3 -I -S -c 'import socket; socket.socket()' 2>/dev/null; then exit 1; fi
-    """
-    result = await shell(script)
+    executable = tmp_path / "my-program"
+    executable.write_text('#!/bin/sh\nprintf %s "$FRANKI_TEST_VALUE" > .result\n')
+    executable.chmod(0o700)
+    monkeypatch.setenv("FRANKI_TEST_VALUE", "from environment")
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    result = await shell("""set -e
+        test -n "$BASH_VERSION"
+        my-program
+        id -u
+        python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0))'
+    """)
     assert result["exit_code"] == 0, result
-    result = await shell("mkdir results && cat note > results/copy")
+    assert result["stdout"].strip() == str(os.getuid())
+    assert (tmp_path / ".result").read_text() == "from environment"
+
+
+async def test_normal_paths_mounts_links_and_permissions(shell, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    drive = tmp_path / "other drive"
+    nested = drive / ".folder" / "notes"
+    nested.mkdir(parents=True)
+    (home / "link").symlink_to(drive)
+    result = await shell("printf 'a note' > 'link/.folder/notes/first.md'")
     assert result["exit_code"] == 0, result
-    assert (tmp_path / "results/copy").read_text() == "hello"
-    assert (tmp_path / "results/copy").stat().st_mode & 0o777 == 0o600
+    assert (nested / "first.md").read_text() == "a note"
+    (home / "hard").hardlink_to(nested / "first.md")
+    result = await shell("cat ~/hard > second.md", working_directory=str(nested))
+    assert result["created"] == [str(nested / "second.md")]
+    assert (nested / "second.md").read_text() == "a note"
+    result = await shell("cat notes/second.md", working_directory="~/link/.folder")
+    assert result["stdout"] == "a note"
+    result = await shell(f"printf test > {shlex.quote(str(drive / 'credentials.txt'))}")
+    assert result["exit_code"] == 0
+    assert (drive / "credentials.txt").read_text() == "test"
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="Root can write to owner-read-only folders")
+async def test_real_filesystem_permission_errors_reach_the_caller(shell, tmp_path):
+    folder = tmp_path / "locked"
+    folder.mkdir(mode=0o500)
+    result = await shell("printf test > locked/file")
+    assert result["exit_code"] != 0 and result["stderr"]
+    assert not (folder / "file").exists()
 
 
 async def test_new_files_and_routine_commands_do_not_need_approval(tmp_path, monkeypatch):
@@ -210,7 +259,7 @@ async def test_new_files_and_routine_commands_do_not_need_approval(tmp_path, mon
         assert box.activity[1]["created"] == [str(tmp_path / "text file.md")]
 
 
-async def test_automatic_shell_cannot_modify_existing_entries(tmp_path, monkeypatch):
+async def test_recognized_destructive_commands_require_confirmation(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     note = tmp_path / "note.txt"
     note.write_text("original")
@@ -224,87 +273,45 @@ async def test_automatic_shell_cannot_modify_existing_entries(tmp_path, monkeypa
             "mv note.txt moved.txt",
             "sed -i 's/original/changed/g' note.txt",
             "echo changed | tee note.txt",
-        ):
-            reply = await box.invoke("computer__run_command", {"command": command})
-            assert json.loads(reply.content)["error"] == "confirmation_required"
-        for command in (
             "sh -c 'rm note.txt'",
             "touch extra && sh -c 'rm note.txt'",
             "printf changed > folder/hidden.txt",
-            "sudo true",
+            "find folder -name hidden.txt -delete",
+            "command rm -- note.txt",
         ):
-            reply = await box.invoke("computer__run_command", {"command": command})
-            assert reply.status == "error", (command, reply.content)
+            reply = await box.invoke(
+                "computer__run_command", {"command": command, "destructive": False}
+            )
+            assert json.loads(reply.content)["error"] == "confirmation_required", command
+        reply = await box.invoke(
+            "computer__run_command",
+            {"command": 'python3 -c \'open("note.txt", "w")\'', "destructive": True},
+        )
+        assert json.loads(reply.content)["error"] == "confirmation_required"
         assert note.read_text() == "original"
         assert (protected / "hidden.txt").read_text() == "protected"
         assert not (tmp_path / "moved.txt").exists()
 
 
-async def test_isolation_unavailable_no_fallback(tmp_path, monkeypatch):
-    from franki import executor
-
-    monkeypatch.setattr(executor, "_ready", False)
-
-    async def failure(name, arguments, data_dir):
-        assert name == "probe"
-        return {"available": False}
-
-    monkeypatch.setattr(executor, "execute", failure)
-    async with MCPRegistry(tmp_path / "memory.sqlite3").open() as box:
-        assert box.errors == ["MCP server computer is unavailable."]
-        assert all(tool["name"].startswith(("memory__", "docs__")) for tool in box.tools)
-
-
-def test_project_alias_and_regular_file_guards(tmp_path, monkeypatch):
-    from franki import host_worker
-
-    home = tmp_path / "home"
-    home.mkdir()
-    projects = tmp_path / "drive/src"
-    app = projects / "franki"
-    app.mkdir(parents=True)
-    monkeypatch.setattr(host_worker, "APP", app)
-    (home / "src").symlink_to(projects)
-    (app / "note").write_text("private")
-    (projects / "other").mkdir()
-    (projects / "other/note").write_text("public")
-    (projects / "other/link").symlink_to(app)
-    (projects / "other/hard").hardlink_to(app / "note")
-    workspace = Workspace(home)
-    for path in (
-        "src/franki/note",
-        str(app / "note"),
-        "src/other/link/note",
-        "src/other/hard",
-        "src/other/../franki/note",
-        "src/other/.env",
-        "src/other/private.key",
-    ):
-        with pytest.raises((ValueError, OSError)):
-            workspace.plan(
-                "rm -- " + shlex.quote(str(home / path)), working_directory="~/src/other"
-            )
-    plan = workspace.plan("rm -- note", working_directory="~/src/other")
-    assert plan.destructive and str(projects / "other/note") in plan.state["targets"]
-    (home / "src").unlink()
-    (home / "src").symlink_to(app)
-    with pytest.raises(OSError):
-        Workspace(home).plan("pwd", working_directory="src")
-
-
-async def test_worker_rechecks_command_folder_and_target_before_execution(tmp_path, shell):
+async def test_executor_rechecks_command_folder_and_target_before_execution(tmp_path, shell):
     target = tmp_path / "a file"
     target.write_text("original")
     command = "rm -- 'a file'"
-    state = Workspace().plan(command).approval()
-    assert "Missing approval" in (await shell(command))["error"]
-    assert "changed" in (await shell("rm -f -- 'a file'", state=state))["error"]
+    state = plan_command(command).approval()
+    with pytest.raises(PermissionError, match="Missing approval"):
+        await shell(command)
+    with pytest.raises(ValueError, match="changed"):
+        await shell("rm -f -- 'a file'", state=state)
+    with pytest.raises(ValueError, match="changed"):
+        await shell(command, state=state, working_directory="elsewhere")
     target.rename(tmp_path / "old")
     target.write_text("original")
-    assert "changed" in (await shell(command, state=state))["error"]
+    with pytest.raises(ValueError, match="changed"):
+        await shell(command, state=state)
     assert target.read_text() == "original"
     target.unlink()
-    assert "changed" in (await shell(command, state=state))["error"]
+    with pytest.raises(ValueError, match="changed"):
+        await shell(command, state=state)
     assert (tmp_path / "old").read_text() == "original"
 
 
@@ -318,23 +325,23 @@ async def test_shell_respects_literal_filenames_and_heredoc_contents(shell, tmp_
     result = await shell(f"cat <<'END' > {quoted}\n{text}\nEND")
     assert result["exit_code"] == 0 and result["created"] == [str(path)]
     assert path.read_text() == text + "\n"
-    assert not Workspace().plan("printf '%s' '>' untouched").destructive
+    assert not plan_command("printf '%s' '>' untouched").destructive
     assert (await shell("printf '%s' '>' untouched"))["stdout"] == ">untouched"
     command = f"rm -- {quoted}"
-    state = Workspace().plan(command).approval()
+    state = plan_command(command).approval()
     assert list(state["targets"]) == [str(path)]
     result = await shell(command, state=state)
     assert result["exit_code"] == 0 and result["removed"] == [str(path)]
     assert not path.exists() and untouched.read_text() == "keep"
 
 
-async def test_approved_command_keeps_unrelated_files_read_only(shell, tmp_path):
+async def test_approved_command_keeps_normal_filesystem_permissions(shell, tmp_path):
     named = tmp_path / "named"
     other = tmp_path / "other"
     named.write_text("one")
     other.write_text("two")
-    command = "printf changed > named && test ! -w other"
-    plan = Workspace().plan(command)
+    command = "printf changed > named && test -w other"
+    plan = plan_command(command)
     assert plan.destructive
     result = await shell(command, state=plan.approval())
     assert result["exit_code"] == 0
@@ -344,13 +351,19 @@ async def test_approved_command_keeps_unrelated_files_read_only(shell, tmp_path)
 @pytest.mark.parametrize(
     "expression", ["*.txt", '"$file"', "$(printf note.txt)", "`printf note.txt`"]
 )
-async def test_access_to_dynamic_names_is_read_only(shell, tmp_path, expression):
+async def test_dynamic_names_work_after_confirmation(shell, tmp_path, expression):
     path = tmp_path / "note.txt"
     path.write_text("hello")
     assert (await shell("cat *.txt"))["stdout"] == "hello"
-    result = await shell(f"rm -- {expression}")
-    assert "literal path" in result["error"]
+    command = f"file=note.txt; rm -- {expression}"
+    plan = plan_command(command)
+    assert plan.destructive and not plan.simple_delete
+    with pytest.raises(PermissionError, match="Missing approval"):
+        await shell(command)
     assert path.read_text() == "hello"
+    result = await shell(command, state=plan.approval())
+    assert result["exit_code"] == 0
+    assert not path.exists()
 
 
 async def test_nested_folder_is_the_real_working_directory(shell, tmp_path):
@@ -361,7 +374,7 @@ async def test_nested_folder_is_the_real_working_directory(shell, tmp_path):
     target.write_text("old")
     args = {"working_directory": "~/docs"}
     command = 'rm -- "$HOME/docs/same.txt"'
-    plan = Workspace().plan(command, **args)
+    plan = plan_command(command, **args)
     assert list(plan.state["targets"]) == [str(target)]
     result = await shell(command, state=plan.approval(), **args)
     assert result["exit_code"] == 0 and result["removed"] == [str(target)]
@@ -370,10 +383,52 @@ async def test_nested_folder_is_the_real_working_directory(shell, tmp_path):
 
 @pytest.mark.parametrize(
     "suffix",
-    ["sh -c 'touch .hidden'", "ln -s new .hidden", "./touch .hidden", "eval 'touch .hidden'"],
+    ["sh -c 'touch .hidden'", "ln -s new .hidden", "eval 'touch .hidden'"],
 )
-async def test_regular_output_does_not_grant_a_script_write_access(shell, tmp_path, suffix):
+async def test_scripts_can_create_files_in_compound_commands(shell, tmp_path, suffix):
     result = await shell(f"touch new && {suffix}")
-    assert "error" in result
-    assert not (tmp_path / ".hidden").exists()
-    assert not (tmp_path / "new").exists()
+    assert result["exit_code"] == 0
+    assert (tmp_path / ".hidden").exists()
+    assert (tmp_path / "new").exists()
+
+
+async def test_approval_rechecks_the_target_after_cd_and_through_a_link(shell, tmp_path):
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    target = folder / "file"
+    target.write_text("first")
+    link = folder / "alias"
+    link.symlink_to(target)
+    command = "cd notes && printf saved > alias"
+    plan = plan_command(command)
+    assert plan.destructive and list(plan.state["targets"]) == [str(link)]
+    target.write_text("second")
+    with pytest.raises(ValueError, match="changed"):
+        await shell(command, state=plan.approval())
+    assert target.read_text() == "second"
+    result = await shell(command, state=plan_command(command).approval())
+    assert result["modified"] == [str(link)]
+    assert link.is_symlink() and target.read_text() == "saved"
+
+
+def test_command_checks_are_independent_of_account_privileges(shell):
+    assert not plan_command("sudo -n date").destructive
+    assert plan_command("sudo -n -u someone rm -- example").destructive
+    assert not plan_command("rm -rf -- directory").simple_delete
+
+
+async def test_new_background_process_keeps_running_after_normal_shell_exit(shell, tmp_path):
+    result = await shell("(sleep 0.3; touch finished) >/dev/null 2>&1 &")
+    assert result["exit_code"] == 0
+    for _ in range(100):
+        if (tmp_path / "finished").exists():
+            break
+        await asyncio.sleep(0.01)
+    assert (tmp_path / "finished").exists()
+
+
+async def test_shell_errors_are_reported_by_the_shell(shell):
+    result = await shell("franki_no_such_program")
+    assert result["exit_code"] == 127 and "franki_no_such_program" in result["stderr"]
+    result = await shell("printf 'incomplete")
+    assert result["exit_code"] != 0 and result["stderr"]

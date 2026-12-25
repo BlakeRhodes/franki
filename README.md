@@ -4,7 +4,9 @@ Franki turns an original M5Stack ATOM Echo into a push-to-talk assistant. Hold t
 
 **[Start here](src/franki/docs/index.md)** for a new installation. If the receiver is running, open [Franki](http://127.0.0.1:8766/) or the [local documentation](http://127.0.0.1:8766/docs/) on the host.
 
-> **Upgrading an existing Echo?** The receiver requires WebSockets over TLS 1.3. [Build and flash the firmware with the host’s public CA](src/franki/docs/firmware.md) before switching the receiver. Rotate any device key previously sent over plaintext. Keep the firewall restrictions and [review security](src/franki/docs/security.md). Computer tools and provider sharing start enabled.
+> **Upgrading an existing Echo?** The receiver requires WebSockets over TLS 1.3. [Build and flash the firmware with the host’s public CA](src/franki/docs/firmware.md) before switching the receiver. Rotate any device key previously sent over plaintext. Keep the firewall restrictions and [review security](src/franki/docs/security.md). Provider sharing starts enabled.
+
+> **[Computer tools](src/franki/docs/tools.md) start enabled.** Franki runs commands directly with the Linux account’s permissions, including file and network access. Anyone who can use the paired Echo can request commands. Confirmation checks cannot predict every effect of a program.
 
 ## First installation
 

@@ -28,7 +28,8 @@ The newest lines are at the bottom. **Live** checks every three seconds. Scroll 
 | `franki.stt` reports `no_speech` | Silence detection found no usable speech. Try a clear English sentence closer to the microphone. |
 | `not_configured` or a provider error | Check [model selection](providers.md), key, account access or Ollama availability. Refresh installed models. Check that the model supports the required tools and structured output. |
 | `franki.response` completed but no sound | Check `franki.speech`. Verify Piper assets, Echo connection and [firmware](firmware.md). A newer recording can supersede a pending reply. |
-| A tool is missing or denied | Check computer access, provider sharing, external grants and [the isolation probe](tools.md). Check audit availability and disk space. Try a fresh button recording. |
+| A tool is missing or denied | Check [computer access](tools.md), provider sharing and external grants. Check audit availability and disk space. Try a fresh button recording. |
+| A shell command fails to write a file | Ask Franki to run `whoami`, `pwd` and `ls -ld` on the relevant folder. Check the account’s permissions, mount options and free space. Check the target before retrying in case a command partially succeeded. |
 | Franki misses a follow-up | Check **Debug log → Context** for the earlier recording, the history budget and any search warning. Review memory and file sharing. If a target is unclear, cancel and give the exact file path. |
 | A confirmation fails | Check **Debug log → Confirmations**. After playback finishes, say “Yes” to approve or “Cancel” to stop. If Franki asks again, reply within the original 60 seconds. A changed target, disconnect, new settings or timeout can invalidate the proposal. [Review the rules](security.md). |
 

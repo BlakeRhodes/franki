@@ -10,9 +10,9 @@ from enum import StrEnum
 from pathlib import Path
 from time import monotonic
 
-from franki.host_worker import Workspace
 from franki.memory import MemoryStore
 from franki.policy import Decision
+from franki.shell import plan_command
 
 WINDOW = 60
 REPLY_GUIDANCE = "Say yes to approve, or say cancel."
@@ -125,7 +125,7 @@ class CannotConfirm(Exception):
 async def details(box, server, tool, args):
     if server == "computer":
         try:
-            plan = Workspace(data_dir=box.policy.data_dir).plan(**args)
+            plan = plan_command(**args)
         except (ValueError, TypeError, OSError, RuntimeError):
             raise CannotConfirm from None
         if not plan.destructive:

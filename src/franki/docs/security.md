@@ -5,7 +5,7 @@ Treat the paired Echo as a controller for your Linux account. **Franki trusts th
 ## Before the first request
 
 - Keep the Echo and host on a network you control. [Restrict the firewall and reserve both addresses](network.md) before opening the audio listener.
-- Run Franki as a regular account with access only to the files you want it to use. For a smaller workspace, use a dedicated Linux account.
+- Run Franki as a regular user. The shell inherits that account’s permissions, including access to hidden files, account credentials, desktop services and the network. A dedicated Linux account can limit this access.
 - Under **Franki configuration → Long-term memory and MCP tools**, clear **Enable computer tools** if you only need conversations. It starts enabled.
 - Review [provider sharing](providers.md) and [retention](operations.md). All three sharing options start enabled and retention defaults to indefinite.
 - Keep serial output, log exports, recordings, backups and the entire data directory private. Use a private terminal for keys.
@@ -17,7 +17,7 @@ Treat the paired Echo as a controller for your Linux account. **Franki trusts th
 | `127.0.0.1:8766` | Admin page and documentation | A browser on the host |
 | `wss://HOST:8765/audio` | Encrypted microphone, playback, button events and pairing credentials | One reserved Echo IP with the correct pairing key |
 | `http://192.168.4.1/` | Temporary device setup portal | A device joined to the password-protected Franki-Echo network |
-| Outbound requests | Model downloads, selected reply provider and optional MCP services | Only trusted endpoints you choose |
+| Outbound requests | Model downloads, reply provider, MCP services and any network activity of shell commands | Review the commands and services you trust |
 
 The Echo authenticates the host against the private CA provisioned over USB. The certificate name is `franki.home.arpa` regardless of the configured destination IP. No DNS record for that name is required. The device checks the certificate chain, name and validity dates before sending the pairing key. The host checks the Echo IP and key. No plaintext fallback is available.
 
@@ -40,7 +40,9 @@ Franki uses owner-only files for sensitive settings. Anyone controlling that acc
 
 ## Approve one action
 
-With [shell access](tools.md) enabled, routine commands such as `date`, listings, reads and new file creation can run immediately. Replacing, moving or deleting a file and forgetting a memory require approval. An approved `rm` deletes the file directly. Franki cannot undo it. External tools keep their configured permissions.
+With [shell access](tools.md) enabled, routine commands such as `date`, listings, reads and new file creation can run immediately. Franki asks for approval when she recognizes an overwrite, move or deletion, when the model flags a destructive command, or when forgetting a memory. An approved `rm` deletes the file directly. Franki cannot undo it. External tools keep their configured permissions.
+
+**A confirmation prompt cannot guarantee that every destructive action will be caught.** A script, an unfamiliar program or a computed filename can change data without a prompt. An instruction hidden in a file, web page or tool result could mislead the model. Anything the account can access is available to a command, even if you have turned off sharing of tool results.
 
 1. To test a prompt, ask Franki to replace a test note you created earlier. Listen to the proposed action. In **Debug log**, choose **All sources** or **Confirmations** and resume **Live**. A highlighted `franki.confirm` line shows the pending action and the time left. For shell commands, check the full command and working directory on this line.
 2. Wait for the Echo to finish speaking. If you want the proposed action, hold the button again, say **“Yes”**, then release. “Yes, please”, “Yep”, “Go ahead”, “Yes, confirm” and “Yes, confirmed” also work.
@@ -50,7 +52,7 @@ Franki checks the whole reply locally. If you ask a question or the reply is unc
 
 If you are away from the host and the spoken preview is incomplete, cancel. Avoid approving actions based only on a model’s description of what a tool might do. Files and external tool results can contain misleading instructions.
 
-Franki keeps one proposal in memory and uses it only once. Before running the action, Franki checks the session, permissions and tool definition and uses the stored arguments. Built-in tools also check the target for changes. For external MCP tools, Franki does not check whether the remote data changed while you were deciding.
+Franki keeps one proposal in memory and uses it only once. Before running the action, Franki checks the session, permissions and tool definition and uses the stored arguments. Franki rechecks the working directory, identified file targets and memory entries for changes. She cannot check every file a script might use. For external MCP tools, Franki does not check whether the remote data changed while you were deciding.
 
 A disconnect, interrupted prompt, settings change or restart can clear a pending action. UI retries and startup recovery have no tool session.
 
