@@ -118,7 +118,8 @@ async def test_unavailable_computer_does_not_disable_memory(tmp_path, monkeypatc
     monkeypatch.setattr(mcp_tools, "create_computer_server", unavailable)
     async with MCPRegistry(tmp_path / "memory.sqlite3").open() as tools:
         assert tools.errors == ["MCP server computer is unavailable."]
-        assert len(tools.tools) == 3
+        assert len(tools.tools) == 4
+        assert json.loads(await tools.call("docs__lookup", {"guide": "index.md"}))["ok"]
         assert json.loads(await tools.call("memory__search_memory", {"query": ""}))["ok"]
 
 
@@ -243,7 +244,7 @@ async def test_isolation_unavailable_no_fallback(tmp_path, monkeypatch):
     monkeypatch.setattr(executor, "execute", failure)
     async with MCPRegistry(tmp_path / "memory.sqlite3").open() as box:
         assert box.errors == ["MCP server computer is unavailable."]
-        assert all(tool["name"].startswith("memory__") for tool in box.tools)
+        assert all(tool["name"].startswith(("memory__", "docs__")) for tool in box.tools)
 
 
 def test_project_alias_and_regular_file_guards(tmp_path, monkeypatch):

@@ -188,7 +188,7 @@ async def test_unavailable_external_server_does_not_disable_local_memory(tmp_pat
     )
     async with registry.open() as tools:
         assert tools.errors == ["MCP server devices is unavailable."]
-        assert len(tools.tools) == 9
+        assert len(tools.tools) == 10
         assert json.loads(await tools.call("memory__search_memory", {"query": ""}))["ok"]
 
 
@@ -239,6 +239,7 @@ def test_mcp_settings_preserve_tokens_and_other_configuration(tmp_path):
         None,
         [{"name": "memory", "url": "http://localhost/mcp"}],
         [{"name": "computer", "url": "http://localhost/mcp"}],
+        [{"name": "docs", "url": "http://localhost/mcp"}],
         [{"name": "notes", "url": "file:///etc/passwd"}],
         [{"name": "notes", "url": "http://user:secret@localhost/mcp"}],
         [{"name": "notes", "url": "http://localhost:bad/mcp"}],

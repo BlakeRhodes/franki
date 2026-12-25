@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from franki.destinations import validate_url
-from franki.policy import external_decision
+from franki.policy import BUILTIN_SERVERS, external_decision
 from franki.retention import DEFAULTS, validate
 from franki.security import Audit
 from franki.storage import write_private
@@ -153,7 +153,7 @@ class Settings:
             raise ValueError("Configure at most eight external MCP servers.")
         previous = {s["name"]: s for s in self.mcp_servers}
         saved = []
-        names = {"memory", "computer"}
+        names = set(BUILTIN_SERVERS)
         for server in servers:
             if not isinstance(server, dict):
                 raise TypeError("Each MCP server must have a name and URL.")
@@ -164,7 +164,9 @@ class Settings:
                 )
             if name in names:
                 raise ValueError(
-                    "MCP server names must be unique; 'memory' and 'computer' are reserved."
+                    "MCP server names must be unique. Reserved names include "
+                    + ", ".join(sorted(BUILTIN_SERVERS))
+                    + "."
                 )
             if not isinstance(url, str):
                 raise TypeError("Enter an HTTP MCP endpoint URL.")

@@ -19,7 +19,8 @@ NO_PENDING = "There's no current request to confirm."
 
 
 def affirmative(text):
-    return bool(re.fullmatch(r"yes[, ]+confirm[.!]?", text.strip(), re.IGNORECASE))
+    # Whisper may transcribe a pause as "Yes. Confirm." Still reject question marks.
+    return bool(re.fullmatch(r"yes[\s,.!…:;–—-]+confirm[.!…]*", text.strip(), re.IGNORECASE))
 
 
 class PromptRequired(Exception):

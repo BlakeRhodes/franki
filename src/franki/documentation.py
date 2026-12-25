@@ -1,5 +1,7 @@
-"""Read-only guides bundled with Franki, served only by the local setup app."""
+"""Read-only guides shared by the local setup app and Franki's documentation tool."""
 
+import os
+import stat
 from html import escape
 from pathlib import Path
 
@@ -25,16 +27,37 @@ PAGES["/docs/"] = "index.md"
 PUBLIC_PATHS = frozenset({"/docs", "/static/docs.css", *PAGES})
 DIRECTORY = Path(__file__).with_name("docs")
 MARKDOWN = MarkdownIt("js-default")
+MAX_GUIDE_BYTES = 16 * 1024
+
+
+def read_guide(name: str) -> str:
+    """Read only a listed, regular guide without following links to private files."""
+    if name not in GUIDES:
+        raise FileNotFoundError
+    directory = os.open(DIRECTORY, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        os.close(directory)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise FileNotFoundError
+        data = source.read(MAX_GUIDE_BYTES + 1)
+        if len(data) > MAX_GUIDE_BYTES:
+            raise ValueError("Guide too large")
+        return data.decode("utf-8")
 
 
 async def guide(request):
     if request.path == "/docs":
         return web.Response(status=302, headers={"Location": "/docs/"})
     name = PAGES[request.path]
-    source = DIRECTORY / name
-    if source.is_symlink() or not source.is_file():
-        raise web.HTTPNotFound()
-    body = MARKDOWN.render(source.read_text(encoding="utf-8"))
+    try:
+        text = read_guide(name)
+    except (OSError, ValueError):
+        raise web.HTTPNotFound() from None
+    body = MARKDOWN.render(text)
     links = []
     for filename, title in GUIDES.items():
         current = ' aria-current="page"' if filename == name else ""

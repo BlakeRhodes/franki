@@ -16,6 +16,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from franki.computer_mcp import create_server as create_computer_server
 from franki.confirmation import CannotConfirm, PromptRequired
 from franki.destinations import mcp_client, validate_url
+from franki.docs_mcp import create_server as create_docs_server
 from franki.executor import require_isolation
 from franki.memory_mcp import create_server
 from franki.policy import Decision, ToolPolicy
@@ -340,6 +341,13 @@ class MCPRegistry:
     ):
         self.database = database.resolve()
         self.external_servers = external_servers or []
+        # Older settings could use "docs" for an external service. Leave its
+        # credentials untouched and keep other tools available until renamed.
+        self.docs_conflict = settings is not None and any(
+            spec["name"] == "docs" for spec in self.external_servers
+        )
+        if self.docs_conflict:
+            self.external_servers = [s for s in self.external_servers if s["name"] != "docs"]
         self.policy = ToolPolicy(self.database.parent, self.external_servers, settings)
 
     @asynccontextmanager
@@ -365,34 +373,34 @@ class MCPRegistry:
         ) as session:
             yield session
 
+    def docs_session(self):
+        return create_connected_server_and_client_session(
+            create_docs_server(), read_timeout_seconds=timedelta(seconds=30)
+        )
+
     @asynccontextmanager
     async def open(self, propose=None):
         toolbox = Toolbox(self.policy, propose)
         toolbox.database = self.database
+        if self.docs_conflict:
+            toolbox.errors.append("External MCP server docs is disabled. Rename it in settings.")
         stack = AsyncExitStack()
         try:
             started = perf_counter()
-            specs = [
-                {"name": "memory", "builtin": True},
-                {"name": "computer", "builtin": True},
-                *(
-                    self.external_servers[:8]
-                    if not self.policy.privacy or self.policy.privacy.share_files
-                    else []
-                ),
-            ]
+            builtins = {
+                "memory": self.memory_session,
+                "computer": self.computer_session,
+                "docs": self.docs_session,
+            }
+            specs = [{"name": name} for name in builtins]
+            if not self.policy.privacy or self.policy.privacy.share_files:
+                specs.extend(self.external_servers[:8])
             for spec in specs:
                 child = await stack.enter_async_context(AsyncExitStack())
                 try:
-                    if spec["name"] in {"memory", "computer"}:
-                        context = (
-                            self.memory_session()
-                            if spec["name"] == "memory"
-                            else self.computer_session()
-                        )
-                        session = await child.enter_async_context(context)
-                    else:
-                        session = await child.enter_async_context(HTTPMCPConnection(spec))
+                    factory = builtins.get(spec["name"])
+                    context = factory() if factory else HTTPMCPConnection(spec)
+                    session = await child.enter_async_context(context)
                     await toolbox.add(spec["name"], session)
                 except Exception:  # noqa: BLE001 - One offline server must not disable the others.
                     await child.aclose()

@@ -11,9 +11,10 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | `src/franki/static/` | Host interface and documentation styles |
 | `src/franki/docs/` | Markdown guides bundled in the Python package |
 | `src/franki/documentation.py` | Guide navigation, allowed pages and HTML rendering |
+| `src/franki/docs_mcp.py` | Read-only search and retrieval for spoken questions |
 | `tests/` | Python integration tests and JavaScript tests |
 
-Use relative Markdown links between guides. Register each new guide in `GUIDES` and link it from the index. The local reader renders the Markdown with raw HTML disabled. Only include material appropriate for a local reader before sign-in. Keep credentials, private examples and machine-specific output out of these files.
+Use relative Markdown links between guides. Register each new guide in `GUIDES` and link it from the index. Keep guides under 16 KiB each and use level-two headings to separate searchable sections. The local reader renders the Markdown with raw HTML disabled. Guides are available before sign-in and may be sent to the reply provider. Keep credentials, private examples and machine-specific output out of these files.
 
 ## Run checks
 

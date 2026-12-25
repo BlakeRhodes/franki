@@ -2,6 +2,12 @@
 
 The host runs local tools under the Linux user running Franki. You can speak a request from another room through the paired Echo. The administration page stays on the host.
 
+## Ask Franki about the guides
+
+Try “How do I back up Franki?” or “What does the cyan light mean?” With a tool-capable model, Franki can use `docs__lookup` to search these guides or read a whole guide during a live conversation. The tool can only read the bundled guides. It cannot check your current settings or follow links.
+
+This works without computer tools, file sharing or a separate MCP service. The selected model can receive the guide text. Look for `docs.lookup` in **Debug log** to check whether Franki consulted the guides.
+
 ## Enable or disable computer access
 
 Open **Franki configuration → Long-term memory and MCP tools → Enable computer tools**. This switch is on by default and saves immediately. It affects subsequent dispatches. Built-in memory and separately configured MCP services have their own permissions.
@@ -53,9 +59,9 @@ After success, only newly created regular files and directories are copied back,
 
 ## Connect an external MCP server
 
-Franki includes the `memory` and `computer` servers. To add another service, set up its MCP server separately and get its Streamable HTTP endpoint.
+Franki includes the `memory`, `computer` and `docs` servers. To add another service, set up its MCP server separately and get its Streamable HTTP endpoint.
 
-1. Under **Long-term memory and MCP tools**, choose **Add MCP server**. Enter a unique name, final Streamable HTTP endpoint and optional bearer token. The names `computer` and `memory` are reserved.
+1. Under **Long-term memory and MCP tools**, choose **Add MCP server**. Enter a unique name, final Streamable HTTP endpoint and optional bearer token. The names `computer`, `memory` and `docs` are reserved.
 2. Use HTTPS for remote services. Bearer tokens require HTTPS outside loopback. Credentials in URLs, query strings and redirects are unsupported. Select **Save MCP servers**.
 3. Choose **Review tools**. Read the descriptions and set each permission. **Deny** is the default. **Confirm** requires a separate spoken approval. **Allow** permits immediate calls. Choose **Save permissions** and check **Enabled external tools**.
 

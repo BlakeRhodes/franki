@@ -101,7 +101,9 @@ async def test_openai_tool_roundtrip_executes_real_mcp_and_preserves_only_final_
         *history,
         {"role": "user", "content": "Remember I prefer green tea."},
     ]
-    assert len(requests[0]["tools"]) == 9
+    assert len(requests[0]["tools"]) == 10
+    assert "docs__lookup" in {tool["name"] for tool in requests[0]["tools"]}
+    assert "docs__lookup" in requests[0]["instructions"]
     assert all(request["store"] is False for request in requests)
     assert len(history) == 2  # Tool continuations never mutate saved topic history.
     store = MemoryStore(tmp_path / "memory.sqlite3")
@@ -215,7 +217,9 @@ async def test_ollama_tool_roundtrip_uses_real_mcp_and_returns_final_only(tmp_pa
             toolbox=tools,
         )
     assert answer == "Your notebook is blue."
-    assert len(requests) == 2 and len(requests[0]["tools"]) == 9
+    assert len(requests) == 2 and len(requests[0]["tools"]) == 10
+    assert "docs__lookup" in {tool["function"]["name"] for tool in requests[0]["tools"]}
+    assert "docs__lookup" in requests[0]["messages"][0]["content"]
     assert all(request["think"] is False for request in requests)
 
 

@@ -76,7 +76,11 @@ class Audit:
         return self.available
 
     def tool(self, server, tool, args, **event):
-        if server == "computer" and tool in TOOLS or server == "memory" and tool in MEMORY:
+        if (
+            (server == "computer" and tool in TOOLS)
+            or (server == "memory" and tool in MEMORY)
+            or (server == "docs" and tool == "lookup")
+        ):
             category, operation = server, tool
         else:
             category, operation = "external", "tool"

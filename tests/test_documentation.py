@@ -1,10 +1,19 @@
+import json
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
+import httpx
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from test_memory_responses import final_message, mock_openai, response_output
+from test_responses import config_body
 
 from franki import documentation
+from franki.mcp_tools import MCPRegistry
+from franki.policy import Decision, ToolPolicy
 from franki.receiver import Receiver
+from franki.responses import ResponseClient
+from franki.settings import Settings
 
 
 class Links(HTMLParser):
@@ -69,3 +78,106 @@ async def test_guides_escape_html_and_exclude_unlisted_files_and_symlinks(tmp_pa
         assert 'href="javascript:' not in text
         assert (await client.get("/docs/install.md")).status == 404
         assert (await client.get("/docs/private.md")).status in {401, 404}
+
+
+async def test_docs_lookup_uses_public_guides_with_personal_sharing_off(tmp_path):
+    settings = Settings(tmp_path)
+    settings.save_response(config_body(share_files=False, share_commands=False, share_memory=False))
+    settings.save_tool_policy({"computer_enabled": False})
+    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as tools:
+        assert "docs__lookup" in {tool["name"] for tool in tools.tools}
+        assert tools.policy.classify("docs", "write_file") is Decision.DENY
+
+        async def lookup(**args):
+            response = json.loads(await tools.call("docs__lookup", args))
+            assert response["ok"]
+            return response["result"]
+
+        assert (await lookup())["guides"] == documentation.GUIDES
+        results = await lookup(query="How do I pair my Echo?")
+        assert 1 <= len(results["matches"]) <= 3
+        assert results["matches"][0]["guide"] == "network.md"
+        assert results["unavailable"] == []
+        guide = await lookup(guide="network.md")
+        assert guide["text"] == (documentation.DIRECTORY / "network.md").read_text()
+        results = await lookup(query="AMBER led", guide="network.md")
+        assert any("Connecting or offline" in m["text"] for m in results["matches"])
+        assert (await lookup(query="nonexistent_keyword"))["matches"] == []
+        assert tools.trace[-1] == {"server": "docs", "tool": "lookup", "ok": True}
+        events = settings.audit.recent()
+        assert events[0]["category"] == "docs" and events[0]["operation"] == "lookup"
+        assert "nonexistent_keyword" not in json.dumps(events)
+
+
+async def test_docs_tool_rejects_unlisted_files_links_and_invalid_requests(tmp_path, monkeypatch):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    monkeypatch.setattr(documentation, "DIRECTORY", docs)
+    private = docs / "private.md"
+    private.write_text("private marker")
+    (docs / "index.md").write_text("# Public marker")
+    (docs / "install.md").symlink_to(private)
+    (docs / "security.md").hardlink_to(private)
+    (docs / "tools.md").write_bytes(b"x" * (documentation.MAX_GUIDE_BYTES + 1))
+    (docs / "network.md").write_bytes(b"\xff")
+    async with MCPRegistry(tmp_path / "memory.sqlite3").open() as tools:
+        for arguments in (
+            {"guide": "private.md"},
+            {"guide": "../settings.json"},
+            {"guide": str(private)},
+            {"guide": "install.md"},
+            {"guide": "security.md"},
+            {"guide": "tools.md"},
+            {"guide": "network.md"},
+            {"query": "x" * 201},
+            {"path": str(private)},
+        ):
+            output = await tools.call("docs__lookup", arguments)
+            assert not json.loads(output)["ok"] and "private marker" not in output
+        results = json.loads(await tools.call("docs__lookup", {"query": "marker"}))["result"]
+        assert results["matches"] == [{"guide": "index.md", "text": "# Public marker"}]
+        assert set(results["unavailable"]) == set(documentation.GUIDES) - {"index.md"}
+
+
+def test_external_server_cannot_impersonate_docs(tmp_path):
+    with pytest.raises(ValueError, match="reserved"):
+        ToolPolicy(tmp_path, [{"name": "docs", "permissions": {"lookup": "allow"}}])
+
+
+async def test_spoken_question_uses_bundled_docs_even_with_legacy_server_name(
+    tmp_path, monkeypatch
+):
+    settings = Settings(tmp_path)
+    settings.save_response(config_body())
+    legacy = {"name": "docs", "url": "https://example.invalid/mcp"}
+    settings.commit({**settings.data, "mcp_servers": [legacy]})
+
+    def handle(request):
+        body = json.loads(request.content)
+        last = body["input"][-1]
+        if last.get("role") == "user":
+            output = {
+                "type": "function_call",
+                "id": "fc_led",
+                "call_id": "call_led",
+                "name": "docs__lookup",
+                "arguments": json.dumps({"query": "cyan", "guide": "network.md"}),
+                "status": "completed",
+            }
+        else:
+            assert last["type"] == "function_call_output" and last["call_id"] == "call_led"
+            matches = json.loads(last["output"])["result"]["matches"]
+            assert "Playing a reply" in matches[0]["text"]
+            output = final_message("Cyan means I'm playing a reply.")
+        return httpx.Response(200, json=response_output([output]))
+
+    mock_openai(monkeypatch, handle)
+    registry = MCPRegistry(tmp_path / "memory.sqlite3", settings.mcp_servers, settings=settings)
+    async with registry.open() as tools:
+        assert any("Rename" in error for error in tools.errors)
+        answer = await ResponseClient().generate(
+            "What does the cyan light mean?", settings.response, toolbox=tools
+        )
+        assert answer == "Cyan means I'm playing a reply."
+        assert tools.trace == [{"server": "docs", "tool": "lookup", "ok": True}]
+    assert settings.mcp_servers == [legacy]

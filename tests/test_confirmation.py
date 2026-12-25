@@ -54,14 +54,14 @@ def flow(tmp_path, monkeypatch):
     voice.reset()
 
 
-async def test_confirmed_command_runs_once_with_frozen_arguments(flow, tmp_path):
+@pytest.mark.parametrize("text", ["Yes, confirm.", "Yes. Confirm.", "YES… confirm!", "Yes—confirm"])
+async def test_confirmed_command_runs_once_with_frozen_arguments(flow, tmp_path, text):
     voice, registry, record, propose = flow
     args = {"command": "printf one >> counter"}
     await propose("computer__run_command", args)
     assert "printf one >> counter" in voice.public()["detail"]
     args["command"] = "touch changed"
     assert not (tmp_path / "counter").exists()
-    text = "Yes, confirm."
     timing = record(text)
     result = {}
     answer = await voice.execute(registry, timing, text, result)
@@ -76,6 +76,10 @@ async def test_confirmed_command_runs_once_with_frozen_arguments(flow, tmp_path)
     "reply",
     [
         "yes",
+        "confirm",
+        "yesconfirm",
+        "Yes? Confirm.",
+        "Yes. Don't confirm.",
         "No, yes confirm",
         "yes confirm except the other file",
         "Cancel",
