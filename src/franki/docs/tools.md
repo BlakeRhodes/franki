@@ -43,7 +43,7 @@ With one task, “Pause it” or “Cancel that” works. With several, give the
 Franki pauses background work and clears pending approvals when the Echo disconnects or the host restarts. Saving provider, pairing, tool or retention settings has the same effect. Changing **Working sounds** alone leaves both intact.
 
 1. Reconnect the Echo and ask “List my tasks.” A paused task stays paused until you explicitly resume it.
-2. Say “Resume task one.” Franki needs [memory sharing](providers.md), the original archived request and the same file and command sharing settings. She checks the saved progress before continuing. Any remaining destructive action needs fresh approval.
+2. Say “Resume task one.” Franki needs [memory sharing](providers.md), the original archived request and the same file, command and web sharing settings. She checks the saved progress before continuing. Any remaining destructive action needs fresh approval.
 3. If a step was interrupted and may have run, Franki will refuse to resume it. Check the affected files or service, cancel the old task and give a new request for any remaining work.
 
 **Retry latest** generates a new answer to a transcript without tool access. Use the voice controls above to resume work. See [storage and recovery](operations.md) for what survives a restart.
@@ -89,9 +89,9 @@ Franki retains up to 32 KiB each of standard output and standard error. [Provide
 
 ## Connect an external MCP server
 
-Franki includes the `memory`, `computer` and `docs` servers. To add another service, set up its MCP server separately and get its Streamable HTTP endpoint.
+Franki includes the `memory`, `computer`, `docs` and optional [web research](web.md) servers. To add another service, set up its MCP server separately and get its Streamable HTTP endpoint.
 
-1. Under **Long-term memory and MCP tools**, choose **Add MCP server**. Enter a unique name, final Streamable HTTP endpoint and optional bearer token. The names `computer`, `memory` and `docs` are reserved.
+1. Under **Long-term memory and MCP tools**, choose **Add MCP server**. Enter a unique name, final Streamable HTTP endpoint and optional bearer token. The names `computer`, `memory`, `docs` and `web` are reserved.
 2. Use HTTPS for remote services. Bearer tokens require HTTPS outside loopback. Credentials in URLs, query strings and redirects are unsupported. Select **Save MCP servers**.
 3. Choose **Review tools**. Read the descriptions and set each permission. **Deny** is the default. **Confirm** requires a separate spoken approval. **Allow** permits immediate calls. Choose **Save permissions** and check **Enabled external tools**.
 

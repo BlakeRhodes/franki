@@ -26,6 +26,7 @@ from franki.memory_mcp import create_server
 from franki.policy import Decision, ToolPolicy
 from franki.shell import MAX_TIMEOUT
 from franki.timing import current, stage
+from franki.web_mcp import create_server as create_web_server
 
 MAX_TOOL_BYTES = 128 * 1024
 MAX_CATALOG_BYTES = 512 * 1024
@@ -109,6 +110,7 @@ class Toolbox:
     def __init__(self, policy, propose=None, *, is_current: Callable[[], bool] | None = None):
         self.audit = getattr(policy.settings, "audit", None)
         self.calls = 0
+        self.research_only = False
         self._provider_calls: set[str] = set()
         self.propose = propose
         self.is_current = is_current
@@ -247,7 +249,8 @@ class Toolbox:
             # the model is choosing tools. Do not start new work for a stale turn.
             decision = (
                 Decision.DENY
-                if self.is_current is not None and not self.is_current()
+                if (self.is_current is not None and not self.is_current())
+                or (self.research_only and server not in {"web", "docs"})
                 else self.policy.authorize(server, original, arguments)
             )
             job = timing.job if timing else None
@@ -312,6 +315,8 @@ class Toolbox:
                     return json.dumps(
                         {"ok": False, "error": "Security log unavailable. Nothing ran."}
                     )
+                if server == "web" and original != "sources":
+                    self.research_only = True
                 with stage("tool_calls"):
                     if action is not None and server in {"computer", "memory"}:
                         result = await session.call_tool(
@@ -319,6 +324,8 @@ class Toolbox:
                         )
                     else:
                         result = await session.call_tool(original, arguments)
+                if server == "web" and self.policy.classify(server, original) != Decision.ALLOW:
+                    raise ValueError("Web access changed")
                 ok = not result.isError
                 if result.structuredContent is not None:
                     payload = result.structuredContent
@@ -488,6 +495,11 @@ class MCPRegistry:
         )
         if self.docs_conflict:
             self.external_servers = [s for s in self.external_servers if s["name"] != "docs"]
+        self.web_conflict = settings is not None and any(
+            spec["name"] == "web" for spec in self.external_servers
+        )
+        if self.web_conflict:
+            self.external_servers = [s for s in self.external_servers if s["name"] != "web"]
         self.policy = ToolPolicy(self.external_servers, settings)
 
     @asynccontextmanager
@@ -522,6 +534,8 @@ class MCPRegistry:
         toolbox.database = self.database
         if self.docs_conflict:
             toolbox.errors.append("External MCP server docs is disabled. Rename it in settings.")
+        if self.web_conflict:
+            toolbox.errors.append("External MCP server web is disabled. Rename it in settings.")
         stack = AsyncExitStack()
         try:
             started = perf_counter()
@@ -532,6 +546,26 @@ class MCPRegistry:
             }
             if self.policy.settings is not None and not self.policy.settings.computer_enabled:
                 del builtins["computer"]
+            config = self.policy.web
+            if config and config.tools():
+
+                def valid():
+                    return (
+                        not is_current or is_current()
+                    ) and self.policy.settings.research == config
+
+                def web_session():
+                    return create_connected_server_and_client_session(
+                        create_web_server(config, valid),
+                        read_timeout_seconds=timedelta(
+                            seconds=2 * config.read_timeout
+                            + config.browser_timeout
+                            + 2 * config.search_timeout
+                            + 5
+                        ),
+                    )
+
+                builtins["web"] = web_session
             specs = [{"name": name} for name in builtins]
             if not self.policy.privacy or self.policy.privacy.share_files:
                 specs.extend(self.external_servers[:8])

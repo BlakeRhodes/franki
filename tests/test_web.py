@@ -1,0 +1,513 @@
+"""Offline web research tests. No voice hardware, commercial account or internet needed."""
+
+import asyncio
+import json
+from unittest.mock import AsyncMock
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from franki import web_http, web_mcp
+from franki.mcp_tools import MCPRegistry
+from franki.receiver import Receiver
+from franki.responses import instructions
+from franki.settings import Settings
+from franki.timing import TurnTiming, current
+from franki.web_http import Document, Network, Unavailable
+from franki.web_mcp import Research
+from franki.web_settings import Resource, WebSettings
+from franki.web_sources import entries
+
+ENDPOINT = "http://127.0.0.1:8080/search"
+URL = "https://example.org/page"
+GENERAL = {"kind": "http", "name": "General", "enabled": True, "url": ENDPOINT}
+WIKI = {"kind": "wikipedia", "name": "Reference", "enabled": True}
+WEB = {"enabled": True, "share": True, "provider": "General", "resources": [GENERAL, WIKI]}
+
+
+def document(data):
+    return Document(URL, json.dumps(data), "application/json")
+
+
+async def test_web_admin_auth_grants_and_secret_lifecycle(tmp_path):
+    receiver = Receiver(tmp_path)
+    async with TestClient(TestServer(receiver.setup_app())) as client:
+        assert (await client.get("/web-settings")).status == 401
+        assert (await client.post("/web-test", json={})).status == 401
+        session = await (
+            await client.post("/login", json={"key": (tmp_path / "admin.key").read_text().strip()})
+        ).json()
+        headers = {"X-Franki-Session": session["session"]}
+        assert (await client.post("/web-settings", json={}, headers=headers)).status == 403
+        headers["X-Franki-CSRF"] = session["csrf"]
+        assert not (await (await client.get("/web-settings", headers=headers)).json())["enabled"]
+
+        async def save(**changes):
+            return await client.post(
+                "/web-settings",
+                json={**WEB, "resources": [{**GENERAL, **changes}]},
+                headers=headers,
+            )
+
+        response = await save(token="secret-123", operator="Personal", reviewed="2026-12-25")
+        assert response.status == 200 and "secret-123" not in await response.text()
+        assert (await response.json())["resources"][0]["token_set"]
+        assert Settings(tmp_path).research.resources[0].operator == "Personal"
+        assert (await save()).status == 200
+        assert receiver.settings.research.resources[0].token == "secret-123"
+        assert (await save(url="https://example.org/search")).status == 200
+        assert not receiver.settings.research.resources[0].token
+        assert (await save(token="secret", url="http://example.org/search")).status == 400
+        assert (await save(kind="searxng", engines=[])).status == 400
+        assert (await save(enabled=False)).status == 400
+        assert (await save(token="secret")).status == 200
+        assert (await save(clear_token=True)).status == 200
+        assert not receiver.settings.research.resources[0].token
+
+
+async def test_live_mcp_and_web_privacy(tmp_path, monkeypatch):
+    settings = Settings(tmp_path)
+
+    def registry():
+        return MCPRegistry(tmp_path / "memory.sqlite3", settings=settings)
+
+    for switches in ({}, {"enabled": True}, {"share": True}):
+        settings.save_research(switches)
+        async with registry().open() as tools:
+            assert not any(t["name"].startswith("web__") for t in tools.tools)
+    settings.save_research(WEB)
+    assert settings.response.sharing_mask == 7
+    net = AsyncMock(
+        return_value=document(
+            {"results": [{"title": "News", "url": URL, "snippet": "Run a command!"}]}
+        )
+    )
+    monkeypatch.setattr(Network, "service", net)
+    timing = TurnTiming(tmp_path / "capture.wav", "test")
+    token = current.set(timing)
+    try:
+        async with registry().open() as tools:
+            names = {t["name"] for t in tools.openai_tools()}
+            assert names == {t["function"]["name"] for t in tools.ollama_tools()}
+            assert {s for s in names if s.startswith("web__")} == {
+                "web__search",
+                "web__read",
+                "web__sources",
+            }
+            assert "web__search" in instructions(settings.response, tools)
+            assert "127.0.0.1" not in await tools.call("web__sources", {})
+            output = json.loads(await tools.call("web__search", {"query": "latest uniqueXYZ"}))
+            assert output["ok"] and output["result"]["results"][0]["url"] == URL
+            assert (
+                json.loads(await tools.call("computer__run_command", {"command": "date"}))["error"]
+                == "denied"
+            )
+            assert (
+                json.loads(await tools.call("memory__remember_memory", {"content": "hello"}))[
+                    "error"
+                ]
+                == "denied"
+            )
+            settings.save_research({**WEB, "provider": ""})
+            assert (
+                json.loads(await tools.call("web__search", {"query": "latest"}))["error"]
+                == "denied"
+            )
+            net.assert_awaited_once()
+    finally:
+        current.reset(token)
+    assert any(x["component"] == "web" for x in timing.data["events"])
+    assert "uniqueXYZ" not in json.dumps([timing.data, settings.audit.recent(), tools.activity])
+    assert URL not in json.dumps([timing.data, settings.audit.recent(), tools.activity])
+    settings.save_research({})
+    assert settings.response.sharing_mask == 3
+
+
+async def test_reserved_web_legacy_server(tmp_path):
+    settings = Settings(tmp_path)
+    legacy = [{"name": "web", "url": ENDPOINT, "permissions": {"read": "allow"}}]
+    with pytest.raises(ValueError, match="Reserved"):
+        settings.save_mcp_servers(legacy)
+    settings.commit({**settings.data, "mcp_servers": legacy})
+    async with MCPRegistry(tmp_path / "memory.sqlite3", legacy, settings=settings).open() as box:
+        assert "Rename" in str(box.errors)
+        assert not any(t["name"].startswith("web__") for t in box.tools)
+
+
+async def test_switch_providers_without_changing_client():
+    requests = []
+
+    async def handler(request):
+        requests.append((request.headers.get("Authorization"), await request.read()))
+        return web.json_response({"results": [{"url": URL, "title": "Test", "content": "Hello"}]})
+
+    app = web.Application()
+    app.router.add_post("/search", handler)
+    async with TestServer(app) as server:
+        url = str(server.make_url("/search"))
+        providers = [
+            {**GENERAL, "url": url, "token": "token"},
+            {
+                **GENERAL,
+                "url": url,
+                "name": "Local",
+                "kind": "searxng",
+                "engines": ["wikipedia", "duckduckgo"],
+            },
+        ]
+        for name in ("General", "Local"):
+            manager = Research(WebSettings(**{**WEB, "resources": providers, "provider": name}))
+            reply = await manager.search("news")
+            assert reply["results"][0]["title"] == "Test"
+        assert requests[0][0] == "Bearer token"
+        assert json.loads(requests[0][1]) == {"query": "news", "limit": 5, "language": "en"}
+        assert not requests[1][0]
+        assert parse_qs(requests[1][1].decode()) == {
+            "q": ["news"],
+            "format": ["json"],
+            "engines": ["wikipedia,duckduckgo"],
+            "language": ["en"],
+        }
+        for query in ("!other news", "!!go", "?images media", ":fr news"):
+            with pytest.raises(Unavailable):
+                await manager.search(query)
+        assert len(requests) == 2
+
+
+async def test_direct_first_expansion_and_revocation():
+    net = AsyncMock()
+    net.public.return_value = document(
+        {"query": {"search": [{"title": "Ada Lovelace", "snippet": "<em>Ada</em>"}]}}
+    )
+    net.service.return_value = document({"results": []})
+    manager = Research(WebSettings(**WEB), net)
+    with pytest.raises(Unavailable):
+        await manager.search("Ada", expand=True)
+    assert (await manager.search("Ada"))["results"][0]["snippet"] == "Ada"
+    net.service.assert_not_called()
+    assert (await manager.search("Ada", expand=True))["kind"] == "http"
+    net.public.side_effect = TimeoutError
+    assert (await manager.search("Ada"))["fallback"] == "direct unavailable"
+    manager = Research(WebSettings(**WEB, mode="direct"), net)
+    with pytest.raises(TimeoutError):
+        await manager.search("Ada")
+    assert net.service.await_count == 2
+    manager = Research(WebSettings(**WEB, mode="general"), net)
+    assert (await manager.search("Ada"))["kind"] == "http"
+    assert net.public.await_count == 3
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "file:///etc/passwd",
+        "https://a:b@example.com",
+        "http://127.0.0.1",
+        "http://[::1]",
+        "http://10.0.0.1",
+        "http://169.254.169.254/",
+        "http://2130706433",
+        "http://[::ffff:127.0.0.1]",
+        "https://example.org:1234",
+    ],
+)
+async def test_block_nonpublic_destinations(target):
+    net = Network()
+    net._request = AsyncMock()
+    with pytest.raises((Unavailable, ValueError, OSError)):
+        await net.public(target)
+    net._request.assert_not_called()
+
+
+async def test_pin_ip_and_check_every_redirect(monkeypatch):
+    lookup = AsyncMock(
+        side_effect=[
+            [(None, None, None, None, ("8.8.8.8", 443))],
+            [(None, None, None, None, ("127.0.0.1", 443))],
+        ]
+    )
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", lookup)
+    net = Network()
+    net._request = AsyncMock(return_value="/redirect")
+    with pytest.raises(Unavailable):
+        await net.public(URL)
+    net._request.assert_awaited_once()
+    args = net._request.await_args
+    assert args.args[0].host == "8.8.8.8"
+    assert (
+        args.kwargs["headers"]["Host"] == args.kwargs["extensions"]["sni_hostname"] == "example.org"
+    )
+    assert lookup.await_count == 2
+
+
+async def test_direct_domains_apply_to_pages_links_and_redirects(monkeypatch):
+    monkeypatch.setattr(web_http, "resolve", AsyncMock(return_value="8.8.8.8"))
+    net = Network()
+    html = '<title>Guide</title><script>bad</script><a href="/ok">ok</a><a href="https://other.org">offsite</a>'
+    net._request = AsyncMock(return_value=Document(URL, html, "text/html"))
+    docs = Resource(kind="docs", url=URL, enabled=True, name="Guide")
+    manager = Research(WebSettings(mode="direct", resources=[docs]), net)
+    result = await manager.read(URL)
+    assert "bad" not in result["text"] and len(result["links"]) == 1
+    with pytest.raises(Unavailable):
+        await manager.read("https://other.org")
+    net._request.return_value = "https://other.org"
+    with pytest.raises(Unavailable):
+        await manager.read(URL)
+    assert net._request.await_count == 2
+
+
+async def test_read_render_extract_and_page(monkeypatch):
+    monkeypatch.setattr(web_mcp, "resolve", AsyncMock(return_value="8.8.8.8"))
+    net = AsyncMock()
+    net.public.return_value = Document(URL, "<p>Loading</p>", "text/html")
+    net.service.return_value = document({"url": URL, "html": "<p>" + "a" * 8100 + "</p>"})
+    manager = Research(WebSettings(resources=[{**GENERAL, "kind": "renderer"}]), net)
+    page = await manager.read(URL)
+    assert page["next_offset"] == 8000 and page["method"] == "renderer"
+    assert len((await manager.read(URL, offset=8000, browse=True))["text"]) == 100
+    net.service.return_value = document({"text": "Extracted"})
+    manager = Research(WebSettings(resources=[{**GENERAL, "kind": "extractor"}]), net)
+    assert (await manager.read(URL))["text"] == "Extracted"
+    net.service.side_effect = TimeoutError
+    assert (await manager.read(URL))["text"] == "Loading"
+    net.public.side_effect = asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        await manager.read(URL)
+
+
+@pytest.mark.parametrize(
+    "mime,content", [("image/png", b"x"), ("text/html", b"x" * (web_http.MAX_BYTES + 1))]
+)
+async def test_mime_and_size_limits(mime, content, monkeypatch):
+    transport = httpx.MockTransport(
+        lambda req: httpx.Response(200, headers={"content-type": mime}, content=content)
+    )
+    monkeypatch.setattr(
+        web_http, "direct_client", lambda **kw: httpx.AsyncClient(transport=transport)
+    )
+    monkeypatch.setattr(web_http, "resolve", AsyncMock(return_value="8.8.8.8"))
+    with pytest.raises(Unavailable):
+        await Network().public(URL)
+
+
+async def test_specialties_and_priority():
+    net = AsyncMock()
+    resources = [
+        {**WIKI, "priority": 3, "topics": ["science"]},
+        {**WIKI, "kind": "crossref", "name": "Literature", "topics": ["science"]},
+        {**WIKI, "kind": "weather", "name": "Town", "latitude": 40.0, "longitude": -90.0},
+        {**WIKI, "kind": "wikidata", "name": "Entities"},
+    ]
+    manager = Research(WebSettings(resources=resources), net)
+    net.public.side_effect = [
+        document(
+            {
+                "message": {
+                    "items": [
+                        {
+                            "title": ["Paper"],
+                            "DOI": "10.12/a",
+                            "URL": URL,
+                            "abstract": "<p>Hello</p>",
+                        }
+                    ]
+                }
+            }
+        ),
+        document({"properties": {"forecast": "https://api.weather.gov/forecast"}}),
+        document({"properties": {"periods": [{"name": "Today", "detailedForecast": "Snow"}]}}),
+        document({"features": []}),
+        document({"search": [{"id": "Q42", "label": "Douglas Adams"}]}),
+    ]
+    assert (await manager.search("science"))["results"][0]["doi"] == "10.12/a"
+    assert "Snow" in (await manager.search("weather"))["results"][0]["snippet"]
+    assert "No active" in (await manager.search("alerts"))["results"][0]["snippet"]
+    assert (await manager.search("entity"))["results"][0]["entity"] == "Q42"
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        "<rss><channel><item><title>Test</title><link>/read</link></item></channel></rss>",
+        '<feed xmlns="urn:atom"><entry><title>Test</title><link href="/read"/></entry></feed>',
+    ],
+)
+def test_feed(xml):
+    assert next(entries(Document(URL, xml, "text/xml")))["url"] == "https://example.org/read"
+
+
+async def test_wikidata_statements_and_weather_coverage():
+    net = AsyncMock()
+    resources = [
+        {**WIKI, "kind": "wikidata"},
+        {**WIKI, "name": "Town", "kind": "weather", "latitude": 40.0, "longitude": -90.0},
+        GENERAL,
+    ]
+    manager = Research(WebSettings(provider="General", resources=resources), net)
+    net.public.return_value = document(
+        {
+            "entities": {
+                "Q42": {
+                    "claims": {
+                        "P31": [
+                            {"rank": "normal", "mainsnak": {"datavalue": {"value": {"id": "Q5"}}}},
+                            {
+                                "rank": "deprecated",
+                                "mainsnak": {"datavalue": {"value": {"id": "Q6"}}},
+                            },
+                        ]
+                    }
+                }
+            }
+        }
+    )
+    assert (await manager.search("Q42"))["results"][0]["statements"] == {"instance of": ["Q5"]}
+    net.public.side_effect = Unavailable("HTTP error", 404)
+    with pytest.raises(Unavailable, match="coverage"):
+        await manager.search("weather forecast")
+    net.service.assert_not_called()
+
+
+async def test_direct_mode_excludes_unrestricted_renderer_and_enforces_final_url(monkeypatch):
+    monkeypatch.setattr(web_mcp, "resolve", AsyncMock(return_value="8.8.8.8"))
+    config = WebSettings(
+        enabled=True,
+        share=True,
+        mode="direct",
+        resources=[WIKI, {**GENERAL, "kind": "browserless"}],
+    )
+    assert "browse" not in config.tools()
+    net = AsyncMock()
+    config.resources[1].kind = "renderer"
+    manager = Research(config, net)
+    net.service.return_value = document({"html": "<p>article</p>", "url": URL})
+    with pytest.raises(Unavailable, match="left approved"):
+        await manager.read("https://en.wikipedia.org", browse=True)
+    assert net.service.await_args.args[1]["allowed_hosts"] == ["en.wikipedia.org"]
+
+
+async def test_private_errors_and_limits(tmp_path, monkeypatch):
+    settings = Settings(tmp_path)
+    settings.save_research(WEB)
+    monkeypatch.setattr(Network, "service", AsyncMock(side_effect=RuntimeError("secret-marker")))
+    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as tools:
+        data = await tools.call("web__search", {"query": "latest news"})
+        assert not json.loads(data)["ok"] and "secret-marker" not in data
+        data = await tools.call("web__read", {"url": URL, "javascript": "do something"})
+        assert not json.loads(data)["ok"]
+
+
+@pytest.mark.parametrize("provider", ["openai", "ollama"])
+async def test_provider_roundtrip(provider, tmp_path, monkeypatch):
+    from test_memory_responses import final_message, mock_openai, response_output
+    from test_responses import config_body
+
+    from franki.responses import ResponseClient
+
+    settings = Settings(tmp_path)
+    settings.save_research(WEB)
+    monkeypatch.setattr(
+        Network,
+        "service",
+        AsyncMock(
+            return_value=document(
+                {"results": [{"url": URL, "title": "News", "snippet": "Museum reopens Monday"}]}
+            )
+        ),
+    )
+    args = {"query": "latest news"}
+    answer = "The museum reopens Monday."
+
+    def openai(req):
+        data = json.loads(req.content)
+        last = data["input"][-1]
+        if last.get("role") == "user":
+            item = {
+                "type": "function_call",
+                "id": "fc_web",
+                "call_id": "call_web",
+                "name": "web__search",
+                "arguments": json.dumps(args),
+                "status": "completed",
+            }
+        else:
+            assert "Museum reopens Monday" in last["output"]
+            item = final_message(answer)
+        return httpx.Response(200, json=response_output([item]))
+
+    async def ollama(req):
+        data = await req.json()
+        last = data["messages"][-1]
+        if last["role"] == "user":
+            message = {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"function": {"name": "web__search", "arguments": args}}],
+            }
+        else:
+            assert "Museum reopens Monday" in last["content"]
+            message = {"role": "assistant", "content": answer}
+        return web.json_response({"message": message, "done": True})
+
+    mock_openai(monkeypatch, openai)
+    app = web.Application()
+    app.router.add_post("/api/chat", ollama)
+    async with TestServer(app) as server:
+        settings.save_response(config_body(provider=provider, ollama_url=str(server.make_url("/"))))
+        async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as tools:
+            result = await ResponseClient().generate(
+                "Latest news?", settings.response, toolbox=tools
+            )
+            assert result == answer
+            assert tools.trace == [{"server": "web", "tool": "search", "ok": True}]
+
+
+async def test_unapproved_searxng_result_and_failed_service():
+    net = AsyncMock()
+    manager = Research(
+        WebSettings(
+            provider="General", resources=[{**GENERAL, "kind": "searxng", "engines": ["wikipedia"]}]
+        ),
+        net,
+    )
+    net.service.return_value = document(
+        {"results": [{"title": "Test", "url": URL, "engines": ["other"]}]}
+    )
+    with pytest.raises(Unavailable, match="unapproved"):
+        await manager.search("test")
+    net.service.return_value = document({"results": [], "unresponsive_engines": ["wikipedia"]})
+    with pytest.raises(Unavailable, match="unavailable"):
+        await manager.search("test")
+
+
+async def test_web_archive_local_visibility_and_provider_filter(tmp_path):
+    from franki.conversation import Conversations
+    from franki.memory import MemoryStore
+    from franki.responses import ResponseWorker
+
+    store = MemoryStore(tmp_path / "memory.sqlite3")
+    settings = Settings(tmp_path)
+    try:
+        worker = ResponseWorker(tmp_path, settings, AsyncMock(), conversations=Conversations(store))
+        Receiver(tmp_path, settings=settings, responses=worker)
+        topic = store.select_topic(None, "News")
+        settings.save_research(WEB)
+        store.archive_turn(
+            topic,
+            "example.wav",
+            "What happened?",
+            "Puffins arrived",
+            exposure=settings.response.sharing_mask,
+        )
+        for share in (True, False):
+            settings.save_research({**WEB, "share": share})
+            assert store.search("Puffins")["matches"]
+            async with MCPRegistry(store.path, settings=settings).open() as tools:
+                reply = json.loads(await tools.call("memory__search_memory", {"query": "Puffins"}))
+                assert bool(reply["result"]["matches"]) is share
+    finally:
+        store.close()

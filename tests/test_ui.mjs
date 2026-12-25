@@ -271,3 +271,15 @@ test('button instructions match the connected firmware', () => {
   assert.match(tap, /Tap and release/);
   assert.match(tap, /tap again to send/);
 });
+
+test('web research filter keeps research diagnostics separate from transcripts', () => {
+  const started_at = '2026-12-25T12:00:00Z';
+  const entries = context.logEntries([{
+    recording:'atom-abc123456789.wav', captured_at:started_at,
+    transcription:{status:'completed',text:'private question'},
+    timing:{started_at, events:[{elapsed:2,level:'INFO',component:'web',message:'http #1 results=3'}]}
+  }], []);
+  const lines = context.filterEntries(entries,'web','INFO','');
+  assert.equal(lines.length,1);
+  assert.match(lines[0].line,/franki\.web.*results=3/);
+});

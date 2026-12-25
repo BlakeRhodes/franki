@@ -16,6 +16,7 @@ GUIDES = {
     "providers.md": "Models and privacy",
     "security.md": "Security",
     "tools.md": "Computer and MCP tools",
+    "web.md": "Web research",
     "memory.md": "Memory",
     "operations.md": "Storage and recovery",
     "troubleshooting.md": "Logs and troubleshooting",

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Franki · Host</title>
-  <link rel="stylesheet" href="/static/style.css?v=events2">
+  <link rel="stylesheet" href="/static/style.css?v=web1">
 </head>
 <body>
 <main>
@@ -37,6 +37,7 @@
         <select id="log-source" aria-label="Log source">
           <option value="all">All sources</option>
           <option value="recording">Recordings</option>
+          <option value="web">Web research</option>
           <option value="agent">Agent and working sounds</option>
           <option value="context">Context</option>
           <option value="confirmation">Confirmations</option>
@@ -165,6 +166,54 @@
       </form>
     </details>
     <details>
+      <summary>Web research</summary>
+      <form id="web-settings">
+        <fieldset id="web-controls" disabled>
+          <legend>Access and privacy</legend>
+          <label class="checkbox"><input type="checkbox" id="web-enabled"> Enable web research</label>
+          <label class="checkbox"><input type="checkbox" id="web-share"> Share web results with the reply model</label>
+          <p class="hint">Both switches are required. Sources receive queries or page requests. Sharing also affects which saved conversations Franki can recall. <a href="/docs/web.md" target="_blank" rel="noopener noreferrer">Review web privacy and setup</a></p>
+          <label>Research mode<select id="web-mode">
+            <option value="first">Direct sources first</option>
+            <option value="direct">Direct sources only</option>
+            <option value="general">General search only</option>
+          </select></label>
+          <p class="hint" id="web-mode-note"></p>
+          <label>General search provider<select id="web-provider"></select></label>
+          <div class="periods">
+            <label>Maximum results<input type="number" id="web-limit" required min="1" max="10"></label>
+            <label>Search timeout (seconds)<input type="number" id="web-search_timeout" required min="1" max="30"></label>
+            <label>Reading timeout (seconds)<input type="number" id="web-read_timeout" required min="1" max="30"></label>
+            <label>Rendering timeout (seconds)<input type="number" id="web-browser_timeout" required min="1" max="60"></label>
+          </div>
+          <h3>Sources and services</h3>
+          <p class="hint">Enable only resources you trust. Add your own services separately. Franki never installs or starts them. Tests contact the saved resource even when voice research is off.</p>
+          <div id="web-resources"></div>
+          <div class="web-add"><label>Resource type<select id="web-kind">
+            <optgroup label="Direct knowledge">
+              <option value="wikipedia">Wikipedia</option>
+              <option value="wikidata">Wikidata</option>
+              <option value="weather">US National Weather Service</option>
+              <option value="crossref">Crossref literature</option>
+              <option value="feed">RSS or Atom feed</option>
+              <option value="docs">Documentation page</option>
+            </optgroup>
+            <optgroup label="General search">
+              <option value="searxng">SearXNG</option>
+              <option value="http">HTTP search</option>
+            </optgroup>
+            <optgroup label="Page services">
+              <option value="browserless">Browserless Chromium</option>
+              <option value="renderer">HTTP renderer</option>
+              <option value="extractor">HTTP extractor</option>
+            </optgroup>
+          </select></label><button type="button" id="web-add">Add resource</button></div>
+          <button type="submit">Save web settings</button>
+        </fieldset>
+        <p role="status" id="web-status"></p>
+      </form>
+    </details>
+    <details>
       <summary>Long-term memory and MCP tools</summary>
       <p class="hint">Franki’s local memory MCP is built in. Past conversations stay searchable, while each topic’s working context expires after 30 minutes of inactivity. Older details are retrieved only when needed.</p>
       <h3>Computer access</h3>
@@ -209,6 +258,6 @@
   </section>
   </div>
 </main>
-<script src="/static/app.js?v=tap1"></script>
+<script src="/static/app.js?v=web1"></script>
 </body>
 </html>

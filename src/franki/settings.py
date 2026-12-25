@@ -12,6 +12,7 @@ from franki.policy import BUILTIN_SERVERS, external_decision
 from franki.retention import DEFAULTS, validate
 from franki.security import Audit
 from franki.storage import write_private
+from franki.web_settings import WebSettings
 
 OPENAI_MODELS = (
     "gpt-6.3-astra",
@@ -44,10 +45,11 @@ class ResponseSettings:
     share_files: bool = True
     share_commands: bool = True
     share_memory: bool = True
+    share_web: bool = False
 
     @property
     def sharing_mask(self):
-        return int(self.share_files) | (int(self.share_commands) << 1)
+        return int(self.share_files) | (int(self.share_commands) << 1) | (int(self.share_web) << 2)
 
     @property
     def ready(self) -> bool:
@@ -103,7 +105,22 @@ class Settings:
 
     @property
     def response(self) -> ResponseSettings:
-        return ResponseSettings(**self.data.get("response", {}))
+        web = self.data.get("web", {})
+        return ResponseSettings(
+            **{
+                **self.data.get("response", {}),
+                "share_web": web.get("enabled") is True and web.get("share") is True,
+            }
+        )
+
+    @property
+    def research(self):
+        return WebSettings.model_validate(self.data.get("web", {}))
+
+    def save_research(self, body):
+        config = self.research.updated(body)
+        self.commit({**self.data, "web": config.model_dump()})
+        self.audit.record("admin", "web", status="saved")
 
     @property
     def mcp_servers(self) -> list[dict]:
@@ -256,4 +273,6 @@ class Settings:
             ollama_url=url.rstrip("/"),
             api_key="" if clear_key else key or current.api_key,
         )
-        self.commit({**self.data, "response": asdict(config)})
+        response = asdict(config)
+        del response["share_web"]
+        self.commit({**self.data, "response": response})

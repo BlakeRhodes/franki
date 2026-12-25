@@ -17,7 +17,7 @@ Treat the paired Echo as a controller for your Linux account. **Franki trusts th
 | `127.0.0.1:8766` | Admin page and documentation | A browser on the host |
 | `wss://HOST:8765/audio` | Encrypted microphone, playback, button events and pairing credentials | One reserved Echo IP with the correct pairing key |
 | `http://192.168.4.1/` | Temporary device setup portal | A device joined to the password-protected Franki-Echo network |
-| Outbound requests | Model downloads, reply provider, MCP services and any network activity of shell commands | Review the commands and services you trust |
+| Outbound requests | Model downloads, reply provider, MCP services, [web research](web.md) and any network activity of shell commands | Review the commands and services you trust |
 
 The Echo authenticates the host against the private CA provisioned over USB. The certificate name is `franki.home.arpa` regardless of the configured destination IP. No DNS record for that name is required. The device checks the certificate chain, name and validity dates before sending the pairing key. The host checks the Echo IP and key. No plaintext fallback is available.
 

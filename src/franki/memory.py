@@ -30,7 +30,7 @@ class MemoryStore:
     def __init__(self, path: Path, clock=time.time):
         self.path = path
         self.clock = clock
-        # Bit 1 permits file/external content, bit 2 permits command results.
+        # Bit 1 permits file/external content, bit 2 command results, bit 4 web research.
         # Unclassified legacy entries require both. A provider-facing store
         # receives the narrower mask from the active administration settings.
         self.sharing_mask = 3
@@ -325,7 +325,17 @@ class MemoryStore:
                     response = {}
                 answer = response.get("text", "") if response.get("status") == "completed" else ""
                 self.archive_turn(
-                    legacy, path.name, transcript["text"], answer, path.stat().st_mtime
+                    legacy,
+                    path.name,
+                    transcript["text"],
+                    answer,
+                    path.stat().st_mtime,
+                    exposure=7
+                    if any(
+                        isinstance(t, dict) and t.get("server") == "web"
+                        for t in (response.get("tools_used") or [])
+                    )
+                    else 3,
                 )
             except (OSError, ValueError, TypeError, AttributeError):
                 continue

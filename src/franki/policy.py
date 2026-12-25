@@ -11,7 +11,7 @@ class Decision(StrEnum):
     DENY = "deny"
 
 
-BUILTIN_SERVERS = frozenset({"memory", "computer", "docs"})
+BUILTIN_SERVERS = frozenset({"memory", "computer", "docs", "web"})
 
 # Apply these limits to every external server, regardless of its name.
 BLOCKED = frozenset({"activate_tool", "activate_tools"})
@@ -35,6 +35,7 @@ class ToolPolicy:
     def __init__(self, servers=(), settings=None):
         self.settings = settings
         self.privacy = settings.response if settings else None
+        self.web = settings.research if settings else None
         self.servers = {spec["name"]: spec for spec in servers}
         if BUILTIN_SERVERS & self.servers.keys() or len(self.servers) != len(servers):
             raise ValueError("Duplicate or reserved server name.")
@@ -56,6 +57,10 @@ class ToolPolicy:
                 return Decision.DENY
             if server not in BUILTIN_SERVERS and not self.privacy.share_files:
                 return Decision.DENY
+        if server == "web":
+            if self.web and tool in self.web.tools() and self.settings.research == self.web:
+                return Decision.ALLOW
+            return Decision.DENY
         if server == "docs":
             return Decision.ALLOW if tool == "lookup" else Decision.DENY
         if server == "memory":

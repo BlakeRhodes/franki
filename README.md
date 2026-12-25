@@ -25,6 +25,7 @@ Franki turns an original M5Stack ATOM Echo into a voice assistant. A Linux host 
 
 ## Reference
 
+- [Optional web research, direct knowledge sources and headless Chromium](src/franki/docs/web.md)
 - [Security and spoken confirmation](src/franki/docs/security.md)
 - [Linux computer access and external MCP tools](src/franki/docs/tools.md)
 - [Search conversations, save notes and manage memory](src/franki/docs/memory.md)

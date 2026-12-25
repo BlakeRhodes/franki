@@ -230,7 +230,7 @@ class Job:
     @asynccontextmanager
     async def dispatch(self, server, tool, arguments):
         targets = []
-        effect = server not in {"computer", "docs", "memory"} or tool in {
+        effect = server not in {"computer", "docs", "memory", "web"} or tool in {
             "remember_memory",
             "forget_memory",
         }

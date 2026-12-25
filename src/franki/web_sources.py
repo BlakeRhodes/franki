@@ -1,0 +1,357 @@
+"""Adapters for public knowledge, configured feeds, documentation and general search."""
+
+import re
+from datetime import UTC, datetime
+from html.parser import HTMLParser
+from urllib.parse import quote, urljoin
+
+from defusedxml import ElementTree
+
+from franki.web_http import Unavailable
+from franki.web_settings import page_url
+
+
+def clean(text):
+    return " ".join(text.split())
+
+
+class Page(HTMLParser):
+    """Extract readable text and ordinary navigation targets, never executable content."""
+
+    hidden = frozenset(
+        {"script", "style", "template", "noscript", "svg", "iframe", "nav", "footer"}
+    )
+
+    def __init__(self, text, base="", plain=False):
+        super().__init__()
+        self.base = base
+        self.parts = []
+        self.title = ""
+        self.links = []
+        self.skip = None
+        self.in_title = False
+        self.anchor = None
+        if plain:
+            self.parts = [text]
+        else:
+            self.feed(text)
+            self.close()
+        self.text = clean(" ".join(self.parts))
+
+    def handle_starttag(self, tag, attrs):
+        if self.skip:
+            return
+        if tag in self.hidden:
+            self.skip = tag
+        elif tag == "title":
+            self.in_title = True
+        elif tag == "a" and len(self.links) < 60:
+            href = dict(attrs).get("href")
+            if href and not href.startswith("#"):
+                try:
+                    self.anchor = (str(page_url(urljoin(self.base, href))), len(self.parts))
+                except ValueError:
+                    self.anchor = None
+
+    def handle_endtag(self, tag):
+        if self.skip:
+            if self.skip == tag:
+                self.skip = None
+        elif tag == "title":
+            self.in_title = False
+        elif tag == "a" and self.anchor:
+            url, start = self.anchor
+            self.links.append({"url": url, "title": clean(" ".join(self.parts[start:]))[:150]})
+            self.anchor = None
+
+    def handle_data(self, data):
+        if not self.skip:
+            if self.in_title:
+                self.title = (self.title + data)[:300]
+            else:
+                self.parts.append(data)
+
+
+def result(title, url, snippet="", published=None, **extra):
+    return {
+        "title": clean(title)[:300],
+        "url": str(page_url(url)),
+        "snippet": clean(snippet or "")[:1200],
+        "published": str(published or "")[:80],
+        **extra,
+    }
+
+
+def words(query):
+    return set(re.findall(r"\w{3,}", query.casefold())) - {
+        "the",
+        "and",
+        "what",
+        "how",
+        "are",
+        "for",
+        "latest",
+    }
+
+
+def rank(items, query):
+    terms = words(query)
+    return sorted(
+        items, key=lambda x: len(terms & words(x["title"] + " " + x["snippet"])), reverse=True
+    )
+
+
+def entries(doc):
+    root = ElementTree.fromstring(doc.text, forbid_dtd=True)
+    for node in [*root.iterfind(".//{*}item"), *root.iterfind(".//{*}entry")][:100]:
+
+        def value(key, node=node):
+            return node.findtext("{*}" + key, default="") or ""
+
+        link = node.find("{*}link")
+        href = link.get("href") or link.text if link is not None else None
+        if href:
+            try:
+                yield result(
+                    value("title"),
+                    urljoin(doc.url, href),
+                    Page(value("description") or value("summary") or value("content")).text,
+                    value("pubDate") or value("updated") or value("published"),
+                )
+            except ValueError:
+                continue
+
+
+async def wikidata_item(get, identifier):
+    """Read selected non-deprecated statements without accepting arbitrary SPARQL."""
+    url = "https://www.wikidata.org/w/api.php"
+    data = await get(
+        url,
+        action="wbgetentities",
+        ids=identifier,
+        props="labels|claims",
+        languages="en",
+        format="json",
+    )
+    entity = data["entities"][identifier]
+    if "missing" in entity:
+        return []
+    properties = {
+        "P31": "instance of",
+        "P279": "subclass of",
+        "P17": "country",
+        "P361": "part of",
+        "P569": "born",
+        "P570": "died",
+        "P571": "inception",
+        "P50": "author",
+        "P112": "founder",
+        "P749": "parent organization",
+        "P127": "owned by",
+    }
+    facts = {}
+    for key, label in properties.items():
+        values = []
+        for claim in entity.get("claims", {}).get(key, []):
+            if claim["rank"] == "deprecated":
+                continue
+            data = claim["mainsnak"].get("datavalue", {}).get("value")
+            if isinstance(data, dict) and (value := data.get("id") or data.get("time")):
+                values.append(value[:60])
+            if len(values) == 5:
+                break
+        if values:
+            facts[label] = values
+    title = entity.get("labels", {}).get("en", {}).get("value", identifier)
+    return [
+        result(
+            title,
+            "https://www.wikidata.org/wiki/" + identifier,
+            entity=identifier,
+            statements=facts,
+        )
+    ]
+
+
+async def direct(network, source, query, limit, timeout):
+    kind = source.kind
+
+    async def get(url, **params):
+        doc = await network.public(
+            url, hosts=source.hosts(), params=params, fmt="json", timeout=timeout
+        )
+        return doc.data()
+
+    if kind in ("feed", "docs"):
+        doc = await network.public(
+            source.url,
+            hosts=source.hosts(),
+            fmt="feed" if kind == "feed" else "page",
+            timeout=timeout,
+        )
+        if kind == "feed":
+            return rank(list(entries(doc)), query)[:limit]
+        page = Page(doc.text, doc.url, doc.mime.startswith("text/") and doc.mime != "text/html")
+        items = [result(page.title or source.name, doc.url, page.text)]
+        items.extend(
+            result(link["title"], link["url"])
+            for link in page.links
+            if page_url(link["url"]).host in source.hosts()
+        )
+        return rank(items, query)[:limit]
+    if kind == "wikipedia":
+        data = await get(
+            "https://en.wikipedia.org/w/api.php",
+            action="query",
+            list="search",
+            srsearch=query,
+            srlimit=limit,
+            format="json",
+        )
+        return [
+            result(
+                x["title"],
+                "https://en.wikipedia.org/wiki/" + quote(x["title"].replace(" ", "_")),
+                Page(x["snippet"]).text,
+                updated=x.get("timestamp"),
+            )
+            for x in data["query"]["search"][:limit]
+        ]
+    if kind == "wikidata":
+        if re.fullmatch(r"Q[1-9][0-9]*", query, re.IGNORECASE):
+            return await wikidata_item(get, query.upper())
+        data = await get(
+            "https://www.wikidata.org/w/api.php",
+            action="wbsearchentities",
+            search=query,
+            language="en",
+            limit=limit,
+            format="json",
+        )
+        return [
+            result(
+                x["label"],
+                "https://www.wikidata.org/wiki/" + x["id"],
+                x.get("description"),
+                entity=x["id"],
+            )
+            for x in data["search"][:limit]
+        ]
+    if kind == "crossref":
+        params = {"query.bibliographic": query, "rows": limit}
+        if re.search(r"\b(latest|recent|new)\b", query, re.IGNORECASE):
+            params.update(sort="published", order="desc")
+        data = await get("https://api.crossref.org/works", **params)
+        items = []
+        for x in data["message"]["items"][:limit]:
+            date = x.get("published", {}).get("date-parts", [[]])[0]
+            items.append(
+                result(
+                    (x.get("title") or [x["DOI"]])[0],
+                    x["URL"],
+                    Page(x.get("abstract") or "").text,
+                    "-".join(map(str, date)),
+                    doi=x["DOI"][:200],
+                    authors=[
+                        clean(a.get("given", "") + " " + a.get("family", ""))[:100]
+                        for a in x.get("author", [])[:6]
+                    ],
+                    content="metadata and available abstract only",
+                )
+            )
+        return items
+    if kind == "weather":
+        point = f"{source.latitude:.4f},{source.longitude:.4f}"
+        base = "https://api.weather.gov"
+        if re.search(r"\b(alerts?|warnings?|watches|advisories)\b", query, re.IGNORECASE):
+            url = base + "/alerts/active"
+            data = await get(url, point=point)
+            return [
+                result(
+                    "Active alerts at configured location",
+                    "https://www.weather.gov/",
+                    "; ".join(x["properties"]["headline"] for x in data["features"])
+                    or "No active alerts",
+                )
+            ]
+        try:
+            point_data = (await get(base + "/points/" + point))["properties"]
+        except Unavailable as exc:
+            if exc.status == 404:
+                raise Unavailable(
+                    "Configured location outside US National Weather Service coverage."
+                ) from None
+            raise
+        if re.search(r"\b(now|current|currently|temperature right now)\b", query, re.IGNORECASE):
+            stations = (await get(point_data["observationStations"]))["features"]
+            url = stations[0]["id"] + "/observations/latest"
+            obs = (await get(url))["properties"]
+            return [
+                result(
+                    "Latest nearby station observation",
+                    url,
+                    obs["textDescription"],
+                    obs["timestamp"],
+                    temperature=obs["temperature"],
+                    wind=obs["windSpeed"],
+                )
+            ]
+        url = point_data["forecast"]
+        forecast = (await get(url))["properties"]
+        return [
+            result(
+                "Forecast for configured location",
+                url,
+                " ".join(p["name"] + ": " + p["detailedForecast"] for p in forecast["periods"][:4]),
+                forecast.get("updated"),
+            )
+        ]
+    raise Unavailable("Unknown knowledge source.")
+
+
+async def general(network, source, query, limit, timeout):
+    if source.kind == "searxng":
+        # Never pass SearXNG's inline engine/category, language or redirect syntax.
+        query = query.strip().removesuffix("?")
+        if not query or re.search(r"[!?:<>]", query) or query.lstrip().startswith(("/", "\\")):
+            raise Unavailable("Use plain search keywords without search operators.")
+        body = {
+            "q": query,
+            "format": "json",
+            "engines": ",".join(source.engines),
+            "language": source.language,
+        }
+    else:
+        body = {"query": query, "limit": limit, "language": source.language}
+    data = (await network.service(source, body, timeout)).data()
+    if not isinstance(data.get("results"), list):
+        raise Unavailable("Expected a list of results.")
+    items = []
+    for x in data["results"][:limit]:
+        if not isinstance(x, dict):
+            continue
+        if source.kind == "searxng":
+            reported = x.get("engines") or ([x["engine"]] if x.get("engine") else [])
+            if any(engine not in source.engines for engine in reported):
+                raise Unavailable(
+                    "SearXNG reported an unapproved engine. Check the instance configuration."
+                )
+        try:
+            items.append(
+                result(
+                    x["title"],
+                    x["url"],
+                    x.get("snippet") or x.get("content"),
+                    x.get("published") or x.get("publishedDate"),
+                    source=str(x.get("source") or x.get("engine") or source.name)[:100],
+                )
+            )
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    if not items and data.get("unresponsive_engines"):
+        raise Unavailable("Configured search engines unavailable.")
+    return items
+
+
+def timestamp():
+    return datetime.now(UTC).isoformat(timespec="seconds")

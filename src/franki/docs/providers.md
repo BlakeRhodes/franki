@@ -35,9 +35,11 @@ For local inference use a locally installed model on the host. A remote server o
 | Share command output with the reply provider | Keeps command results out of the model request, later history and retrieval. Command output can reach the model only when both file and command sharing are enabled. |
 | Share saved memories, topic titles and earlier conversation history | Omits the router preview, earlier exchanges, past tool summaries and automatic archive matches. Disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
 
+The separate [Web research](web.md) controls start **off**. Both web switches must be on before the model can request and receive web content.
+
 Franki can send text from the [bundled guides](tools.md) to the model even when all three options are off. She interprets spoken approvals and task controls locally. Those exchanges can still be archived and later shared as eligible conversation history.
 
-If either file or command sharing is off, a shell call ends the task with a local response. Franki cannot pass its output back to the model for further steps or verification. Resuming a paused [background task](tools.md) requires memory sharing, access to the original exchange and the same file and command sharing settings.
+If either file or command sharing is off, a shell call ends the task with a local response. Franki cannot pass its output back to the model for further steps or verification. Resuming a paused [background task](tools.md) requires memory sharing, access to the original exchange and the same file, command and web sharing settings.
 
 The choices apply to future requests. Franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. The signed-in [Memory tab](memory.md) searches the full archive locally, even when sharing is off.
 

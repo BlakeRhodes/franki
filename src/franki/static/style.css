@@ -139,3 +139,10 @@ details[open] .memory-excerpt{display:none}
   .tabs{gap:2px}
   .tabs button{min-width:min-content;padding-inline:2px}
 }
+#web-controls{min-width:0}
+#web-resources details{margin:12px 0;padding:10px 14px;border:1px solid #35404a;border-radius:6px;overflow-wrap:anywhere}
+#web-resources summary{font-size:15px;color:#a5cbb6}
+#web-resources [role=status]:empty{display:none}
+.web-add{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:22px 0}
+.web-add label{flex:1 1 200px;margin:0}
+.web-add button{margin:0;padding:14px}

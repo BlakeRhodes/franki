@@ -210,6 +210,7 @@ function filterEntries(entries, source, level, search) {
   const query = search.trim().toLowerCase();
   return entries.filter(entry =>
     (source === 'all' || entry.source === source || (source === 'confirmation' && entry.logger === 'confirm') ||
+      (source === 'web' && entry.logger === 'web') ||
       (source === 'agent' && ['agent', 'audio', 'plan', 'verify'].includes(entry.logger)) ||
       (source === 'context' && ['topic', 'context'].includes(entry.logger))) &&
     levels.indexOf(entry.level) >= levels.indexOf(level) &&
@@ -814,6 +815,9 @@ async function loadMcpSettings() {
     field('mcp-servers').replaceChildren();
     renderInventory(data.servers);
     data.servers.forEach(addMcpServer);
+    if (data.servers.some(s => s.name === 'web')) {
+      field('mcp-status').textContent = 'The name web is reserved. Rename the disabled external server and review its permissions.';
+    }
   } catch (error) { field('mcp-status').textContent = error.message; }
 }
 
@@ -957,9 +961,183 @@ field('login').onsubmit = async event => {
     refresh();
     loadResponseSettings();
     loadMcpSettings();
+    loadWebSettings();
     setInterval(refresh, 3000);
   } catch (error) { field('login-status').textContent = error.message; }
 };
 window.addEventListener('pageshow', event => {
   if (event.persisted || Date.now() >= expiration) lockPage();
 });
+
+const webResources = field('web-resources');
+const webKeys = ['enabled','share','mode','provider','limit','search_timeout','read_timeout','browser_timeout'];
+const webSearchKinds = ['searxng','http'];
+
+function updateWebProviders(selected = field('web-provider').value) {
+  const picker = field('web-provider');
+  picker.replaceChildren(new Option('No general search', ''));
+  for (const row of webResources.children) {
+    if (webSearchKinds.includes(row.dataset.kind) && row.querySelector('[name=enabled]').checked) {
+      const name = row.querySelector('[name=name]').value.trim();
+      if (name) picker.add(new Option(name, name));
+    }
+  }
+  picker.value = selected;
+  if (picker.selectedIndex < 0) picker.selectedIndex = 0;
+  picker.disabled = field('web-mode').value === 'direct';
+  field('web-mode-note').textContent = picker.disabled
+    ? 'Limit page reads and redirects to the exact domains of enabled direct sources. Browserless is unavailable in this mode.'
+    : 'Allows reading public URLs. Only the selected provider receives general searches.';
+}
+
+function webValue(input) {
+  if (input.type === 'checkbox') return input.checked;
+  if (input.type === 'number') return input.valueAsNumber;
+  if (input.dataset?.list) return input.value.split(',').map(x => x.trim()).filter(Boolean);
+  return input.value.trim();
+}
+
+function addWebResource(resource) {
+  const kind = resource.kind;
+  const type = field('web-kind').querySelector('[value="'+kind+'"]').textContent;
+  const row = document.createElement('details');
+  row.dataset.kind = kind;
+  row.open = !resource.name;
+  const summary = document.createElement('summary');
+  row.append(summary);
+  function input(name, label, format = 'text', parent = row) {
+    const wrapper = document.createElement('label');
+    const control = document.createElement(format === 'textarea' ? 'textarea' : 'input');
+    control.name = name;
+    if (format === 'list') control.dataset.list = 'true';
+    else if (format !== 'textarea') control.type = format;
+    if (format === 'checkbox') {
+      wrapper.className = 'checkbox';
+      control.checked = Boolean(resource[name]);
+      wrapper.append(control, ' '+label);
+    } else {
+      control.value = format === 'list' ? (resource[name] || []).join(', ') : resource[name] ?? '';
+      wrapper.append(label, control);
+      control.autocomplete = 'off';
+    }
+    parent.append(wrapper);
+    return control;
+  }
+  const enabled = input('enabled','Enabled','checkbox');
+  const name = input('name','Name');
+  name.required = true;
+  name.maxLength = 60;
+  if (!resource.name) name.value = type;
+  const service = webSearchKinds.includes(kind) || ['browserless','renderer','extractor'].includes(kind);
+  if (service || ['feed','docs'].includes(kind)) {
+    const url = input('url',service ? 'Full service endpoint' : 'Public URL','url');
+    url.required = true;
+    if (kind === 'searxng') url.placeholder = 'http://127.0.0.1:8080/search';
+  }
+  if (!service) {
+    const priority = input('priority','Priority (1 runs first)','number');
+    Object.assign(priority,{required:true,min:1,max:99,value:resource.priority ?? 1});
+    input('topics','Matching topics, comma separated','list');
+    input('domains','Additional permitted domains, comma separated','list');
+    if (kind === 'weather') {
+      for (const key of ['latitude','longitude']) {
+        const coord = input(key,'Location '+key,'number');
+        Object.assign(coord,{step:'any',required:true});
+      }
+    }
+  } else {
+    if (kind === 'searxng') input('engines','Reviewed engine names, comma separated','list').required = true;
+    if (webSearchKinds.includes(kind)) input('language','Language code').value = resource.language || 'en';
+    const token = input('token','Optional bearer token','password');
+    if (resource.token_set) {
+      token.placeholder = 'Saved. Changing the name or endpoint clears it.';
+      input('clear_token','Remove saved token','checkbox');
+    }
+    if (['browserless','renderer'].includes(kind)) {
+      const warning = document.createElement('p');
+      warning.className = 'hint';
+      warning.textContent = 'Use an isolated renderer that blocks private networks, redirects to private hosts, downloads and persistent profiles. It receives requested URLs.';
+      row.append(warning);
+    }
+  }
+  const review = document.createElement('details');
+  const title = document.createElement('summary');
+  title.textContent = 'Sourcing record';
+  review.append(title);
+  for (const [key,label] of Object.entries({operator:'Operator',hosting:'Hosting',upstream:'Upstream dependencies',
+      financial:'Financial relationship',disclosure:'Data disclosed',notes:'Review notes',reviewed:'Last reviewed'})) {
+    input(key,label,key === 'reviewed' ? 'date' : key === 'notes' ? 'textarea' : 'text',review);
+  }
+  row.append(review);
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.textContent = 'Remove';
+  remove.onclick = () => { row.remove(); updateWebProviders(); };
+  const test = document.createElement('button');
+  test.type = 'button';
+  test.textContent = 'Test saved connection';
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  test.disabled = !resource.enabled;
+  test.onclick = async () => {
+    test.disabled = true;
+    status.textContent = 'Testing…';
+    try {
+      await policyRequest('/web-test',{name:resource.name});
+      status.textContent = 'Connected.';
+    } catch (error) { status.textContent = error.message; }
+    finally { test.disabled = false; }
+  };
+  row.append(remove,test,status);
+  const describe = () => {
+    summary.textContent = (name.value || type)+' · '+type+' · '+(enabled.checked ? 'enabled' : 'off');
+  };
+  row.oninput = () => {
+    describe();
+    updateWebProviders();
+    test.disabled = true;
+    status.textContent = 'Save and enable this resource before testing.';
+  };
+  describe();
+  webResources.append(row);
+}
+
+function showWebSettings(data) {
+  webResources.replaceChildren();
+  data.resources.forEach(addWebResource);
+  for (const key of webKeys) {
+    const control = field('web-'+key);
+    if (control.type === 'checkbox') control.checked = data[key];
+    else control.value = data[key];
+  }
+  updateWebProviders(data.provider);
+  field('web-controls').disabled = false;
+}
+
+async function loadWebSettings() {
+  try { showWebSettings(await readJson(await api('/web-settings'))); }
+  catch (error) { field('web-status').textContent = error.message; }
+}
+field('web-mode').onchange = () => updateWebProviders();
+field('web-add').onclick = () => {
+  addWebResource({kind:field('web-kind').value});
+  updateWebProviders();
+};
+field('web-settings').addEventListener('invalid', event => {
+  for (let parent = event.target.closest('details'); parent; parent = parent.parentElement.closest('details')) parent.open = true;
+}, true);
+field('web-settings').onsubmit = async event => {
+  event.preventDefault();
+  const body = Object.fromEntries(webKeys.map(key => [key,webValue(field('web-'+key))]));
+  body.resources = [...webResources.children].map(row => {
+    const resource = {kind:row.dataset.kind};
+    for (const input of row.querySelectorAll('[name]')) resource[input.name] = webValue(input);
+    return resource;
+  });
+  field('web-controls').disabled = true;
+  try {
+    showWebSettings(await policyRequest('/web-settings',body));
+    field('web-status').textContent = body.enabled && body.share ? 'Saved. Web research enabled.' : 'Saved. Voice research is off.';
+  } catch (error) { field('web-status').textContent = error.message; }
+  finally { field('web-controls').disabled = false; }
+};

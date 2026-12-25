@@ -78,6 +78,7 @@ class Audit:
         if (
             (server == "computer" and tool == "run_command")
             or (server == "memory" and tool in MEMORY)
+            or (server == "web" and tool in {"sources", "search", "read", "browse"})
             or (server == "docs" and tool == "lookup")
         ):
             category, operation = server, tool

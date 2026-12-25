@@ -33,6 +33,8 @@ from franki.settings import ResponseSettings, Settings, validate_ollama_url
 from franki.speech import EchoSpeaker, SpeechWorker
 from franki.timing import TurnTiming, current
 from franki.transcription import TranscriptionWorker
+from franki.web_http import Network, Unavailable
+from franki.web_mcp import Research
 
 MAX_SECONDS = 30
 MAX_BYTES = RATE * 2 * MAX_SECONDS
@@ -131,6 +133,9 @@ class Receiver:
         self.connection: web.WebSocketResponse | None = None
         self.transcriptions = transcriptions
         self.responses = responses
+        if responses and getattr(responses, "conversations", None):
+            # Local archive access includes web exchanges. Model tools open a separate store.
+            responses.conversations.store.sharing_mask = 7
         self.speaker = speaker or EchoSpeaker()
         self.speech = speech
         self.confirmations = VoiceConfirmations(self.settings)
@@ -558,6 +563,36 @@ class Receiver:
                 return web.json_response({"error": str(error)}, status=503)
             return web.json_response({"models": names})
 
+        async def research_settings(request):
+            if request.method == "POST":
+                try:
+                    self.settings.save_research(await request.json())
+                    self.reset_work()
+                except (TypeError, ValueError) as error:
+                    return web.json_response({"error": str(error)}, status=400)
+            return web.json_response(self.settings.research.public())
+
+        async def research_test(request):
+            try:
+                body = await request.json()
+                if not isinstance(body, dict) or not isinstance(body.get("name"), str):
+                    raise TypeError
+                if not self.audit.record("admin", "test_web", status="started"):
+                    return web.json_response({"error": "Security log unavailable."}, status=503)
+                config = self.settings.research
+                network = Network(lambda: self.settings.research == config)
+                await Research(config, network).test(body["name"])
+                return web.json_response({"ok": True})
+            except Unavailable as error:
+                return web.json_response({"error": str(error)}, status=400)
+            except Exception:  # noqa: BLE001 - Never expose upstream response text or credentials.
+                return web.json_response(
+                    {
+                        "error": "Connection test failed. Check address, timeout and response format."
+                    },
+                    status=503,
+                )
+
         async def mcp_settings(request):
             if request.method == "POST":
                 if request.content_type != "application/json":
@@ -740,6 +775,9 @@ class Receiver:
         app.router.add_get("/response-settings", response_settings)
         app.router.add_post("/response-settings", response_settings)
         app.router.add_get("/models", models)
+        app.router.add_get("/web-settings", research_settings)
+        app.router.add_post("/web-settings", research_settings)
+        app.router.add_post("/web-test", research_test)
         app.router.add_get("/mcp-settings", mcp_settings)
         app.router.add_post("/mcp-settings", mcp_settings)
         app.router.add_post("/tool-policy", tool_policy)

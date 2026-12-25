@@ -20,6 +20,7 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | `src/franki/working.py`, `grumbles/` and `speech.py` | Local cues, Piper speech and acknowledged Echo playback |
 | `src/franki/policy.py` and `confirmation.py` | Tool permissions, spoken decisions and checks before approved actions |
 | `src/franki/computer_mcp.py`, `shell.py` and `executor.py` | Shell tool, confirmation checks and direct host execution |
+| `src/franki/web_mcp.py`, `web_sources.py`, `web_settings.py` and `web_http.py` | [Web research](web.md), adapters, grants and bounded public requests |
 | `tests/` | Python integration tests and JavaScript tests |
 
 Use relative Markdown links between guides. Register each new guide in `GUIDES` and link it from the index. Keep guides under 16 KiB each and use level-two headings to separate searchable sections. The local reader renders the Markdown with raw HTML disabled. Guides are available before sign-in and may be sent to the reply provider. Keep credentials, private examples and machine-specific output out of these files.
