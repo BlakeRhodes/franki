@@ -10,7 +10,7 @@ The newest lines are at the bottom. **Live** checks about once a second while th
 - **Older** and **Newer** page through 20 recordings at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
 - Choose **Tools and sources** to see available tools, numbered calls, source lookups and outcomes. Match a start and completion by recording ID and call number. A denied call never ran. A confirmation request waits for a separate voice reply. Retries and startup recovery have no tools.
 - Choose **Web research** for the web mode, [source names, fallback and result counts](web.md). Listing available sources makes no lookup. A model round with zero tool calls can follow an earlier round that used tools. Check the whole request.
-- Choose **Agent and working sounds** for task starts, plan counts, checks, pauses and background announcements. **DEBUG+** includes working sound clips. If Franki is silent, try **Franki configuration → Working sounds → Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
+- Choose **Agent and working sounds** for task starts, plan counts, checks, pauses and background announcements. **DEBUG+** includes working sound clips. If Franki is silent, open **Franki configuration → Working sounds** and try **Preview in browser** or **Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
 - Choose **Confirmations** to follow requests, playback, unclear replies, approvals, cancellations, expiries and outcomes. The highlighted `franki.confirm` line shows details while a decision is pending. When the action ends, the history keeps its status without the private arguments.
 - Choose **Context** to inspect the history selected for a conversation. The `franki.context` line shows recent exchanges, older topic history, tool summaries, archive matches and estimated history tokens. At **DEBUG+** the latest 12 included recording IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
 - Times use the browser’s time zone. Older recordings may lack precise timings. A **Reply summary** at the response time means the call time is unknown. A retry replaces the previous attempt’s timing. Franki keeps up to 512 events per attempt and flags any truncation.
@@ -54,7 +54,7 @@ If background voices keep the light red, tap again to send. The separate `franki
 
 ## Why didn’t Franki accept my confirmation?
 
-Open **Debug log → Confirmations**. Clear the text filter, choose **INFO+** and return to **Live**. The highlighted line appears while an action is pending. Reply by voice on the same Echo or Talk tab and check the outcome in the log.
+Open **Debug log → Confirmations**. Clear the text filter, choose **INFO+** and return to **Live**. The highlighted line appears while an action is pending. Reply by voice on the same Echo or browser tab and check the outcome in the log.
 
 - **Wait for the Echo to finish speaking** means the prompt is still playing or awaiting playback. Once you see **Awaiting confirmation**, make a fresh recording saying “Yes” or “Cancel”.
 - If Franki asks again, listen to the prompt and reply within the original 60 seconds. Tap again after speaking to send sooner. The time includes transcription and validation.

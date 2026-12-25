@@ -87,14 +87,14 @@ class MinuteLimit:
         return True
 
 
-def wav_bytes(pcm: bytes) -> bytes:
+def wav_bytes(pcm: bytes, rate: int = RATE) -> bytes:
     if not pcm or len(pcm) % 2 or len(pcm) > MAX_BYTES:
         raise ValueError("Recording must contain complete 16-bit samples, up to 30 seconds.")
     output = io.BytesIO()
     with wave.open(output, "wb") as audio:
         audio.setnchannels(1)
         audio.setsampwidth(2)
-        audio.setframerate(RATE)
+        audio.setframerate(rate)
         audio.writeframes(pcm)
     return output.getvalue()
 
@@ -578,6 +578,20 @@ class Receiver:
             try:
                 if request.method == "POST":
                     body = working.validate(await request.json())
+                    if request.path == "/working-sounds/preview-browser":
+                        if (
+                            self.browser.capturing
+                            or self.browser.playing
+                            or self.confirmations.valid()
+                        ):
+                            raise ValueError("Finish the current voice request before previewing.")
+                        clip = self.browser_sounds.choose()
+                        rate, pcm = working.clip_audio(clip, body["volume"])
+                        return web.Response(
+                            body=wav_bytes(pcm, rate),
+                            content_type="audio/wav",
+                            headers={"X-Franki-Clip": clip.stem},
+                        )
                     if request.path.endswith("/preview"):
                         if self.speech and (self.speech.busy or not self.speech.queue.empty()):
                             raise ValueError("Wait for Franki to finish speaking.")
@@ -883,6 +897,7 @@ class Receiver:
         app.router.add_get("/working-sounds", working_sounds)
         app.router.add_post("/working-sounds", working_sounds)
         app.router.add_post("/working-sounds/preview", working_sounds)
+        app.router.add_post("/working-sounds/preview-browser", working_sounds)
         app.router.add_get("/response-settings", response_settings)
         app.router.add_post("/response-settings", response_settings)
         app.router.add_get("/models", models)

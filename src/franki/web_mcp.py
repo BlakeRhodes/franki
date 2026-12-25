@@ -21,6 +21,9 @@ TOPICS = {
     "wikidata": "entity entities wikidata population",
     "wikipedia": "wikipedia encyclopedia biography",
 }
+VIDEO_QUERY = re.compile(
+    r"\b(?:you\s?tube(?:rs?)?|videos?|channels?|uploads?|uploaded)\b", re.IGNORECASE
+)
 TEXT = {"type": "string", "minLength": 1, "maxLength": 300}
 PAGE = {
     "url": {**TEXT, "maxLength": 2048},
@@ -122,19 +125,27 @@ class Research:
 
     def match(self, query, source):
         if source:
+            if self.provider and source == self.provider.name:
+                return self.provider
             for r in self.direct:
                 if r.name == source:
                     return r
-            raise Unavailable("Unknown or disabled direct source.")
+            raise Unavailable("Unknown or unavailable search source. Check web__sources.")
+        video = VIDEO_QUERY.search(query)
         for r in self.direct:
             if r.kind == "wikidata" and WIKIDATA_ID.fullmatch(query.strip()):
                 return r
+            # A weather word can be part of a channel name. Keep custom topics authoritative.
+            if video and r.kind == "weather" and not r.topics:
+                continue
             topics = r.topics or TOPICS.get(r.kind, "").split()
             if any(
                 re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", query, re.IGNORECASE)
                 for t in topics
             ):
                 return r
+        if video and self.provider:
+            return None
         if not re.search(r"\b(today|latest|recent|news|current|now)\b", query, re.IGNORECASE):
             return next((r for r in self.direct if r.kind == "wikipedia" and not r.topics), None)
         return None
@@ -169,6 +180,10 @@ class Research:
         if not key:
             raise Unavailable("Supply a search query.")
         match = self.match(query, source)
+        if match and match.kind in SEARCH:
+            if expand:
+                raise Unavailable("Choose the general provider or expand a direct lookup.")
+            return await self.lookup(match, query)
         if expand and (key not in self.attempted or not self.provider):
             raise Unavailable(
                 "Expansion requires a prior direct lookup and enabled general search."
@@ -330,7 +345,16 @@ class Research:
 def create_server(config, valid):
     server = Server("Franki web research")
     research = Research(config, Network(valid))
-    search_fields = {"query": TEXT, "source": TEXT}
+    search_fields = {"query": TEXT}
+    names = [r.name for r in research.direct]
+    if research.provider:
+        names.append(research.provider.name)
+    if names:
+        search_fields["source"] = {
+            "type": "string",
+            "enum": names,
+            "description": "Choose a permitted source by name or omit for automatic routing.",
+        }
     if research.provider and research.direct:
         search_fields["expand"] = {
             "type": "boolean",
@@ -342,8 +366,9 @@ def create_server(config, valid):
         ),
         tool(
             "search",
-            "Search public information. Use minimal public keywords. Optional source selects "
-            "an exact direct source name. For Wikidata search only the entity name (omit the "
+            "Search public information. Use minimal public keywords. Set source to a direct "
+            "source name or the general provider name from web__sources to search it immediately. "
+            "For Wikidata search only the entity name (omit the "
             "property and question), then search the same source with the matching QID alone "
             "to get statements. Include the date when reporting population. "
             "Weather is for the named configured location only.",

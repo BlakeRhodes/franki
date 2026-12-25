@@ -177,6 +177,57 @@ async def test_switch_providers_without_changing_client():
         assert len(requests) == 2
 
 
+async def test_select_searxng_by_name_through_mcp(tmp_path, monkeypatch):
+    settings = Settings(tmp_path)
+    local = {**GENERAL, "kind": "searxng", "name": "Local SearXNG", "engines": ["duckduckgo"]}
+    settings.save_research({**WEB, "provider": local["name"], "resources": [WIKI, GENERAL, local]})
+    service = AsyncMock(return_value=document({"results": []}))
+    public = AsyncMock()
+    monkeypatch.setattr(Network, "service", service)
+    monkeypatch.setattr(Network, "public", public)
+    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as tools:
+        sources = json.loads(await tools.call("web__sources", {}))["result"]
+        assert sources["general"] == "Local SearXNG"
+        args = {"source": sources["general"], "query": "The EPIC Storm"}
+        reply = json.loads(await tools.call("web__search", args))["result"]
+        assert reply["source"] == local["name"] and "fallback" not in reply
+        assert service.await_args.args[1]["engines"] == "duckduckgo"
+        for name in ("General", "Unknown"):
+            denied = await tools.call("web__search", {**args, "source": name})
+            assert not json.loads(denied)["ok"]
+    public.assert_not_awaited()
+    service.assert_awaited_once()
+
+
+async def test_video_queries_skip_default_weather_and_wikipedia_but_respect_topics():
+    weather = {**WIKI, "kind": "weather", "name": "Town", "latitude": 40.0, "longitude": -90.0}
+    net = AsyncMock()
+    net.service.return_value = document({"results": []})
+    cfg = WebSettings(**{**WEB, "resources": [weather, WIKI, GENERAL]})
+    manager = Research(cfg, net)
+    for query in (
+        "Bryant Cook The EPIC Storm YouTube past week",
+        "Did The Epic Storm post any videos",
+        "Bryant Cook channel uploads",
+    ):
+        assert (await manager.search(query))["source"] == "General"
+    net.public.assert_not_awaited()
+    assert manager.match("storm forecast tonight", "").name == "Town"
+    assert manager.match("storm video", "Town").name == "Town"
+    feed = Resource(kind="feed", name="Uploads", enabled=True, url=URL, topics=["epic storm"])
+    cfg.resources.append(feed)
+    with_feed = Research(cfg, net)
+    assert with_feed.match("The Epic Storm YouTube uploads", "") == feed
+    reply = await with_feed.search("The Epic Storm YouTube uploads", source="General")
+    assert reply["source"] == "General"
+    cfg.resources[0].topics = ["storm video"]
+    assert manager.match("storm video", "").name == "Town"
+    restricted = Research(cfg.model_copy(update={"mode": "direct"}), net)
+    with pytest.raises(Unavailable):
+        await restricted.search("YouTube", source="General")
+    assert net.service.await_count == 4
+
+
 async def test_direct_first_expansion_and_revocation():
     net = AsyncMock()
     net.public.return_value = document(
@@ -771,3 +822,9 @@ async def test_web_search_only_advertises_usable_expansion(tmp_path, mode, expan
     async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as tools:
         search = next(t for t in tools.tools if t["name"] == "web__search")
         assert ("expand" in search["parameters"]["properties"]) == expansion
+        expected = {
+            "direct": ["Reference"],
+            "first": ["Reference", "General"],
+            "general": ["General"],
+        }[mode]
+        assert search["parameters"]["properties"]["source"]["enum"] == expected

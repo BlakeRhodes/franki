@@ -28,7 +28,9 @@ main:has(#console:not([hidden]) #panel-debug:not([hidden])){
 .brand{font-size:24px;line-height:36px;letter-spacing:-.8px;margin:0}
 .brand span{font-weight:400;color:#93a5ac}
 .host-status,.log-controls,.log-footer,.runtime-status{display:flex;align-items:center;gap:12px}
-.host-status{justify-content:flex-end;min-height:36px;margin-top:-36px;font-size:14px}
+.host-header{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 20px}
+#host-actions:not([hidden]){display:contents}
+.host-status{justify-content:flex-end;min-height:36px;font-size:14px}
 .docs-link{color:#abe5c7;font-size:14px;text-decoration:none;white-space:nowrap}
 .docs-link:hover,.docs-link:focus-visible{text-decoration:underline;text-underline-offset:3px}
 #status{margin:0;color:#e5bd7c}
@@ -95,8 +97,11 @@ main:has(#console:not([hidden]) #panel-debug:not([hidden])){
   #debug-log-status{order:3;flex-basis:100%;font-size:12px}
   #debug-log{font-size:12px;line-height:19px;padding:10px}
 }
-@media(max-width:550px){
-  .host-status{margin:0;justify-content:space-between;flex-wrap:wrap}
+@media(max-width:850px){
+  .host-header{grid-template-columns:auto minmax(0,1fr);column-gap:12px}
+  .host-status{grid-column:1/-1;justify-content:space-between;flex-wrap:wrap}
+  .talk-controls{justify-content:flex-end}
+  #talk-button,#talk-cancel{min-height:44px}
 }
 @media(max-width:430px){
   .log-controls input[type=search]{flex:1 1 130px;order:0}
@@ -223,28 +228,15 @@ details[open] .memory-excerpt{display:none}
 }
 
 /* Browser voice */
-#panel-talk h2 { margin: 5px 0 }
-#panel-talk > .hint { margin: 4px 0 18px }
-.talk-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px 20px;
-  padding: 18px;
-  margin-bottom: 14px;
-  border: 1px solid #35424b;
-  border-radius: 10px;
-  background: #192127;
-}
-.talk-controls button { margin: 0; font: 600 15px/1.5 system-ui, sans-serif }
+.talk-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px }
+.talk-controls button { margin: 0; padding: 7px 13px; font: 600 14px/1.4 system-ui, sans-serif }
 .talk-controls button:focus-visible { outline: 2px solid #abe5c7; outline-offset: 3px }
 #talk-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-width: 128px;
-  min-height: 52px;
+  gap: 7px;
+  min-width: 94px;
   background: #91dfb6;
   border-color: transparent;
   color: #10261f;
@@ -252,28 +244,23 @@ details[open] .memory-excerpt{display:none}
   touch-action: none;
   -webkit-touch-callout: none;
 }
-#talk-button[aria-pressed=true] { background: #ff968e; color: #381410 }
+#talk-button:hover:enabled { background: #abeac8 }
+#talk-button[aria-pressed=true],#talk-button[aria-pressed=true]:hover { background: #ff968e; color: #381410 }
 #talk-cancel { background: transparent }
-.talk-state { flex: 1 1 160px; font-size: 15px; overflow-wrap: anywhere }
-#talk-timer { margin-left: 8px; color: #ffada7; font-variant-numeric: tabular-nums }
-#talk-level:not([hidden]) { display: block; width: min(220px,100%); height: 12px; margin-top: 5px }
-#talk-draft { font-style: italic; overflow-wrap: anywhere }
-#talk-draft:empty { display: none }
-#talk-turns article {
-  display: grid;
-  grid-template-columns: 60px minmax(0,1fr);
-  gap: 8px 14px;
-  padding: 20px 0;
-  border-top: 1px solid #35404a;
-  font-size: 16px;
-}
-#talk-turns p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
-#talk-turns strong:last-of-type { color: #91dfb6 }
-#talk-turns p:last-child { color: #e7e9eb }
+.talk-state { order: 1; font-size: 13px; color: #bac2c9; overflow-wrap: anywhere }
+.talk-state:has(#talk-status:empty) { display: none }
+#talk-timer { margin-left: 6px; color: #ffada7; font-variant-numeric: tabular-nums }
+#talk-level:not([hidden]) { display: block; width: 100%; height: 10px }
 @media(max-width: 550px) {
-  .talk-controls { padding: 12px; gap: 12px }
-  .talk-state { flex-basis: 100%; order: 3 }
-  #talk-button { flex: 1 }
+  .host-header { align-items: start }
+  .talk-state { flex-basis: 100%; text-align: right }
   .tabs { overflow-x: auto; gap: 6px }
   .tabs button { min-width: auto; font-size: 12px }
+}
+@media(max-width: 355px) {
+  .host-status #status { flex-basis: 100% }
+  .host-status { row-gap: 0 }
+  .talk-controls { column-gap: 5px }
+  .talk-controls button { padding-inline: 8px }
+  #talk-button { min-width: 80px }
 }

@@ -229,7 +229,7 @@ function logEntries(records, events, pending = null, notices = []) {
   // Keep the active proposal at its actual phase time, even while later work runs.
   if (pending) {
     const id = recordingId(pending.recording);
-    const device = pending.recording.startsWith('browser-') ? 'the Talk tab' : 'the Echo';
+    const device = pending.recording.startsWith('browser-') ? 'the same browser tab' : 'the Echo';
     const state = pending.seconds_left === null
       ? 'Wait for ' + device + ' to finish speaking'
       : 'Awaiting confirmation · ' + pending.seconds_left + ' seconds left · Reply on ' + device;
@@ -283,7 +283,6 @@ function setupConfigNavigation() {
 }
 
 function selectTab(selected) {
-  if (selected.id !== 'tab-talk') talk.cancel();
   if (selected.id === 'tab-debug') {
     if (following) loadDebugLog(0);
     requestAnimationFrame(fitLog);
@@ -325,7 +324,7 @@ async function api(path, options = {}) {
 }
 function lockPage() {
   talk.close();
-  field('console').hidden = true;
+  field('host-actions').hidden = field('console').hidden = true;
   window.location.reload();
 }
 const area = field('debug-log');
@@ -718,7 +717,7 @@ async function loadSounds() {
     volumeLabel();
     field('sound-controls').disabled = false;
     soundStatus.textContent = data.supported ? 'Changes save automatically.' :
-      'Connect an Echo with working sound firmware to hear previews.';
+      'Preview in this browser, or connect a compatible Echo to preview on the device.';
   } catch (error) { soundStatus.textContent = error.message; }
 }
 field('sound-volume').oninput = volumeLabel;
@@ -742,6 +741,25 @@ field('preview-sound').onclick = async event => {
     await soundWrites;
     const result = await policyRequest('/working-sounds/preview', soundValues());
     soundStatus.textContent = 'Played ' + result.clip.replace('-', ' ') + ' on the Echo.';
+  } catch (error) { soundStatus.textContent = error.message; }
+  finally { button.disabled = false; }
+};
+field('preview-browser').onclick = async event => {
+  if (!soundForm.reportValidity()) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const values = soundValues();
+    soundStatus.textContent = 'Previewing in this browser…';
+    const clip = await talk.preview(async () => {
+      const response = await api('/working-sounds/preview-browser', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(values)
+      });
+      if (!response.ok) await readJson(response);
+      return {name:response.headers.get('X-Franki-Clip'), audio:await response.arrayBuffer()};
+    });
+    soundStatus.textContent = clip ? 'Played ' + clip.replace('-', ' ') + ' in this browser.'
+      : 'Browser preview interrupted.';
   } catch (error) { soundStatus.textContent = error.message; }
   finally { button.disabled = false; }
 };
@@ -1048,12 +1066,12 @@ field('login').onsubmit = async event => {
       'Too many attempts. Wait one minute.' : 'Sign-in failed. Check the admin key.');
     session = await readJson(response);
     field('login').hidden = true;
-    field('console').hidden = false;
+    field('host-actions').hidden = field('console').hidden = false;
     expiration = Date.now() + session.expires_in * 1000;
     setTimeout(lockPage, session.expires_in * 1000);
     async function poll() {
       await refresh();
-      const live = !document.hidden && (!field('panel-talk').hidden || following && !field('panel-debug').hidden);
+      const live = !document.hidden && (talk.active || following && !field('panel-debug').hidden);
       setTimeout(poll, live ? 1000 : 3000);
     }
     poll();

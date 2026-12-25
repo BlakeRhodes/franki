@@ -1,0 +1,15 @@
+use_default_settings:
+  engines:
+    keep_only:
+      - duckduckgo
+
+server:
+  secret_key: "ultrasecretkey"  # Replaced by the image entrypoint.
+  public_instance: false
+  limiter: false
+
+search:
+  autocomplete: ""
+  formats:
+    - html
+    - json

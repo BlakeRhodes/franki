@@ -7,13 +7,13 @@ Speak through the browser on your Linux computer or a paired ATOM Echo. Franki t
 ## Talk in the browser
 
 1. [Install and start the host](install.md), sign in at [Franki](http://127.0.0.1:8766/) and [choose a model](providers.md). You can skip Echo setup. Review [tool access](security.md) before speaking.
-2. Open **Talk** and tap **Talk**. Allow microphone access and wait for **Listening…**. The level meter shows microphone input. Whisper updates a draft every few seconds when available. Only the final transcript can start a request.
+2. Tap **Talk** in the header from any section. Allow microphone access and wait for **Listening…**. The level meter shows microphone input.
 3. Pause for about 2½ seconds or tap **Send**. For longer pauses, hold the button while speaking and release to send. You can also focus the button and use Space or Enter. **Cancel** or Escape discards the recording. Recordings stop at 29 seconds.
 4. Listen in the browser. Tap during a working sound to interrupt and start again. For [spoken approval](security.md), wait for playback to finish and make a fresh recording in the same tab. See **Debug log → Confirmations** to review a pending action.
 
-The browser shares the Echo’s [memory](memory.md), [tools and background tasks](tools.md), [provider settings](providers.md) and [storage rules](operations.md). The Talk tab shows the last 20 turns in this page. Closing it clears that view and pauses its background tasks. It does not delete saved recordings or conversations.
+The browser shares the Echo’s [memory](memory.md), [tools and background tasks](tools.md), [provider settings](providers.md) and [storage rules](operations.md). Read transcripts and replies in **Debug log → Recordings**. Closing the browser tab pauses its background tasks and keeps saved recordings and conversations.
 
-One browser voice connection and one Echo can stay connected. Finish the current foreground exchange on one before using the other. Leaving Talk during a recording cancels the microphone. After you send a request, keep the browser tab open to hear replies and task announcements.
+One browser voice connection and one Echo can stay connected. Finish the current foreground exchange on one before using the other. You can switch sections while recording. Hiding the browser tab cancels the recording. After you send a request, keep the browser tab open to hear replies and task announcements.
 
 ## Set up a new Echo
 

@@ -134,7 +134,11 @@ def instructions(config: ResponseSettings, toolbox=None) -> str:
     if "web__search" in names:
         capabilities += (
             " Use web__search for current public information. Check web__sources for configured "
-            "specialties. Choose a matching direct source first. Only expand an inadequate lookup if a general provider is available. "
+            "sources. Honor a requested source by passing its exact name as source, including "
+            "the selected general provider. Otherwise prefer a matching direct source. For "
+            "channel uploads, include the platform and channel in the query. A channel name "
+            "containing weather words is not a local forecast request. Use expand only after "
+            "an inadequate direct lookup with the same query and an available general provider. "
             "Send minimal public keywords, never personal details, history or secrets. Use web__read "
             "for original sources and web__browse only for dynamic pages if available. Check dates, "
             "cross-check important claims, mention sources naturally and acknowledge uncertainty. "

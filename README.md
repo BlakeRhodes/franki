@@ -6,7 +6,7 @@ Talk to Franki in a browser on the host or through an original M5Stack ATOM Echo
 
 > **Upgrading an existing Echo?** The receiver requires WebSockets over TLS 1.3. [Build and flash the firmware with the host’s public CA](src/franki/docs/firmware.md) before switching the receiver. Rotate any device key previously sent over plaintext. Keep the firewall restrictions and [review security](src/franki/docs/security.md). Provider sharing starts enabled.
 
-> **[Computer tools](src/franki/docs/tools.md) start enabled.** Franki runs commands directly with the Linux account’s permissions, including file and network access. Anyone using the paired Echo or signed-in Talk tab can request commands. Confirmation checks cannot predict every effect of a program.
+> **[Computer tools](src/franki/docs/tools.md) start enabled.** Franki runs commands directly with the Linux account’s permissions, including file and network access. Anyone using the paired Echo or signed-in browser can request commands. Confirmation checks cannot predict every effect of a program.
 
 ## First installation
 
@@ -17,7 +17,7 @@ Talk to Franki in a browser on the host or through an original M5Stack ATOM Echo
 
 ## Talk in the browser
 
-After [installing the host](src/franki/docs/install.md) and [choosing a reply model](src/franki/docs/providers.md), open [Franki](http://127.0.0.1:8766/), sign in and choose **Talk**. No Echo is required. Tap **Talk**, allow microphone access and wait for **Listening…**. Pause or tap **Send** to finish. Hold and release for longer pauses. See [browser controls and privacy](src/franki/docs/index.md).
+After [installing the host](src/franki/docs/install.md) and [choosing a reply model](src/franki/docs/providers.md), open [Franki](http://127.0.0.1:8766/), sign in and tap **Talk** in the header. No Echo is required. Allow microphone access and wait for **Listening…**. Pause or tap **Send** to finish. Hold and release for longer pauses. See [browser controls and privacy](src/franki/docs/index.md).
 
 ## Use the Echo
 
@@ -30,6 +30,7 @@ After [installing the host](src/franki/docs/install.md) and [choosing a reply mo
 ## Reference
 
 - [Optional web research, direct knowledge sources and headless Chromium](src/franki/docs/web.md)
+- [Run local SearXNG with Podman](src/franki/docs/web.md#run-local-searxng-with-podman)
 - [Security and spoken confirmation](src/franki/docs/security.md)
 - [Linux computer access and external MCP tools](src/franki/docs/tools.md)
 - [Search conversations, save notes and manage memory](src/franki/docs/memory.md)

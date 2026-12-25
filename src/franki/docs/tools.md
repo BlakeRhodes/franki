@@ -14,7 +14,7 @@ Franki may play a short, wordless grumble while you wait for a live reply. The d
 
 To interrupt Franki during a grumble, **tap the front button once**. The same tap starts a recording. Wait for red before speaking. A new recording replaces the current foreground request. A command already running can finish, but Franki stops taking further steps on that request. Wait for spoken replies and announcements to finish.
 
-Under **Franki configuration → Working sounds**, switch grumbling on or off, set the volume (default 40%) and choose a delay of 1–30 seconds. **Frequency** sets the gap between clips. Choose **Normal** (6–12 seconds), **Occasionally** (12–22 seconds) or **Often** (4–7 seconds). Changes save automatically. Try **Preview on Echo** while the Echo is idle with [compatible firmware](firmware.md).
+Under **Franki configuration → Working sounds**, switch grumbling on or off, set the volume (default 40%) and choose a delay of 1–30 seconds. **Frequency** sets the gap between clips. Choose **Normal** (6–12 seconds), **Occasionally** (12–22 seconds) or **Often** (4–7 seconds). Changes save automatically. Choose **Preview in browser** to hear a clip at the selected volume without connecting an Echo or granting microphone access. **Preview on Echo** plays on an idle Echo with [compatible firmware](firmware.md).
 
 ## Run a task in the background
 
@@ -26,7 +26,7 @@ Background tasks use spoken progress updates instead of grumbles. Franki checks 
 
 ## Check progress, pause, resume or cancel a task
 
-Use the paired Echo or the browser Talk tab with a reply provider configured. Franki handles these controls locally. Replace “one” with the number Franki gave you.
+Use the paired Echo or the **Talk** button in the browser header with a reply provider configured. Franki handles these controls locally. Replace “one” with the number Franki gave you.
 
 | Say | What happens |
 | --- | --- |
@@ -52,7 +52,7 @@ When a browser voice session or Echo disconnects, Franki pauses its background w
 
 Open **Franki configuration → Long-term memory and MCP tools → Enable computer tools**. This switch is on by default and saves immediately. It affects subsequent dispatches. Built-in memory and separately configured MCP services have their own permissions.
 
-**The shell has the full permissions of the account running Franki.** It can use the network, files, programs, desktop services and credentials available to that account. Anyone with access to the paired Echo or signed-in Talk tab can request commands. Enable this only with a trusted device, users and reply provider. [Review the risks and approval rules](security.md).
+**The shell has the full permissions of the account running Franki.** It can use the network, files, programs, desktop services and credentials available to that account. Anyone with access to the paired Echo or signed-in browser can request commands. Enable this only with a trusted device, users and reply provider. [Review the risks and approval rules](security.md).
 
 ## What you can ask
 

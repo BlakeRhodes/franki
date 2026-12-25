@@ -1,0 +1,6 @@
+# SearXNG 2026.12.25-9d6818d9a
+FROM docker.io/searxng/searxng@sha256:a49d5072fcdf5a5b3e907815e65103e44a155be986a8d92d617a5f6f38b39cf2
+
+# The upstream entrypoint creates /etc/searxng/settings.yml from this
+# template and replaces its secret placeholder on first start.
+COPY settings.yml /usr/local/searxng/settings.template.yml

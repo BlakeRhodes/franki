@@ -416,6 +416,16 @@ test('browser microphone converts native input to bounded 16 kHz mono PCM frames
   }
 });
 
+test('browser voice controls live in the header and are independent of the selected section', () => {
+  const html = readFileSync(new URL('../src/franki/static/index.html', import.meta.url), 'utf8');
+  const header = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/)[1];
+  for (const id of ['talk-button', 'talk-status', 'talk-level', 'talk-timer', 'talk-cancel']) {
+    assert.ok(header.includes('id="' + id + '"'));
+  }
+  assert.doesNotMatch(html, /id="(tab-talk|panel-talk|talk-turns|talk-draft)"/);
+  assert.doesNotMatch(source, /tab-talk|panel-talk|talk\.cancel\(/);
+});
+
 test('browser acknowledges only finished playback and drops cancelled audio', () => {
   const script = readFileSync(new URL('../src/franki/static/talk.js', import.meta.url), 'utf8');
   const page = vm.createContext({setTimeout,clearTimeout});

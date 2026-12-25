@@ -13,6 +13,8 @@ A tool-capable OpenAI or Ollama model can research public information, read arti
 
 **Direct sources only** never contacts a general provider. Page reads, redirects and navigation stay on enabled direct sources’ domains and any additional exact domains you list. For example, a feed may link to articles on a separate site. Allow that domain only if you want Franki to open those links. The source may still return snippets or links from elsewhere. A generic renderer must enforce the domain list itself. Browserless is unavailable in this mode.
 
+In either mode that allows general search, you can ask for the selected provider by name. Try “Use Local SearXNG to search for recent videos on this channel.” This skips automatic source matching. For automatic searches, video and channel queries skip built-in weather keywords and prefer general search over the Wikipedia fallback. Custom source topics still apply.
+
 ## Choose direct knowledge sources
 
 Lower priority numbers run first, then list order. Enter comma-separated topic words or phrases to replace a source’s built-in matching words. Ask for a source by name to help the model choose one. The model can see names, topics, types and priorities. Keep personal details out of these fields.
@@ -32,26 +34,31 @@ For documentation on a shared host, check **Only this page** and supply the fina
 
 For a feed or manual, set topics such as “astronomy, space news” or “Python, asyncio”. Only enable endpoints you trust. Check source timestamps, especially for weather observations and alerts. Use official warnings directly for safety decisions.
 
-## Connect your own SearXNG
+## Run local SearXNG with Podman
 
-Run [SearXNG separately](https://docs.searxng.org/admin/installation-docker.html). Keep a private instance on loopback or a protected network. Review each engine and its upstream relationships before including it. For example, this minimal excerpt for the instance’s settings.yml permits only Wikipedia. Change both lists below when you approve other engines.
+The optional [SearXNG container](https://docs.searxng.org/admin/installation-docker.html) runs on the Franki host. **Search queries go to DuckDuckGo** and its results come back through SearXNG. Review the engine and its upstream relationships before use. This setup enables JSON and HTML, disables autocomplete and publishes the port only on loopback. Other users on this computer can also reach it.
 
-```yaml
-use_default_settings:
-  engines:
-    keep_only:
-      - wikipedia
-search:
-  formats:
-    - html
-    - json
+```sh
+# From the Franki repository root, using rootless Podman
+podman build -t localhost/franki-searxng containers/searxng
+podman run --detach --name franki-searxng --publish 127.0.0.1:8080:8080 localhost/franki-searxng
+curl --fail --retry 5 --retry-all-errors http://127.0.0.1:8080/healthz
 ```
 
-Restart the instance after editing. Verify the loaded engine list and review the instance's other settings, plugins and logging. See [SearXNG settings](https://docs.searxng.org/admin/settings/settings) and the [search API](https://docs.searxng.org/dev/search_api.html).
+Expect `OK` once the server is ready. Stop it with `podman stop franki-searxng` and start it again with `podman start franki-searxng`. If port 8080 is busy, change the host port, for example to `127.0.0.1:8081:8080`, and use that port in both URLs.
 
-1. Add **SearXNG**. Give it a name, check **Enabled** and enter the full search endpoint, for example `http://127.0.0.1:8080/search`.
-2. Enter the exact approved engine names separated by commas, in this example `wikipedia`. Set the language code. Franki sends form-encoded POST requests with the query, JSON format, engines and language. Inline engine overrides are blocked.
-3. Select this provider under **General search provider**, use **Direct sources first** or **General search only**, save and test.
+To change engines, edit `keep_only` in `containers/searxng/settings.yml`. The image generates a secret and copies settings on first start. To apply changes, stop the container, remove it and its anonymous volumes with `podman rm --volumes franki-searxng`, then repeat the build and run steps. This discards the old secret and cache. Update the engine list in Franki too.
+
+## Connect your own SearXNG
+
+The **General search provider** list only shows enabled SearXNG and HTTP search resources. Starting a container does not register it. **Direct sources only** disables the list.
+
+1. Open **Franki configuration → Web research**. Under **Sources and services**, choose **SearXNG** as the **Resource type** and click **Add resource**. Name it **Local SearXNG**, check **Enabled** and enter `http://127.0.0.1:8080/search` or your instance’s full search endpoint.
+2. Enter `duckduckgo` for the container above, or your exact approved engine names separated by commas. Set the language to `en` for English. Franki sends form-encoded POST requests with the query, JSON format, engines and language. Inline engine overrides are blocked.
+3. Choose **Direct sources first** or **General search only** under **Research mode**. Select **Local SearXNG** under **General search provider**, then **Save web settings**. Expand the saved provider and select **Test saved connection**. This sends a sample query.
+4. To use search in conversations, enable **Web research** and **Share web results with the reply model**, then save.
+
+For other instances, keep the service on loopback or a protected network. Verify the loaded engine list and review plugins and logging. See [SearXNG settings](https://docs.searxng.org/admin/settings/settings) and the [search API](https://docs.searxng.org/dev/search_api.html).
 
 The instance controls upstream requests. Franki cannot verify what an external operator actually contacts. Enforce the allowlist at the instance as well. A 403 can indicate disabled JSON output. Check engine timeouts and rate limits if the results are empty.
 

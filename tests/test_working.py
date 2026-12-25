@@ -3,6 +3,7 @@ from time import perf_counter
 from unittest.mock import AsyncMock
 
 import pytest
+from aiohttp.test_utils import TestClient, TestServer
 from test_receiver import RATE, connect, event
 from test_speech import connected
 
@@ -28,6 +29,36 @@ def test_cue_library_and_preferences(tmp_path):
     for wrong in ({"delay": 0}, {"frequency": "never"}, {"volume": 101}, {"enabled": 1}):
         with pytest.raises(ValueError):
             validate({**DEFAULTS, **wrong})
+
+
+async def test_browser_preview_is_private_and_independent_of_echo(tmp_path):
+    receiver = Receiver(tmp_path)
+    url = "/working-sounds/preview-browser"
+    async with TestClient(TestServer(receiver.setup_app())) as client:
+        assert (await client.post(url, json=DEFAULTS)).status == 401
+        login = await client.post(
+            "/login", json={"key": (tmp_path / "admin.key").read_text().strip()}
+        )
+        session = await login.json()
+        headers = {"X-Franki-Session": session["session"]}
+        assert (await client.post(url, headers=headers, json=DEFAULTS)).status == 403
+        headers["X-Franki-CSRF"] = session["csrf"]
+
+        async def preview(volume):
+            return await client.post(url, headers=headers, json={**DEFAULTS, "volume": volume})
+
+        assert (await preview(101)).status == 400
+        for volume in (0, 73):
+            response = await preview(volume)
+            assert response.status == 200 and response.content_type == "audio/wav"
+            clip = next(p for p in CLIPS if p.stem == response.headers["X-Franki-Clip"])
+            rate, pcm = clip_audio(clip, volume)
+            assert await response.read() == wav_bytes(pcm, rate)
+        assert receiver.settings.working_sounds == DEFAULTS
+        assert not receiver.sounds.recent and not receiver.browser.connection
+        assert not list(receiver.recordings.iterdir())
+        receiver.browser.begin_capture()
+        assert (await preview(40)).status == 400
 
 
 def setup(tmp_path):

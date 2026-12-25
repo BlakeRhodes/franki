@@ -4,11 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Franki · Host</title>
-  <link rel="stylesheet" href="/static/style.css?v=voice1">
+  <link rel="stylesheet" href="/static/style.css?v=voice2">
 </head>
 <body>
 <main>
-  <h1 class="brand">Franki <span>/ Host</span></h1>
+  <header class="host-header">
+    <h1 class="brand">Franki <span>/ Host</span></h1>
+    <div id="host-actions" hidden>
+      <div class="talk-controls">
+        <button type="button" id="talk-button" title="Tap to talk or hold and release to send. Browser voice has the same tool permissions as the Echo." aria-pressed="false" aria-describedby="talk-status">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/>
+          </svg><span id="talk-label">Talk</span>
+        </button>
+        <div class="talk-state">
+          <span id="talk-status" role="status"></span>
+          <span id="talk-timer" hidden>0:00</span>
+          <meter id="talk-level" aria-label="Microphone level" min="0" max="1" value="0" hidden></meter>
+        </div>
+        <button type="button" id="talk-cancel" hidden>Cancel</button>
+      </div>
+      <div class="host-status">
+        <p id="status" role="status">Checking connection…</p>
+        <a class="docs-link" href="/docs/" target="_blank" rel="noopener noreferrer">Documentation ↗</a>
+        <button id="logout" type="button">Sign out</button>
+      </div>
+    </div>
+  </header>
   <form id="login" class="log-entry" method="post">
     <h3>Sign in to manage Franki</h3>
     <p class="hint">Use the admin key from <code>.local/admin.key</code> in Franki’s project directory. The Echo uses a separate pairing key.</p>
@@ -19,14 +41,8 @@
     <a class="docs-link" href="/docs/" target="_blank" rel="noopener noreferrer">Documentation ↗</a>
   </form>
   <div id="console" hidden>
-  <div class="host-status">
-    <p id="status" role="status">Checking connection…</p>
-    <a class="docs-link" href="/docs/" target="_blank" rel="noopener noreferrer">Documentation ↗</a>
-    <button id="logout" type="button">Sign out</button>
-  </div>
   <nav class="tabs" role="tablist" aria-label="Franki sections">
     <button id="tab-debug" type="button" role="tab" aria-controls="panel-debug" aria-selected="true">Debug log</button>
-    <button id="tab-talk" type="button" role="tab" aria-controls="panel-talk" aria-selected="false" tabindex="-1">Talk</button>
     <button id="tab-memory" type="button" role="tab" aria-controls="panel-memory" aria-selected="false" tabindex="-1">Memory</button>
     <button id="tab-franki" type="button" role="tab" aria-controls="panel-franki" aria-selected="false" tabindex="-1">Franki configuration</button>
     <button id="tab-echo" type="button" role="tab" aria-controls="panel-echo" aria-selected="false" tabindex="-1">ATOM Echo setup</button>
@@ -72,27 +88,6 @@
       <span id="security-status" role="status">Checking service status…</span>
       <span id="queue-status"></span>
     </div>
-  </section>
-  <section id="panel-talk" class="tab-panel" role="tabpanel" aria-labelledby="tab-talk" hidden>
-    <h2>Talk to Franki</h2>
-    <p class="hint">Tap Talk and wait for “Listening…” before speaking. Pause or tap again to send. For longer pauses, hold and release to send.</p>
-    <div class="talk-controls">
-      <button type="button" id="talk-button" aria-pressed="false" aria-describedby="talk-status">
-        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-          <rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/>
-        </svg><span id="talk-label">Talk</span>
-      </button>
-      <div class="talk-state">
-        <span id="talk-status" role="status">Ready to talk</span>
-        <span id="talk-timer" hidden>0:00</span>
-        <meter id="talk-level" aria-label="Microphone level" min="0" max="1" value="0" hidden></meter>
-      </div>
-      <button type="button" id="talk-cancel" hidden>Cancel</button>
-    </div>
-    <p class="hint">Browser requests can run commands on this host. They use the same tools, <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">memory</a> and recording storage as the Echo. Wait for a confirmation prompt to finish, then record “Yes” or “Cancel” here. <a href="/docs/security.md" target="_blank" rel="noopener noreferrer">Review permissions ↗</a></p>
-    <p id="talk-draft"></p>
-    <div id="talk-turns" aria-label="Recent turns" aria-live="polite"></div>
-    <p id="talk-empty" class="hint">Your transcript and Franki’s replies will appear here.</p>
   </section>
   <section id="panel-memory" class="tab-panel" role="tabpanel" aria-labelledby="tab-memory" hidden>
     <h2>Memory</h2>
@@ -195,6 +190,7 @@
               </select></label>
             </div>
             <button type="button" id="preview-sound">Preview on Echo</button>
+            <button type="button" id="preview-browser">Preview in browser</button>
             <p class="hint" id="sound-status" role="status">Changes save automatically.</p>
           </fieldset>
         </form>
@@ -270,7 +266,7 @@
           <h3>Computer access</h3>
           <label class="checkbox"><input type="checkbox" id="computer-enabled" disabled> Enable computer tools</label>
           <p id="computer-status" role="status" class="hint"></p>
-          <p class="hint">Franki runs commands with your Linux account’s permissions, including access to files, credentials and the network. Anyone using the paired Echo or signed-in Talk tab can request commands. Routine commands and new files can run immediately. Franki asks before recognized destructive changes. Scripts can make changes without a prompt. <a href="/docs/tools.md" target="_blank" rel="noopener noreferrer">How the shell works</a></p>
+          <p class="hint">Franki runs commands with your Linux account’s permissions, including access to files, credentials and the network. Anyone using the paired Echo or signed-in browser can request commands. Routine commands and new files can run immediately. Franki asks before recognized destructive changes. Scripts can make changes without a prompt. <a href="/docs/tools.md" target="_blank" rel="noopener noreferrer">How the shell works</a></p>
           <p class="hint">Check Debug log → Confirmations. After the prompt finishes, use the same device to say “Yes” or “Go ahead” to approve, or “No” or “Cancel” to stop. If Franki asks again, the original 60-second countdown continues.</p>
           <h3>Enabled external tools</h3>
           <p id="inventory" class="hint"></p>
@@ -311,7 +307,7 @@
   </section>
   </div>
 </main>
-<script src="/static/talk.js?v=voice1"></script>
-<script src="/static/app.js?v=voice1"></script>
+<script src="/static/talk.js?v=voice2"></script>
+<script src="/static/app.js?v=voice2"></script>
 </body>
 </html>

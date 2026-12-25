@@ -71,10 +71,37 @@ function setupTalk(field, policyRequest) {
   const status = field('talk-status');
   const timer = field('talk-timer');
   const level = field('talk-level');
-  const draft = field('talk-draft');
-  const turns = new Map();
+  const recordings = new Set();
   let context, moduleReady, socket, speaker, playback, capture, press, waiting;
-  let message = 'Ready to talk';
+  let previewSource;
+  let message = '';
+
+  function stopPreview() {
+    if (previewSource?.buffer) previewSource.stop();
+    previewSource = null;
+  }
+
+  async function preview(load) {
+    if (capture || playback || previewSource) throw new Error('Wait for browser audio to finish.');
+    // Start audio on the click, without opening the microphone or a voice session.
+    const audio = new AudioContext();
+    const source = previewSource = audio.createBufferSource();
+    try {
+      const [, clip] = await Promise.all([audio.resume(), load()]);
+      const buffer = await audio.decodeAudioData(clip.audio);
+      if (previewSource !== source) return;
+      source.buffer = buffer;
+      source.connect(audio.destination);
+      await new Promise(resolve => {
+        source.onended = resolve;
+        source.start();
+      });
+      if (previewSource === source) return clip.name;
+    } finally {
+      if (previewSource === source) previewSource = null;
+      await audio.close();
+    }
+  }
 
   function render() {
     const listening = capture?.ready;
@@ -104,7 +131,6 @@ function setupTalk(field, policyRequest) {
     }
     active.stream?.getTracks().forEach(track => track.stop());
     level.value = 0;
-    draft.textContent = '';
   }
 
   function end(discard, note) {
@@ -131,46 +157,26 @@ function setupTalk(field, policyRequest) {
   }
 
   function captured(recording) {
-    const turn = document.createElement('article');
-    const user = document.createElement('p');
-    const answer = document.createElement('p');
-    const label = document.createElement('strong');
-    label.textContent = 'You';
-    const replyLabel = document.createElement('strong');
-    replyLabel.textContent = 'Franki';
-    turn.append(label, user, replyLabel, answer);
-    user.textContent = 'Transcribing…';
-    answer.textContent = '…';
-    field('talk-turns').prepend(turn);
-    field('talk-empty').hidden = true;
-    turns.set(recording, {user, answer, turn});
     waiting = recording;
-    if (turns.size > 20) {
-      const oldest = turns.keys().next().value;
-      turns.get(oldest).turn.remove();
-      turns.delete(oldest);
-    }
+    recordings.add(recording);
+    if (recordings.size > 20) recordings.delete(recordings.values().next().value);
   }
 
   function result(event) {
-    const turn = turns.get(event.recording);
-    if (!turn) return;
-    let note;
+    if (event.recording !== waiting) return;
     if (event.type === 'transcript') {
-      turn.user.textContent = event.text || 'No speech detected.';
-      note = event.text ? 'Thinking…' : 'No speech detected. Try again.';
+      message = event.text ? 'Thinking…' : 'No speech detected. Try again.';
     } else {
-      const fallback = {
+      const states = {
+        completed:'Preparing audio…',
         no_speech:'No speech detected. Try again.',
         not_configured:'Choose a reply model in Franki configuration.',
         paused:'Task paused.',
         superseded:'Superseded by a new recording.',
         cancelled:'Task cancelled.'
       };
-      turn.answer.textContent = event.text || event.error || fallback[event.status] || 'No reply.';
-      note = event.status === 'completed' ? 'Preparing audio…' : turn.answer.textContent;
+      message = event.error || states[event.status] || 'No reply. Check the debug log.';
     }
-    if (waiting === event.recording) message = note;
   }
 
   function received(data) {
@@ -186,7 +192,7 @@ function setupTalk(field, policyRequest) {
       active.source.connect(active.node).connect(context.destination);
       if (active.tap) send({type:'tap'});
     } else if (event.type === 'finish') end(false);
-    else if (event.type === 'draft' && capture?.ready) draft.textContent = event.text;
+    else if (event.type === 'draft') return;
     else if (event.type === 'captured') captured(event.recording);
     else if (event.type === 'transcript' || event.type === 'reply') result(event);
     else if (event.type === 'error') {
@@ -206,14 +212,14 @@ function setupTalk(field, policyRequest) {
     await new Promise((resolve, reject) => {
       ws.onopen = resolve;
       ws.onclose = () => {
-        reject(new Error('Voice connection failed. Close any other Talk tab and try again.'));
+        reject(new Error('Voice connection failed. Close other Franki tabs and try again.'));
         if (socket !== ws) return;
         socket = null;
         const wasConnecting = capture && !capture.requested;
         releaseMic();
         waiting = null;
         speaker.stop();
-        message = wasConnecting ? 'Voice connection failed. Close any other Talk tab and try again.'
+        message = wasConnecting ? 'Voice connection failed. Close other Franki tabs and try again.'
           : 'Voice disconnected. Tap Talk to reconnect.';
         render();
       };
@@ -224,6 +230,7 @@ function setupTalk(field, policyRequest) {
 
   async function start(tap) {
     if (capture || button.disabled) return;
+    stopPreview();
     const active = capture = {tap, samples:0};
     timer.textContent = '0:00';
     render();
@@ -235,8 +242,9 @@ function setupTalk(field, policyRequest) {
         context = new AudioContext();
         moduleReady = context.audioWorklet.addModule('/static/microphone.js?v=voice1');
         speaker = browserSpeaker(context, send, clip => {
+          if (clip) stopPreview();
           if (!clip && playback && !playback.working && message === 'Preparing audio…') {
-            message = 'Ready to talk';
+            message = '';
           }
           playback = clip;
           render();
@@ -316,6 +324,7 @@ function setupTalk(field, policyRequest) {
   document.addEventListener('visibilitychange', () => { if (document.hidden) end(true); });
   window.addEventListener('blur', () => { if (press && capture?.ready) end(true); });
   function close() {
+    stopPreview();
     end(true);
     speaker?.stop();
     socket?.close();
@@ -324,20 +333,18 @@ function setupTalk(field, policyRequest) {
   window.addEventListener('pagehide', close);
 
   function update(data) {
-    const turn = turns.get(waiting);
-    if (!turn || capture) return;
+    if (!waiting || capture) return;
     const pending = data.confirmation;
-    if (pending?.seconds_left != null && turns.has(pending.recording)) {
+    if (pending?.seconds_left != null && recordings.has(pending.recording)) {
       message = 'Reply here to confirm or cancel · ' + pending.seconds_left + 's left';
     } else if (message.startsWith('Reply here')) {
-      message = 'Ready to talk';
+      message = '';
     } else if (waiting === data.last_recording) {
-      if (data.speech?.status === 'played' && message === 'Preparing audio…') message = 'Ready to talk';
+      if (data.speech?.status === 'played' && message === 'Preparing audio…') message = '';
       if (data.transcription?.status === 'error') {
-        message = turn.user.textContent = data.transcription.error;
-        turn.answer.textContent = '—';
+        message = data.transcription.error;
       } else if (data.speech?.error) message = data.speech.error;
-      else if (data.response?.status === 'error') message = turn.answer.textContent = data.response.error;
+      else if (data.response?.status === 'error') message = data.response.error;
       else if (data.response?.status === 'generating' &&
                data.timing?.events?.some(e => e.message === 'Working in the background')) {
         message = 'Working in the background';
@@ -345,5 +352,5 @@ function setupTalk(field, policyRequest) {
     }
     render();
   }
-  return {cancel:() => end(true), close, update};
+  return {get active() { return !!(capture || playback || (waiting && message)); }, close, update, preview};
 }
