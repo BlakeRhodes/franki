@@ -21,6 +21,7 @@ State state = State::Offline;
 i2s_chan_handle_t mic = nullptr;
 i2s_chan_handle_t speaker = nullptr;
 String speechId;
+bool workingSound = false;
 uint32_t speechBytes = 0;
 uint32_t expectedSpeechBytes = 0;
 uint32_t lastSpeakerPacket = 0;
@@ -83,6 +84,7 @@ bool stopSpeaker(bool drain = false) {
         // Flush the last speech samples through the six DMA buffers.
         static const uint8_t silence[1024] = {};
         for (int i = 0; i < 7; ++i) {
+            if (workingSound && digitalRead(BUTTON_PIN) == LOW) break;
             size_t written = 0;
             if (i2s_channel_write(speaker, silence, sizeof(silence), &written, 1000) != ESP_OK ||
                 written != sizeof(silence)) {
@@ -146,7 +148,7 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
     if (type == WStype_CONNECTED) {
         Serial.println("Connected to Franki over verified WSS (TLS 1.3).");
         setState(State::Idle);
-        socketClient.sendTXT("{\"type\":\"hello\",\"protocol\":2,\"playback\":true}");
+        socketClient.sendTXT("{\"type\":\"hello\",\"protocol\":2,\"playback\":true,\"working_sounds\":true}");
     } else if (type == WStype_DISCONNECTED) {
         Serial.println("Franki disconnected; retrying. Check server address, port, pairing key, and firewall.");
         stopMic();
@@ -167,7 +169,7 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
             stereo[2 * i + 1] = sample;
         }
         size_t written = 0;
-        if (i2s_channel_write(speaker, stereo, length * 2, &written, 1000) != ESP_OK || written != length * 2) {
+        if (i2s_channel_write(speaker, stereo, length * 2, &written, workingSound ? 50 : 1000) != ESP_OK || written != length * 2) {
             failSpeaker("Speaker write failed.");
             return;
         }
@@ -187,6 +189,7 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
                 return;
             }
             speechId = identifier;
+            workingSound = event["working"] | false;
             speechBytes = 0;
             expectedSpeechBytes = bytes;
             if (!startSpeaker(rate)) {
@@ -205,8 +208,8 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
                 failSpeaker("Speaker did not finish playback.");
                 return;
             }
-            speakerEvent("speaker_finished", speechId, speechBytes);
-            Serial.println("Finished spoken reply.");
+            speakerEvent(workingSound && digitalRead(BUTTON_PIN) == LOW
+                             ? "speaker_interrupted" : "speaker_finished", speechId, speechBytes);
             speechId = "";
             setState(State::Idle);
         } else if (kind == "speaker_cancel" && state == State::Playing && event["id"].as<String>() == speechId) {
@@ -347,6 +350,13 @@ void loop() {
     if (pressed != lastButton && millis() - lastEdge >= 30) {
         lastEdge = millis();
         lastButton = pressed;
+        if (pressed && state == State::Playing && workingSound) {
+            // Yield I2S immediately. The normal start below uses this same edge.
+            stopSpeaker(false);
+            speakerEvent("speaker_interrupted", speechId, speechBytes);
+            speechId = "";
+            setState(State::Idle);
+        }
         if (pressed && state == State::Idle) {
             if (socketClient.sendTXT("{\"type\":\"start\",\"sample_rate\":16000}")) {
                 setState(State::Waiting);

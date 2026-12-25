@@ -68,3 +68,6 @@ platformio/
 firmware/atom-echo/managed_components/
 firmware/atom-echo/sdkconfig.atom-echo*
 firmware/atom-echo/sdkconfig.old
+
+# Bundled, wordless interface cues only
+!src/franki/grumbles/*.wav

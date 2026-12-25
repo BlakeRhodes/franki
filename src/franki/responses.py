@@ -542,6 +542,8 @@ class ResponseWorker:
     def enqueue(self, path: Path):
         if path not in self.queued:
             if self.queue.full():
+                if current.get():
+                    current.get().quiet()
                 self.settings.audit.record("capacity", "response_queue", status="full")
                 write_private(
                     self.sidecar(path),
@@ -741,6 +743,12 @@ class ResponseWorker:
                     write_private(self.sidecar(path), json.dumps(result, ensure_ascii=False))
                 except OSError:
                     print(f"Could not save response status for {path.name}", file=sys.stderr)
+                if (
+                    result.get("status") != "completed"
+                    or self.on_response is None
+                    or result.get("confirmation")
+                ):
+                    timing.quiet()
                 if result.get("status") == "completed" and self.on_response is not None:
                     try:
                         spoken = result["text"]

@@ -67,6 +67,7 @@ class EchoSpeaker:
     def __init__(self):
         self.connection = None
         self.supported = False
+        self.working_sounds = False
         self.capturing = False
         self.latest_recording: str | None = None
         self.token = object()
@@ -74,6 +75,8 @@ class EchoSpeaker:
         self.waiter: asyncio.Future | None = None
         self.expected: tuple[str, int | None] | None = None
         self.lock = asyncio.Lock()
+        self.working = False
+        self.feedback = None
 
     @property
     def playing(self) -> bool:
@@ -82,6 +85,7 @@ class EchoSpeaker:
     def connect(self, connection):
         self.connection = connection
         self.supported = False
+        self.working_sounds = False
         self.capturing = False
         self.token = object()
 
@@ -90,12 +94,15 @@ class EchoSpeaker:
             return
         self.connection = None
         self.supported = False
+        self.working_sounds = False
         self.capturing = False
         self.token = object()
         if self.waiter is not None and not self.waiter.done():
             self.waiter.set_result({"type": "speaker_error"})
 
     def begin_capture(self):
+        if self.feedback:
+            self.feedback.stop()
         self.capturing = True
         self.token = object()
 
@@ -108,6 +115,11 @@ class EchoSpeaker:
         kind = event.get("type")
         if kind == "hello":
             self.supported = event.get("playback") is True and event.get("protocol") == 2
+            self.working_sounds = self.supported and event.get("working_sounds") is True
+            return True
+        if kind == "speaker_interrupted":
+            if self.working and event.get("id") == self.speech_id and self.feedback:
+                self.feedback.stop()
             return True
         if kind not in {"speaker_ready", "speaker_ack", "speaker_finished", "speaker_error"}:
             return False
@@ -146,7 +158,6 @@ class EchoSpeaker:
             self.expected = None
 
     async def play(self, path: Path, token: object, audio_path: Path):
-        delivery_started = perf_counter()
         with wave.open(str(audio_path), "rb") as audio:
             if audio.getnchannels() != 1 or audio.getsampwidth() != 2:
                 raise SpeechError("error", "Speech audio must be mono PCM16.")
@@ -154,8 +165,27 @@ class EchoSpeaker:
             pcm = audio.readframes(audio.getnframes())
         if not pcm or len(pcm) % 2 or not 8000 <= rate <= 48000:
             raise SpeechError("error", "Speech audio has an unsupported format.")
+        if self.feedback:
+            self.feedback.stop_for_reply(path)
+        await self.send_pcm(path, token, rate, pcm)
+
+    async def send_pcm(self, path, token, rate, pcm, *, working=False, announcement=False):
+        delivery_started = perf_counter()
+
+        def check():
+            if not announcement:
+                self.check(path, token)
+            elif (
+                self.connection is None
+                or self.capturing
+                or token is not self.token
+                or not self.supported
+            ):
+                raise SpeechError("superseded", "A newer recording took priority.")
+
         async with self.lock:
-            self.check(path, token)
+            check()
+            self.working = working
             connection = self.connection
             self.speech_id = uuid4().hex
             identifier = self.speech_id
@@ -164,6 +194,7 @@ class EchoSpeaker:
                     lambda: connection.send_json(
                         {
                             "type": "speaker_start",
+                            **({"working": True} if working else {}),
                             "id": identifier,
                             "sample_rate": rate,
                             "bytes": len(pcm),
@@ -172,14 +203,19 @@ class EchoSpeaker:
                     "speaker_ready",
                 )
                 for offset in range(0, len(pcm), 1024):
-                    self.check(path, token)
+                    check()
                     chunk = pcm[offset : offset + 1024]
                     await self.exchange(
                         lambda chunk=chunk: connection.send_bytes(chunk),
                         "speaker_ack",
                         offset + len(chunk),
                     )
-                    if offset == 0 and (timing := current.get()):
+                    if (
+                        offset == 0
+                        and not working
+                        and not announcement
+                        and (timing := current.get())
+                    ):
                         timing.duration("audio_start", perf_counter() - delivery_started)
                         timing.mark("first_audio_ack")
                         timing.save("speaking")
@@ -193,12 +229,18 @@ class EchoSpeaker:
                     "speaker_finished",
                     len(pcm),
                 )
-            except (TimeoutError, ConnectionError, RuntimeError, SpeechError) as error:
+            except (
+                TimeoutError,
+                ConnectionError,
+                RuntimeError,
+                SpeechError,
+                asyncio.CancelledError,
+            ) as error:
                 try:
                     await connection.send_json({"type": "speaker_cancel", "id": identifier})
                 except (ConnectionError, RuntimeError):
                     pass
-                if isinstance(error, SpeechError):
+                if isinstance(error, (SpeechError, asyncio.CancelledError)):
                     raise
                 raise SpeechError(
                     "error",
@@ -206,6 +248,7 @@ class EchoSpeaker:
                 ) from None
             finally:
                 self.speech_id = None
+                self.working = False
 
 
 class SpeechWorker:
@@ -239,6 +282,7 @@ class SpeechWorker:
     def enqueue(self, path: Path, text: str):
         timing = current.get() or TurnTiming(path, "speech_enqueued")
         if self.queue.full():
+            timing.quiet()
             if self.confirmations:
                 self.confirmations.playback(timing, text, False)
                 self.confirmations.settings.audit.record("capacity", "speech_queue", status="full")
@@ -285,6 +329,7 @@ class SpeechWorker:
                         self.executor, copy_context().run, self.synthesizer.synthesize, text, output
                     )
                 timing.mark("speech_ready")
+                timing.quiet()
                 self.speaker.check(path, token)
                 result.update(status="speaking", audio=output.name)
                 write_private(self.sidecar(path), json.dumps(result))
@@ -308,6 +353,7 @@ class SpeechWorker:
                     file=sys.stderr,
                 )
             finally:
+                timing.quiet()
                 try:
                     write_private(self.sidecar(path), json.dumps(result))
                 except OSError:

@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from aiohttp import WSMsgType, web
 
-from franki import documentation, echo_tls, retention
+from franki import documentation, echo_tls, retention, working
 from franki.admin import Administration
 from franki.confirmation import VoiceConfirmations
 from franki.conversation import Conversations
@@ -132,6 +132,7 @@ class Receiver:
         self.speaker = speaker or EchoSpeaker()
         self.speech = speech
         self.confirmations = VoiceConfirmations(self.settings)
+        self.sounds = working.WorkingSounds(self.speaker, self.settings, self.confirmations)
         for worker in (speech, transcriptions, responses):
             if worker is not None:
                 worker.confirmations = self.confirmations
@@ -220,7 +221,7 @@ class Receiver:
                         if self.speaker.receive(event):
                             continue
                         if action == "start" and pcm is None:
-                            if self.speaker.playing:
+                            if self.speaker.playing and not self.speaker.working:
                                 await ws.send_json(
                                     {
                                         "type": "error",
@@ -294,7 +295,8 @@ class Receiver:
                             if self.transcriptions is not None:
                                 context = current.set(timing)
                                 try:
-                                    self.transcriptions.enqueue(destination)
+                                    if self.transcriptions.enqueue(destination) and self.responses:
+                                        self.sounds.start(timing)
                                 finally:
                                     current.reset(context)
                         elif action == "cancel":
@@ -333,6 +335,7 @@ class Receiver:
             self.tls_version = None
             self.connection = None
             self.confirmations.reset()
+            self.sounds.stop()
             self.speaker.disconnect(ws)
         return ws
 
@@ -422,6 +425,27 @@ class Receiver:
                     ),
                 }
             )
+
+        async def working_sounds(request):
+            try:
+                if request.method == "POST":
+                    body = working.validate(await request.json())
+                    if request.path.endswith("/preview"):
+                        if self.speech and (self.speech.busy or not self.speech.queue.empty()):
+                            raise ValueError("Wait for Franki to finish speaking.")
+                        return web.json_response(
+                            {"clip": await self.sounds.preview(body["volume"])}
+                        )
+                    self.settings.save_working_sounds(body)
+                    self.sounds.refresh()
+                return web.json_response(
+                    {
+                        **self.settings.working_sounds,
+                        "supported": self.speaker.working_sounds,
+                    }
+                )
+            except (ValueError, OSError, TypeError) as error:
+                return web.json_response({"error": str(error)}, status=400)
 
         async def response_settings(request):
             if request.method == "POST":
@@ -660,6 +684,9 @@ class Receiver:
         app.router.add_static("/static/", ROOT / "static")
         app.router.add_get("/settings", settings)
         app.router.add_post("/settings", settings)
+        app.router.add_get("/working-sounds", working_sounds)
+        app.router.add_post("/working-sounds", working_sounds)
+        app.router.add_post("/working-sounds/preview", working_sounds)
         app.router.add_get("/response-settings", response_settings)
         app.router.add_post("/response-settings", response_settings)
         app.router.add_get("/models", models)

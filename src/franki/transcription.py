@@ -171,6 +171,8 @@ class TranscriptionWorker:
                 except OSError:
                     print(f"Could not save transcription status for {path.name}", file=sys.stderr)
             finally:
+                if status != "transcription_completed" or self.on_transcribed is None:
+                    timing.quiet()
                 timing.save(status)
                 current.reset(context)
                 self.busy = False

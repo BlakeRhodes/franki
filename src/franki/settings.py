@@ -6,6 +6,7 @@ import secrets
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from franki import working
 from franki.destinations import validate_url
 from franki.policy import BUILTIN_SERVERS, external_decision
 from franki.retention import DEFAULTS, validate
@@ -77,6 +78,16 @@ class Settings:
         self.data = json.loads(self.path.read_text()) if self.path.exists() else {}
         if "device_token" not in self.data:
             self.save(secrets.token_urlsafe(32))
+
+    @property
+    def working_sounds(self):
+        return working.validate(self.data.get("working_sounds", working.DEFAULTS))
+
+    def save_working_sounds(self, values):
+        # Changing a cue should not invalidate a live voice approval.
+        sounds = working.validate(values)
+        write_private(self.path, json.dumps({**self.data, "working_sounds": sounds}, indent=2))
+        self.data["working_sounds"] = sounds
 
     @property
     def retention(self):

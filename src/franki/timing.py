@@ -21,6 +21,9 @@ class TurnTiming:
         self.recording = recording
         self.started = perf_counter() if started is None else started
         self.saved = False
+        self.feedback = None
+        self.background = False
+        self.task_id = None
         self.data = {
             "attempt": uuid4().hex,
             "recording": recording.name,
@@ -47,6 +50,26 @@ class TurnTiming:
 
     def mark(self, name: str):
         self.data["milestones"].setdefault(name, max(0.0, perf_counter() - self.started))
+
+    def event(self, component, message, level="INFO"):
+        # Only fixed descriptions and counters belong here, never a prompt or tool payload.
+        events = self.data.setdefault("events", [])
+        events.append(
+            {
+                "elapsed": perf_counter() - self.started,
+                "component": component,
+                "message": message,
+                "level": level,
+                "task": self.task_id,
+            }
+        )
+        del events[:-80]
+        if self.saved:
+            self.save(self.data["status"])
+
+    def quiet(self):
+        if self.feedback is not None:
+            self.feedback.stop(self)
 
     def save(self, status: str):
         self.data["status"] = status

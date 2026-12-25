@@ -126,6 +126,10 @@ function logEntries(records, events, pending = null, notices = []) {
     }
     const ready = at('context_ready', answered);
     if (reply?.topic?.title) log(ready, 'INFO', 'topic', reply.topic.title);
+    for (const event of timing?.events || []) {
+      const message = event.task ? '[' + event.task.slice(0, 8) + '] ' + event.message : event.message;
+      log(start + Math.round(event.elapsed * 1000), event.level, event.component, message);
+    }
     const selection = meta.context;
     if (reply?.topic_routing_error) log(ready, 'WARN', 'topic', selection ?
       'Routing failed. Kept eligible recent exchanges.' : 'Routing failed, started fresh context');
@@ -205,6 +209,7 @@ function filterEntries(entries, source, level, search) {
   const query = search.trim().toLowerCase();
   return entries.filter(entry =>
     (source === 'all' || entry.source === source || (source === 'confirmation' && entry.logger === 'confirm') ||
+      (source === 'agent' && ['agent', 'audio', 'plan', 'verify'].includes(entry.logger)) ||
       (source === 'context' && ['topic', 'context'].includes(entry.logger))) &&
     levels.indexOf(entry.level) >= levels.indexOf(level) &&
     (!query || entry.line.toLowerCase().includes(query)));
@@ -597,7 +602,53 @@ function showProvider() {
     : 'OpenAI receives the transcript and permitted context. Audio transcription stays local. API use is billed separately from ChatGPT.';
 }
 
+const soundStatus = field('sound-status');
+const soundForm = field('working-sounds');
+const volumeLabel = () => { field('sound-percent').textContent = field('sound-volume').value + '%'; };
+function soundValues() {
+  return {enabled: field('sound-enabled').checked, volume: Number(field('sound-volume').value),
+    delay: Number(field('sound-delay').value), frequency: field('sound-frequency').value};
+}
+async function loadSounds() {
+  try {
+    const data = await readJson(await api('/working-sounds'));
+    field('sound-enabled').checked = data.enabled;
+    field('sound-volume').value = data.volume;
+    field('sound-delay').value = data.delay;
+    field('sound-frequency').value = data.frequency;
+    volumeLabel();
+    field('sound-controls').disabled = false;
+    soundStatus.textContent = data.supported ? 'Changes save automatically.' :
+      'Connect an Echo with working sound firmware to hear previews.';
+  } catch (error) { soundStatus.textContent = error.message; }
+}
+field('sound-volume').oninput = volumeLabel;
+soundForm.onsubmit = event => event.preventDefault();
+let soundWrites = Promise.resolve();
+soundForm.onchange = () => {
+  if (!soundForm.reportValidity()) return;
+  const values = soundValues();
+  soundWrites = soundWrites.then(async () => {
+    try {
+      await policyRequest('/working-sounds', values);
+      soundStatus.textContent = 'Working sounds saved.';
+    } catch (error) { soundStatus.textContent = error.message; }
+  });
+};
+field('preview-sound').onclick = async event => {
+  if (!soundForm.reportValidity()) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await soundWrites;
+    const result = await policyRequest('/working-sounds/preview', soundValues());
+    soundStatus.textContent = 'Played ' + result.clip.replace('-', ' ') + ' on the Echo.';
+  } catch (error) { soundStatus.textContent = error.message; }
+  finally { button.disabled = false; }
+};
+
 async function loadResponseSettings() {
+  loadSounds();
   try {
     const response = await api('/response-settings');
     const data = await readJson(response);
