@@ -8,7 +8,7 @@ The newest lines are at the bottom. **Live** checks every three seconds. Scroll 
 
 - **INFO+** shows the normal flow, warnings and errors. Choose **WARN+** or **ERROR** to narrow it down. **DEBUG+** adds stage times.
 - **Older** and **Newer** page through 20 recordings at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
-- Choose **Confirmations** to follow requests, playback, approvals, cancellations, expiries and outcomes. The highlighted `franki.confirm` line shows details while a decision is pending. When the action ends, the history keeps its status without the private arguments.
+- Choose **Confirmations** to follow requests, playback, unclear replies, approvals, cancellations, expiries and outcomes. The highlighted `franki.confirm` line shows details while a decision is pending. When the action ends, the history keeps its status without the private arguments.
 - Choose **Context** to inspect what went into each model request. The `franki.context` line shows recent exchanges, older topic history, tool summaries, archive matches and estimated history tokens. At **DEBUG+** the latest 12 recording IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
 - Times use the browser’s time zone. The console reconstructs events from saved data. Missing stage times fall back to an earlier milestone or capture time. Tool summaries use the response time. IDs abbreviate recording or session identifiers.
 
@@ -30,7 +30,7 @@ The newest lines are at the bottom. **Live** checks every three seconds. Scroll 
 | `franki.response` completed but no sound | Check `franki.speech`. Verify Piper assets, Echo connection and [firmware](firmware.md). A newer recording can supersede a pending reply. |
 | A tool is missing or denied | Check computer access, provider sharing, external grants and [the isolation probe](tools.md). Check audit availability and disk space. Try a fresh button recording. |
 | Franki misses a follow-up | Check **Debug log → Context** for the earlier recording, the history budget and any search warning. Review memory and file sharing. If a target is unclear, cancel and give the exact file path. |
-| A confirmation fails | Check **Debug log → Confirmations**. Wait for playback to finish and say “Yes, confirm” or “Yes, confirmed” within 60 seconds. A changed target, disconnect, new settings or timeout can invalidate the proposal. [Review the rules](security.md). |
+| A confirmation fails | Check **Debug log → Confirmations**. After playback finishes, say “Yes” to approve or “Cancel” to stop. If Franki asks again, reply within the original 60 seconds. A changed target, disconnect, new settings or timeout can invalidate the proposal. [Review the rules](security.md). |
 
 **Retry latest** is available while live for a completed transcript when the latest response is idle and no confirmation is pending. It can incur provider charges and has no tool access. Check actual file or external state before repeating an action. Playback does not automatically resume on reconnect.
 

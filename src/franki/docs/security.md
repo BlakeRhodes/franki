@@ -43,8 +43,10 @@ Franki uses owner-only files for sensitive settings. Anyone controlling that acc
 With [computer access](tools.md) enabled, reading the clock, running sandboxed commands, reading eligible files and creating new files or folders can happen immediately. Replacing a file, moving it away from its current path, sending it to Trash or forgetting a memory needs approval. External tools keep their configured permissions.
 
 1. To test a prompt, ask Franki to replace a test note you created earlier. Listen to the proposed action. In **Debug log**, choose **All sources** or **Confirmations** and resume **Live**. A highlighted `franki.confirm` line shows the pending action and the time left.
-2. Wait until the Echo finishes the prompt. If the action and target are clear, hold the button again, say **“Yes, confirm”**, then release. Franki has to receive, transcribe and validate this second recording within 60 seconds of the prompt finishing.
-3. Say **“Cancel”** to decline. Franki also accepts **“Yes, confirmed”**, including when the transcript puts a period between the two words. A bare “yes”, a question mark or extra words cancel the proposal. Make a new request in a separate recording.
+2. Wait for the Echo to finish speaking. If you want the proposed action, hold the button again, say **“Yes”**, then release. “Yes, please”, “Yep”, “Go ahead”, “Yes, confirm” and “Yes, confirmed” also work.
+3. Say **“No”** or **“Cancel”** to decline. Words like “stop” and “wait” cancel the action even if you also said “yes”. To change the target, cancel and make a fresh request.
+
+Franki checks the whole reply locally. If you ask a question or the reply is unclear, she repeats the proposed action and asks again. A silent tap leaves the request waiting. The original **60 seconds** start when the first prompt finishes and include transcription and validation. A repeated prompt does not restart the clock. Check **Debug log → Confirmations** for the remaining time. Without a pending request, an ordinary “yes” is part of your conversation.
 
 If you are away from the host and the spoken preview is incomplete, cancel. Avoid approving actions based only on a model’s description of what a tool might do. Files and external tool results can contain misleading instructions.
 

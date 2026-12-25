@@ -97,7 +97,7 @@ test('a pending confirmation is distinct from a policy denial and an execution f
 test('the log shows the live prompt, countdown and the redacted confirmation outcome', () => {
   const pending = {
     recording:'atom-000001234567.wav', timestamp:'2026-12-25T11:56:46Z',
-    tool:'computer.write_file', prompt:'Replace the note. Say yes, confirm.',
+    tool:'computer.write_file', prompt:'Replace the note. Say yes to approve, or say cancel.',
     detail:'private preview\n<script>injected</script>', seconds_left:null
   };
   const event = {
@@ -114,6 +114,14 @@ test('the log shows the live prompt, countdown and the redacted confirmation out
   assert.match(ready.at(-1).line, /private preview/);
   assert.equal(context.filterEntries(ready, 'confirmation', 'INFO', '53 seconds').length, 1);
   assert.equal(context.filterEntries(ready, 'security', 'INFO', 'private preview').length, 0);
+  const clarification = context.logEntries([], [
+    {...event, confirmation:'unclear'}, {...event, confirmation:'resumed'}, {...event, confirmation:'no_speech'}
+  ], {...pending, seconds_left:32});
+  const updates = context.filterEntries(clarification, 'confirmation', 'INFO', '');
+  assert.match(updates[0].line, /reply unclear.*same action/);
+  assert.match(updates[1].line, /original countdown continues/);
+  assert.match(updates[2].line, /no speech detected.*still waiting/);
+  assert.match(updates[3].line, /32 seconds left.*Say yes to approve, or say cancel/);
   for (const [confirmation, status, level] of [
     ['cancelled', 'blocked', 'WARN'], ['approved', 'completed', 'INFO'], ['expired', 'blocked', 'WARN'],
     ['changed', 'blocked', 'WARN'], ['playback_failed', 'blocked', 'WARN'], ['approved', 'failed', 'ERROR']

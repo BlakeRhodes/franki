@@ -10,7 +10,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout
 from langchain_core.messages.utils import count_tokens_approximately
 from openai import APIError, AsyncOpenAI
 
-from franki.confirmation import NO_PENDING, CannotConfirm, PromptRequired, affirmative
+from franki.confirmation import NO_PENDING, CannotConfirm, PromptRequired, explicit_confirmation
 from franki.conversation import ROUTER_INSTRUCTIONS, ROUTER_SCHEMA, Conversations
 from franki.destinations import direct_client
 from franki.mcp_tools import LocalReply, MCPRegistry, ToolLimit
@@ -643,7 +643,7 @@ class ResponseWorker:
                     topic, path.name, text, answer, exposure=config.sharing_mask, activity=activity
                 )
             return answer
-        if voice and affirmative(text):
+        if voice and explicit_confirmation(text):
             return NO_PENDING
         if voice and not live:
             # Recovery and UI retries never receive a tool session.
@@ -754,13 +754,8 @@ class ResponseWorker:
                 if result.get("status") == "completed" and self.on_response is not None:
                     try:
                         spoken = result["text"]
-                        if result.get("confirmation") == "requested":
-                            voice = self.confirmations
-                            spoken = (
-                                voice.action.prompt
-                                if voice.valid() and voice.original is timing
-                                else None
-                            )
+                        if result.get("confirmation") in {"requested", "clarify"}:
+                            spoken = self.confirmations.prompt_for(timing)
                         if spoken:
                             self.on_response(path, spoken)
                     except Exception as error:  # noqa: BLE001 - Keep the written response on delivery failure.

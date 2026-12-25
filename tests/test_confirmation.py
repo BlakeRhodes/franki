@@ -7,7 +7,16 @@ from aiohttp import WSMessage, WSMsgType, web
 from test_responses import config_body
 from test_speech import Connection, SilentSynthesizer, drain_queue
 
-from franki.confirmation import CANCELLED, CHANGED, NO_PENDING, PromptRequired, VoiceConfirmations
+from franki.confirmation import (
+    CANCELLED,
+    CHANGED,
+    CLARIFY,
+    NO_PENDING,
+    PromptRequired,
+    Reply,
+    VoiceConfirmations,
+    interpret_reply,
+)
 from franki.conversation import Conversations
 from franki.mcp_tools import MCPRegistry
 from franki.memory import MemoryStore
@@ -57,6 +66,11 @@ def flow(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "text",
     [
+        "Yes",
+        " YES! ",
+        "Yes, please.",
+        "Go ahead.",
+        "Sure, please replace it.",
         "Yes, confirm.",
         "Yes. Confirm.",
         "YES… confirm!",
@@ -87,29 +101,156 @@ async def test_confirmed_overwrite_runs_once_with_frozen_arguments(flow, tmp_pat
 @pytest.mark.parametrize(
     "reply",
     [
-        "yes",
-        "confirm",
-        "confirmed",
-        "Yes. Confirmed?",
+        "No!",
+        "Nope, thanks.",
+        "Wait",
+        "Never mind.",
+        "Franki, stop.",
+        "Yep, but hold on.",
         "Yes, not confirmed.",
         "Yes confirmed but wait",
-        "yesconfirm",
-        "Yes? Confirm.",
         "Yes. Don't confirm.",
+        "Yes, don’t do that.",
         "No, yes confirm",
-        "yes confirm except the other file",
         "Cancel",
-        "What time is it?",
-        "Yes, confirm?",
     ],
 )
-async def test_non_approval_consumes_pending_action(flow, tmp_path, reply):
+async def test_decline_consumes_pending_action(flow, tmp_path, reply):
     voice, registry, record, propose = flow
     target = tmp_path / "keep"
     target.write_text("safe")
     await propose("computer__trash_file", {"path": "keep"})
     assert await voice.execute(registry, record(reply), reply, {}) == CANCELLED
     assert not voice.public() and target.read_text() == "safe"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Yes.",
+        "Yeah",
+        "yep",
+        "Yes, please",
+        "Okay, Franki",
+        "I confirm.",
+        "Please do",
+        "Yeah, sure. Go ahead.",
+        "Yes, yes please.",
+        "go ahead",
+        "Sure! Go ahead and do it.",
+        "I approve that.",
+        "Frankie, please proceed",
+        "OK, go-ahead!",
+        "Um, yes. Thank you.",
+        "Confirm",
+        "Please, go ahead and delete it",
+        "Yeah, trash that.",
+        "Let’s do it.",
+    ],
+)
+def test_natural_approval(text):
+    assert interpret_reply(text, server="computer", tool="trash_file") is Reply.APPROVE
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "yesconfirm",
+        "yes?",
+        "Yes? Confirm.",
+        "Yes. Confirmed?",
+        "yes confirm except the other file",
+        "Yes, but only if it's empty",
+        "Yes, and delete more",
+        "go ahead tomorrow",
+        "Yes, move it",
+        "What if I say yes",
+        "yesterday",
+        "I think so",
+        "Maybe",
+        "Yes no? wait",
+        "What time is it?",
+        "yes 👍",
+        "?",
+        "please",
+        "do",
+        "yes delete the other file",
+        "do it twice",
+    ],
+)
+def test_uncertain_or_modified_requests_never_approve(text):
+    assert interpret_reply(text, server="computer", tool="trash_file") is not Reply.APPROVE
+
+
+async def test_unclear_reply_repeats_same_target_without_resetting_deadline(flow, tmp_path):
+    voice, registry, record, propose = flow
+    now = 10
+    voice.clock = lambda: now
+    target = tmp_path / "Frankie.md"
+    target.write_text("letters")
+    original = await propose("computer__trash_file", {"path": "Frankie.md"})
+    action, timer = voice.action, voice.timer
+    now += 15
+    result = {}
+    timing = record("Yes?")
+    assert await voice.execute(registry, timing, "Yes?", result) == CLARIFY
+    assert result == {"confirmation": "clarify"} and target.exists()
+    assert voice.public()["seconds_left"] is None
+    prompt = voice.prompt_for(timing)
+    assert "Frankie.md" in prompt and "60 seconds" not in prompt
+    assert voice.public()["prompt"] == prompt
+    voice.playback(original, action.prompt, True)  # stale acknowledgement
+    assert voice.public()["seconds_left"] is None
+    now += 10
+    voice.playback(timing, prompt, True)
+    assert voice.public()["seconds_left"] == 35
+    assert voice.action is action and voice.timer is timer
+    assert voice.original is original
+    events = voice.settings.audit.recent()
+    assert [e["confirmation"] for e in events[:2]] == ["resumed", "unclear"]
+    assert "Frankie.md" not in str(events)
+    text = "Yes, please delete it."
+    assert "trash" in await voice.execute(registry, record(text), text, {})
+    assert not target.exists() and voice.action is None
+    (saved,) = (tmp_path / ".franki-trash").iterdir()
+    assert (saved / "file").read_text() == "letters"
+
+
+@pytest.mark.parametrize("case", ["changed", "expired", "failed", "early", "different_device"])
+async def test_clarification_cannot_bypass_live_checks(flow, tmp_path, case):
+    voice, registry, record, propose = flow
+    now = 100
+    voice.clock = lambda: now
+    target = tmp_path / "keep"
+    target.write_text("safe")
+    await propose("computer__trash_file", {"path": "keep"})
+    timing = record("Maybe")
+    assert await voice.execute(registry, timing, "Maybe", {}) == CLARIFY
+    if case != "early":
+        voice.playback(timing, voice.prompt_for(timing), case != "failed")
+    if case == "changed":
+        target.write_text("changed data")
+    if case == "expired":
+        now += 60
+    final = record("Yes", object()) if case == "different_device" else record("Yes")
+    expected = CHANGED if case == "changed" else CANCELLED
+    assert await voice.execute(registry, final, "Yes", {}) == expected
+    assert target.exists() and not voice.valid()
+
+
+async def test_silent_tap_keeps_original_request_without_authorization(flow, tmp_path):
+    voice, registry, record, propose = flow
+    target = tmp_path / "keep"
+    target.write_text("safe")
+    await propose("computer__trash_file", {"path": "keep"})
+    deadline = voice.deadline
+    voice.begin(voice.session)
+    timing = TurnTiming(tmp_path / "silent.wav", "capture_end_received")
+    voice.captured(timing)
+    voice.transcribed(timing, {"status": "no_speech"})
+    assert voice.valid() and voice.deadline == deadline and target.exists()
+    assert await voice.execute(registry, record("Cancel"), "Cancel", {}) == CANCELLED
+    assert target.exists() and not voice.valid()
 
 
 @pytest.mark.parametrize(
@@ -231,7 +372,7 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
     responses = ResponseWorker(
         data, settings, client, on_response=speech.enqueue, conversations=Conversations(memory)
     )
-    texts = iter(["Replace my note", "Yes. Confirmed.", "Yes. Confirmed."])
+    texts = iter(["Replace my note", "What did you say?", "Yes", "Yes. Confirmed."])
     transcriber = SimpleNamespace(
         transcribe=lambda path: {"status": "completed", "text": next(texts)}
     )
@@ -251,7 +392,7 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
                 return WSMessage(WSMsgType.TEXT, json.dumps({"type": kind, **values}), "")
 
             yield event("hello", protocol=2, playback=True)
-            for i in range(3):
+            for i in range(4):
                 yield event("start", sample_rate=RATE)
                 yield WSMessage(WSMsgType.BINARY, bytes(3200), "")
                 yield event("end")
@@ -260,7 +401,8 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
                 path = receiver.recordings / receiver.last_recording
                 if not i:
                     assert note.read_text() == "original"
-                    assert "yes, confirm" in synth.calls[-1]
+                    assert "Say yes to approve, or say cancel." in synth.calls[-1]
+                    assert "60 seconds" in synth.calls[-1]
                     assert "replacement" not in responses.sidecar(path).read_text()
                     assert receiver.confirmations.public()["seconds_left"] is not None
                     retry = TurnTiming(path, "response_enqueued")
@@ -274,6 +416,12 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
                         current.reset(token)
                     assert note.read_text() == "original"
                 elif i == 1:
+                    assert note.read_text() == "original"
+                    assert "I wasn't sure" in synth.calls[-1] and "note.txt" in synth.calls[-1]
+                    assert "60 seconds" not in synth.calls[-1]
+                    assert "note.txt" not in responses.sidecar(path).read_text()
+                    assert receiver.confirmations.public()["seconds_left"] is not None
+                elif i == 2:
                     assert note.read_text() == "replacement"
                     assert "saved" in synth.calls[-1]
                 else:
@@ -294,6 +442,29 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
         for worker in workers:
             await worker.close()
         memory.close()
+
+
+@pytest.mark.parametrize("text", ["Yes", "Okay.", "Go ahead", "Sure, thanks."])
+async def test_ordinary_answers_without_a_pending_prompt_go_to_the_conversation(flow, text):
+    voice, registry, record, _ = flow
+    store = MemoryStore(registry.database)
+    client = SimpleNamespace(
+        choose_topic=AsyncMock(return_value={"topic_id": None, "title": "Conversation"}),
+        generate=AsyncMock(return_value="Continuing the conversation."),
+    )
+    worker = ResponseWorker(
+        voice.settings.directory, voice.settings, client, conversations=Conversations(store)
+    )
+    worker.confirmations = voice
+    timing = record(text)
+    token = current.set(timing)
+    try:
+        answer = await worker.answer(text, voice.settings.response, timing.recording, {})
+        assert answer == "Continuing the conversation."
+        client.generate.assert_awaited_once()
+    finally:
+        current.reset(token)
+        store.close()
 
 
 async def test_changed_move_target_and_changed_session(flow, tmp_path):

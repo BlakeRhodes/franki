@@ -3,8 +3,10 @@
 import asyncio
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from time import monotonic
 
@@ -13,15 +15,104 @@ from franki.memory import MemoryStore
 from franki.policy import Decision
 
 WINDOW = 60
+REPLY_GUIDANCE = "Say yes to approve, or say cancel."
+CLARIFY = "I wasn't sure. " + REPLY_GUIDANCE
 CANCELLED = "Cancelled. I didn't run the pending action."
 CHANGED = "The target or permissions changed. Please ask again."
 NO_PENDING = "There's no current request to confirm."
 
 
-def affirmative(text):
-    # Whisper can hear "Yes, confirm" as "Yes. Confirmed." Keep both words
-    # mandatory and reject questions, negations and additional instructions.
-    return bool(re.fullmatch(r"yes[\s,.!…:;–—-]+confirm(?:ed)?[.!…]*", text.strip(), re.IGNORECASE))
+class Reply(StrEnum):
+    APPROVE = "approve"
+    DECLINE = "decline"
+    UNCLEAR = "unclear"
+
+
+def normalize_reply(text):
+    # Whisper inserts pauses and sentence breaks. Preserve questions and
+    # unexpected characters so they cannot disappear into an approval.
+    text = unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
+    return re.sub(r"[\s,.!…:;–—-]+", " ", text).strip()
+
+
+def explicit_confirmation(text):
+    # Only the original two-word commands are reserved outside a live prompt.
+    return normalize_reply(text) in {"yes confirm", "yes confirmed"}
+
+
+_STOP_WORDS = {
+    "no",
+    "nope",
+    "nah",
+    "not",
+    "never",
+    "nevermind",
+    "don't",
+    "dont",
+    "cancel",
+    "stop",
+    "wait",
+    "hold",
+    "abort",
+    "decline",
+    "reject",
+    "pause",
+}
+_ASSENT = {"yes", "yeah", "yep", "yup", "okay", "ok", "sure", "absolutely", "affirmative"}
+_COURTESY = {"please", "franki", "frankie"}
+_TARGET_VERBS = {
+    ("computer", "trash_file"): {"trash", "delete", "remove"},
+    ("computer", "write_file"): {"replace", "overwrite", "write", "save"},
+    ("computer", "move_file"): {"move", "rename"},
+    ("memory", "forget_memory"): {"forget"},
+}
+
+
+def interpret_reply(text: str, *, server=None, tool=None) -> Reply:
+    """Understand short spoken replies locally. Never guess at a destructive action."""
+    phrase = normalize_reply(text)
+    if _STOP_WORDS.intersection(re.findall(r"[a-z']+", phrase)):
+        return Reply.DECLINE
+    if not re.fullmatch(r"[a-z' ]+", phrase):
+        return Reply.UNCLEAR
+
+    # Parse the entire reply, allowing a greeting, an assent, an instruction
+    # and polite modifiers in combination. Unconsumed words require clarification.
+    words = phrase.split()
+    polite = "please" in words
+    if words[-2:] == ["thank", "you"]:
+        words = words[:-2]
+    while words and words[-1] in _COURTESY | {"thanks"}:
+        words.pop()
+    while words and words[0] in _COURTESY | {"um", "uh"}:
+        words.pop(0)
+    assent = False
+    while words and words[0] in _ASSENT:
+        assent = True
+        words.pop(0)
+    if words[:1] == ["please"]:
+        words.pop(0)
+    if assent and not words:
+        return Reply.APPROVE
+    if words == ["do"] and (polite or assent):
+        return Reply.APPROVE
+    if words[:3] == ["go", "ahead", "and"]:
+        words = words[3:]
+    # "Yes, delete it" can approve trashing a file, never a different
+    # operation. A named target or new argument always requires clarification.
+    if (
+        len(words) == 2
+        and words[1] in {"it", "that"}
+        and words[0] in _TARGET_VERBS.get((server, tool), ())
+    ):
+        return Reply.APPROVE
+    if re.fullmatch(
+        r"(?:let's )?do (?:it|that|so)|proceed|confirm|approve|confirmed"
+        r"|go ahead|go for it|sounds good|i (?:confirm|approve)(?: (?:it|that))?",
+        " ".join(words),
+    ):
+        return Reply.APPROVE
+    return Reply.UNCLEAR
 
 
 class PromptRequired(Exception):
@@ -109,7 +200,11 @@ class Action:
     arguments: str
     schema: str
     state: object
-    prompt: str
+    summary: str
+
+    @property
+    def prompt(self):
+        return f"{self.summary}. After I finish, you have {WINDOW} seconds. {REPLY_GUIDANCE}"
 
 
 class VoiceConfirmations:
@@ -139,7 +234,7 @@ class VoiceConfirmations:
             self.timer.cancel()
         self.timer = None
         self.session = self.live = self.original = self.action = self.deadline = None
-        self.phase_started = None
+        self.phase_started = self.prompt_timing = None
         self.config = self.text = None
         self.reply = False
 
@@ -147,6 +242,7 @@ class VoiceConfirmations:
         pending = (
             self.valid()
             and self.deadline is not None
+            and self.prompt_timing is None
             and not self.reply
             and self.session is session
         )
@@ -164,6 +260,11 @@ class VoiceConfirmations:
         if timing is self.live:
             if result.get("status") == "completed" and result.get("text"):
                 self.text = result["text"]
+            elif result.get("status") == "no_speech" and self.reply and self.valid():
+                # A silent button tap neither approves nor consumes the request.
+                self.reply = False
+                self.live = self.text = None
+                self.audit(self.action, "no_speech", "awaiting_reply")
             else:
                 self.reset()
 
@@ -195,23 +296,36 @@ class VoiceConfirmations:
             "recording": self.original.recording.name,
             "timestamp": self.phase_started,
             "tool": f"{self.action.server}.{self.action.tool}",
-            "prompt": self.action.prompt,
+            "prompt": self.prompt_for(self.prompt_timing)
+            or f"{self.action.summary}. {REPLY_GUIDANCE}",
             "detail": detail,
             "seconds_left": None
-            if self.deadline is None
+            if self.prompt_timing is not None
             else max(0, int(self.deadline - self.clock())),
         }
 
+    def prompt_for(self, timing):
+        if timing is None or timing is not self.prompt_timing or not self.valid():
+            return None
+        if timing is self.original:
+            return self.action.prompt
+        return f"I wasn't sure. {self.action.summary}. {REPLY_GUIDANCE}"
+
     def playback(self, timing, text, played):
-        if timing is not self.original or not self.valid() or self.deadline is not None:
+        expected = self.prompt_for(timing)
+        if expected is None:
             return
-        if not played or text != self.action.prompt:
+        if not played or text != expected:
             self.reset("playback_failed")
             return
-        self.deadline = self.clock() + WINDOW
+        self.prompt_timing = None
+        if self.deadline is None:
+            self.deadline = self.clock() + WINDOW
+            self.timer = asyncio.get_running_loop().call_later(WINDOW, self.reset, "expired")
         self.phase_started = datetime.now(UTC).isoformat()
-        self.audit(self.action, "waiting", "awaiting_reply")
-        self.timer = asyncio.get_running_loop().call_later(WINDOW, self.reset, "expired")
+        self.audit(
+            self.action, "waiting" if timing is self.original else "resumed", "awaiting_reply"
+        )
 
     async def propose(self, box, alias, args, timing, text):
         if not self.fresh(timing, text) or self.action or self.reply:
@@ -230,13 +344,10 @@ class VoiceConfirmations:
             raise CannotConfirm
         if len(summary) > 360:
             summary = f"{summary[:180]}. The full action is longer. Review it in the local interface first"
-        prompt = (
-            f"{summary}. To proceed, say yes, confirm within sixty seconds. Otherwise say cancel."
-        )
-        self.original = timing
+        self.original = self.prompt_timing = timing
         self.phase_started = datetime.now(UTC).isoformat()
         self.action = Action(
-            alias, server, tool, json.dumps(args), box.schemas[alias], state, prompt
+            alias, server, tool, json.dumps(args), box.schemas[alias], state, summary
         )
         self.audit(self.action, "requested", "awaiting_playback")
         raise PromptRequired
@@ -244,26 +355,33 @@ class VoiceConfirmations:
     async def execute(self, registry, timing, text, result, *, activity=None):
         # Claim the sole action synchronously. No provider participates in approval.
         action = self.action
-        approved = (
+        live_reply = (
             self.valid()
             and self.reply
             and self.deadline is not None
+            and self.prompt_timing is None
             and timing is not self.original
             and self.fresh(timing, text)
-            and affirmative(text)
         )
-        self.action = None
-        if not approved:
-            if action:
-                self.audit(
-                    action,
-                    "expired"
-                    if self.deadline is not None and self.clock() >= self.deadline
-                    else "cancelled",
-                    "blocked",
-                )
+        reply = (
+            interpret_reply(text, server=action.server, tool=action.tool)
+            if live_reply
+            else Reply.DECLINE
+        )
+        if reply is Reply.UNCLEAR:
+            # Consume this recording, not the frozen proposal. Wait for a new
+            # playback acknowledgement without extending the original deadline.
+            self.reply = False
+            self.live = self.text = None
+            self.prompt_timing = timing
+            self.phase_started = datetime.now(UTC).isoformat()
+            self.audit(action, "unclear", "awaiting_playback")
+            result["confirmation"] = "clarify"
+            return CLARIFY
+        if reply is Reply.DECLINE:
             self.reset()
             return CANCELLED
+        self.action = None
         dispatched = False
         try:
             async with registry.open() as box:

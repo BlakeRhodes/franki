@@ -82,6 +82,9 @@ function confirmationOutcome(event) {
   return ({
     requested:'confirmation requested · waiting for playback',
     waiting:'prompt finished · approval window opened',
+    unclear:'reply unclear · asking again about the same action',
+    resumed:'prompt repeated · original countdown continues',
+    no_speech:'no speech detected · still waiting for a reply',
     cancelled:'cancelled · nothing ran',
     expired:'expired · nothing ran',
     changed:'target or permissions changed · nothing ran',
@@ -171,7 +174,7 @@ function logEntries(records, events, pending = null, notices = []) {
     }
   }
   for (const event of events) {
-    const level = event.decision === 'deny' || ['expired','cancelled','changed','playback_failed'].includes(event.confirmation) ? 'WARN'
+    const level = event.decision === 'deny' || ['expired','cancelled','changed','playback_failed','unclear','no_speech'].includes(event.confirmation) ? 'WARN'
       : ['failed','interrupted','full','result_too_large'].includes(event.status) ? 'ERROR' : 'INFO';
     if (event.confirmation) {
       const target = event.target ? '  target=' + event.target : '';
