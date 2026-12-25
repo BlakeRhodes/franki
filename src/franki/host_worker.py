@@ -1,65 +1,60 @@
-"""One-request Linux computer service. Runs with the system Python and stdlib only."""
+"""Run one shell command in a limited Linux user service."""
 
 import asyncio
-import ctypes
-import itertools
 import json
 import os
-import platform
 import pwd
 import shlex
-import shutil
 import signal
 import stat
 import sys
 import tempfile
-import uuid
 from contextlib import ExitStack, contextmanager
-from datetime import datetime
+from dataclasses import dataclass
 from pathlib import Path
 
+import tree_sitter_bash
+from tree_sitter import Language, Parser, Query, QueryCursor
+
 OUTPUT_LIMIT = 32_768
-FILE_LIMIT = 1_048_576
 APP = Path(__file__).resolve().parents[2]
 DIRECTORY = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
-CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-TOOLS = {
-    "get_system_info",
-    "get_system_status",
-    "list_directory",
-    "search_files",
-    "read_file",
-    "write_file",
-    "move_file",
-    "trash_file",
-    "run_command",
-}
-REMOVES_PATH = {"move_file", "trash_file"}
-
-
-def needs_approval(name, arguments):
-    """Only these operations can replace or remove an existing host entry."""
-    return name in REMOVES_PATH or (name == "write_file" and "expected_content" in arguments)
-
-
-def validate_command(command, timeout=30):
-    if not isinstance(command, str) or not command.strip() or "\0" in command:
-        raise ValueError("Use a nonempty command.")
-    if type(timeout) is not int or not 1 <= timeout <= 120:
-        raise ValueError("Use a timeout from 1 to 120 seconds.")
-    # Keep the privilege request guard. Filesystem isolation is enforced by
-    # the sandbox and exclusive publication, independent of shell syntax.
-    if any(Path(word).name in {"sudo", "su", "pkexec", "doas"} for word in shlex.split(command)):
-        raise ValueError("Privilege escalation is unavailable.")
-
-
-def host_clock():
-    now = datetime.now().astimezone()
-    return {
-        "local_datetime": now.isoformat(timespec="seconds"),
-        "day_of_week": now.strftime("%A"),
-        "timezone": now.tzname(),
-    }
+TOOLS = {"run_command"}
+BASH = Language(tree_sitter_bash.language())
+ACTIONS = Query(
+    BASH,
+    "(command) @command (file_redirect) @redirect "
+    "[(variable_assignment) (function_definition) (process_substitution)] @dynamic",
+)
+# Only grant automatic creation in the real directory to commands whose writes
+# are visible in the syntax tree. Other programs can still run read-only.
+OUTPUT_ONLY = frozenset(
+    [
+        "cat",
+        "cut",
+        "date",
+        "df",
+        "echo",
+        "exit",
+        "false",
+        "free",
+        "grep",
+        "head",
+        "ls",
+        "printf",
+        "pwd",
+        "sleep",
+        "tail",
+        "tr",
+        "true",
+        "test",
+        "uname",
+        "uptime",
+        "wait",
+        "wc",
+        "whoami",
+    ]
+)
 
 
 def sensitive(name):
@@ -122,14 +117,6 @@ def opened(parent, name, flags):
         os.close(fd)
 
 
-def rename_new(src, name, dst, destination):
-    # Linux RENAME_NOREPLACE also rejects a destination created after confirmation.
-    rename = ctypes.CDLL(None, use_errno=True).renameat2
-    if rename(src, os.fsencode(name), dst, os.fsencode(destination), 1):
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error))
-
-
 class Workspace:
     def __init__(self, directory=None, data_dir=None):
         self.directory = (directory or Path.home()).resolve()
@@ -174,333 +161,199 @@ class Workspace:
                 current = stack.enter_context(opened(current, name, DIRECTORY))
             yield current
 
-    def metadata(self, path):
-        with self.folder(path.parent) as parent:
+    def plan(self, command, working_directory=".", timeout=30):
+        if not isinstance(command, str) or not command.strip() or "\0" in command:
+            raise ValueError("Use a nonempty command.")
+        if type(timeout) is not int or not 1 <= timeout <= 120:
+            raise ValueError("Use a timeout from 1 to 120 seconds.")
+        folder = self.path(working_directory)
+        with self.folder(folder) as parent:
+            state = {"directory": directory_id(parent), "targets": {}}
+        operation, outputs, simple_delete = write_targets(command)
+        for value in outputs:
+            path = self.path(value if value.startswith("~/") else str(folder / value))
+            # Scope changes to the selected directory. The shell, not this
+            # policy, resolves arguments and performs the actual operation.
+            if path == folder or not path.is_relative_to(folder):
+                raise PermissionError("Choose the target's parent as working_directory.")
+            if path.parent != folder and (folder / path.relative_to(folder).parts[0]).exists():
+                raise PermissionError("Choose the target's parent as working_directory.")
             try:
-                with opened(parent, path.name, os.O_PATH) as fd:
-                    return regular(os.fstat(fd))
+                with self.folder(path.parent) as parent, opened(parent, path.name, os.O_PATH) as fd:
+                    info = regular(os.fstat(fd))
+                    state["targets"][str(path)] = list(fingerprint(info))
             except FileNotFoundError:
-                return None
+                state["targets"][str(path)] = None
+        return ShellCommand(command, folder, timeout, operation, state, simple_delete)
 
-    def file_state(self, target, destination=None):
-        info = self.metadata(target)
-        state = {"file": list(fingerprint(info)) if info else None}
-        if destination is not None:
-            with self.folder(destination.parent) as parent:
-                state["parent"] = directory_id(parent)
-        return state
 
-    @contextmanager
-    def command_inputs(self, folder):
-        # Pin every eligible input, including files a glob might select.
-        with self.folder(folder) as parent, ExitStack() as stack, os.scandir(parent) as items:
-            inputs = {}
-            state = {}
-            for item in items:
-                if not item.is_file(follow_symlinks=False):
+@dataclass(frozen=True)
+class ShellCommand:
+    command: str
+    folder: Path
+    timeout: int
+    operation: str
+    state: dict
+    simple_delete: bool
+
+    @property
+    def destructive(self):
+        return self.operation in {"delete", "move", "change"} or any(self.state["targets"].values())
+
+    def approval(self):
+        return {
+            "command": self.command,
+            "working_directory": str(self.folder),
+            "timeout": self.timeout,
+            "operation": self.operation,
+            **self.state,
+        }
+
+
+def shell_word(node):
+    """Unquote one word without evaluating shell code."""
+    if node is None:
+        raise ValueError("Missing shell word.")
+    words = shlex.split(node.text.decode())
+    if len(words) != 1:
+        raise ValueError("Use a literal path for file changes.")
+    return words[0]
+
+
+def write_path(node):
+    value = shell_word(node)
+    if node.type == "raw_string":
+        return "./" + value if value.startswith("~/") else value
+    if node.type == "string" and value.startswith("~/"):
+        return "./" + value
+    if value.startswith(("$HOME/", "${HOME}/")):
+        value = "~/" + value.split("/", 1)[1]
+    if "$" in value or "`" in value or (node.type != "string" and any(c in value for c in "*?[{}")):
+        raise ValueError("Use a literal path for file changes.")
+    return value
+
+
+def operands(arguments):
+    options = True
+    for arg in arguments:
+        if options and arg.text == b"--":
+            options = False
+        elif not options or not arg.text.startswith(b"-"):
+            yield arg
+
+
+def write_targets(command):
+    """Inspect commands and redirects for approval. Bash executes the original source."""
+    root = Parser(BASH).parse(command.encode()).root_node
+    if root.has_error:
+        raise ValueError("Invalid Bash syntax.")
+    captures = QueryCursor(ACTIONS).captures(root)
+    targets = []
+    operations = set()
+    dynamic = bool(captures.get("dynamic"))
+    simple_delete = False
+    for redirect in captures.get("redirect", ()):
+        if any(child.type in {">", ">>", ">|", "&>", "&>>"} for child in redirect.children):
+            targets.append(redirect.child_by_field_name("destination"))
+    commands = captures.get("command", ())
+    for node in commands:
+        executable = shell_word(node.child_by_field_name("name"))
+        name = Path(executable).name
+        if executable not in {name, f"/bin/{name}", f"/usr/bin/{name}"}:
+            dynamic = True
+        if name in {"sudo", "su", "pkexec", "doas"}:
+            raise PermissionError("Privilege escalation is unavailable.")
+        args = node.children_by_field_name("argument")
+        if name in {"rm", "unlink", "mv"}:
+            operations.add("move" if name == "mv" else "delete")
+            targets.extend(operands(args))
+            simple_delete = len(commands) == 1 and root.named_children == [node] and name != "mv"
+        elif name in {"mkdir", "touch", "tee"}:
+            targets.extend(operands(args))
+        elif name in {"cp", "install", "truncate"} or (
+            name == "sed" and any(a.text.startswith((b"-i", b"--in-place")) for a in args)
+        ):
+            targets.extend(list(operands(args))[-1:])
+        elif name in {"chmod", "chown", "chgrp"}:
+            operations.add("change")
+            targets.extend(list(operands(args))[1:])
+        elif name not in OUTPUT_ONLY:
+            dynamic = True
+    outputs = [write_path(t) for t in targets]
+    outputs = [v for v in outputs if v not in {"/dev/null", "/dev/stdout", "/dev/stderr"}]
+    if outputs and dynamic:
+        raise PermissionError("Separate shell scripts from commands that change files.")
+    operation = (
+        "change" if len(operations) > 1 else next(iter(operations), "write" if targets else "run")
+    )
+    return operation, outputs, simple_delete
+
+
+@contextmanager
+def command_mounts(workspace, plan, tmp):
+    """Bind the actual directory. Only approved existing targets can be changed."""
+    blocked_file = tmp / "blocked"
+    blocked_file.touch(mode=0)
+    blocked_dir = tmp / "restricted"
+    blocked_dir.mkdir(mode=0)
+    targets = plan.state["targets"]
+    with workspace.folder(plan.folder) as parent, ExitStack() as stack:
+        if directory_id(parent) != plan.state["directory"]:
+            raise ValueError("Working directory changed.")
+        mounts = ["--bind-fd" if targets else "--ro-bind-fd", str(parent), str(plan.folder)]
+        fds = [parent]
+        with os.scandir(parent) as items:
+            for entry in items:
+                path = plan.folder / entry.name
+                if entry.is_symlink():
+                    # Never mount over a symlink. It can resolve only inside this namespace.
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    mounts.extend(["--ro-bind", str(blocked_dir), str(path)])
                     continue
                 try:
-                    self.path(str(folder / item.name))
-                    fd = stack.enter_context(opened(parent, item.name, os.O_PATH))
+                    workspace.path(str(path))
+                    fd = stack.enter_context(opened(parent, entry.name, os.O_PATH))
                     info = regular(os.fstat(fd))
                 except (OSError, ValueError):
+                    mounts.extend(["--ro-bind", str(blocked_file), str(path)])
                     continue
-                if len(inputs) >= 256:
-                    raise ValueError(
-                        "Select a smaller working folder with at most 256 input files."
-                    )
-                inputs[item.name] = fd
-                state[item.name] = list(fingerprint(info))
-            info = os.fstat(parent)
-            yield parent, inputs, [str(folder), info.st_dev, info.st_ino, state]
+                if str(path) in targets:
+                    if targets[str(path)] != list(fingerprint(info)):
+                        raise ValueError("File changed since approval.")
+                elif targets:
+                    mounts.extend(["--ro-bind-fd", str(fd), str(path)])
+                    fds.append(fd)
+        yield mounts, fds
 
 
-class HostComputer(Workspace):
-    approved_state = None
-
-    def check_state(self, info):
-        if (
-            self.approved_state is not None
-            and list(fingerprint(info)) != self.approved_state["file"]
-        ):
-            raise ValueError("File changed since approval.")
-
-    def check_destination(self, parent):
-        if self.approved_state is not None and self.approved_state["parent"] != directory_id(
-            parent
-        ):
-            raise ValueError("Destination changed since approval.")
-
-    def get_system_info(self) -> dict:
-        return {
-            **host_clock(),
-            "hostname": platform.node(),
-            "system": platform.system(),
-            "release": platform.release(),
-            "user": pwd.getpwuid(os.getuid()).pw_name,
-            "home": str(self.directory),
-            "working_directory": str(self.directory),
-            "shell": "/bin/bash",
-        }
-
-    def get_system_status(self) -> dict:
-        disk = shutil.disk_usage(self.directory)
-        memory = {}
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            key, _, value = line.partition(":")
-            if key in {"MemTotal", "MemAvailable"}:
-                memory[key] = int(value.split()[0]) * 1024
-        return {
-            **host_clock(),
-            "home_disk_free_bytes": disk.free,
-            "home_disk_total_bytes": disk.total,
-            "memory_available_bytes": memory["MemAvailable"],
-            "memory_total_bytes": memory["MemTotal"],
-            "uptime_seconds": int(float(Path("/proc/uptime").read_text().split()[0])),
-            "cpu_count": os.cpu_count(),
-            "load_average_1_5_15_minutes": os.getloadavg(),
-        }
-
-    def list_directory(
-        self,
-        path: str = ".",
-        offset: int = 0,
-        limit: int = 100,
-        *,
-        hidden_only: bool = False,
-        directories_only: bool = False,
-    ) -> dict:
-        if offset < 0 or not 1 <= limit <= 500:
-            raise ValueError("Use a nonnegative offset and a limit from 1 to 500.")
-        directory = self.path(path)
-        with self.folder(directory) as fd, os.scandir(fd) as iterator:
-            matches = (
-                entry
-                for entry in iterator
-                if (
-                    not hidden_only
-                    or entry.name.startswith((".", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"))
-                )
-                and (not directories_only or entry.is_dir(follow_symlinks=False))
-            )
-            entries = [
-                {
-                    "name": item.name,
-                    "is_directory": item.is_dir(follow_symlinks=False),
-                    "is_symlink": item.is_symlink(),
-                }
-                for item in itertools.islice(matches, offset, offset + limit + 1)
-            ]
-        more = len(entries) > limit
-        return {
-            "path": str(directory),
-            "entries": entries[:limit],
-            "next_offset": offset + limit if more else None,
-        }
-
-    def search_files(self, query, path=".", limit=50):
-        if not query.strip() or not 1 <= limit <= 100:
-            raise ValueError("Supply a name and a limit from 1 to 100.")
-        pending = [self.path(path)]
-        results = []
-        scanned = 0
-        incomplete = False
-        while pending:
-            folder = pending.pop()
+async def run_command(workspace, args, approved_state=None):
+    plan = workspace.plan(**args)
+    if plan.destructive or approved_state is not None:
+        if approved_state is None:
+            raise PermissionError("Missing approval state.")
+        if approved_state != plan.approval():
+            raise ValueError("Command or target changed since approval.")
+    with (
+        tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", "/dev/shm")) as runtime,
+        command_mounts(workspace, plan, Path(runtime)) as (mounts, fds),
+    ):
+        result = await sandbox(
+            plan.command, plan.timeout, plan.folder, workspace.directory, Path(runtime), mounts, fds
+        )
+    if result["exit_code"] == 0 and not result["timed_out"]:
+        for path, before in plan.state["targets"].items():
             try:
-                with self.folder(folder) as fd, os.scandir(fd) as items:
-                    for entry in items:
-                        scanned += 1
-                        if scanned > 10000 or len(results) == limit:
-                            return {"paths": results, "truncated": True}
-                        try:
-                            child = self.path(str(folder / entry.name))
-                            if entry.is_dir(follow_symlinks=False):
-                                pending.append(child)
-                            elif query.casefold() in entry.name.casefold() and self.metadata(child):
-                                results.append(str(child))
-                        except (OSError, ValueError):
-                            continue
-            except OSError:
-                incomplete = True
-        return {"paths": results, "truncated": incomplete}
-
-    @contextmanager
-    def source(self, parent, name):
-        # Check a pinned O_PATH descriptor before opening any device or FIFO for I/O.
-        with opened(parent, name, os.O_PATH) as fd:
-            info = regular(os.fstat(fd))
-            self.check_state(info)
-            with open(f"/proc/self/fd/{fd}", "rb") as stream:
-                yield stream, info
-                if fingerprint(os.fstat(fd)) != fingerprint(info):
-                    raise ValueError("File changed while reading.")
-
-    def read_file(self, path: str, offset: int = 0, max_bytes: int = OUTPUT_LIMIT) -> dict:
-        if offset < 0 or not 1 <= max_bytes <= FILE_LIMIT:
-            raise ValueError("Use a nonnegative byte offset and at most 1048576 bytes.")
-        target = self.path(path)
-        with self.folder(target.parent) as parent, self.source(parent, target.name) as (stream, _):
-            stream.seek(offset)
-            data = stream.read(max_bytes + 1)
-        more = len(data) > max_bytes
-        data = data[:max_bytes]
-        try:
-            content = data.decode("utf-8")
-            valid_utf8 = True
-        except UnicodeDecodeError:
-            content, valid_utf8 = data.decode("utf-8", errors="replace"), False
-        return {
-            "path": str(target),
-            "content": content,
-            "valid_utf8": valid_utf8,
-            "offset": offset,
-            "next_offset": offset + len(data) if more else None,
-        }
-
-    def write_file(self, path: str, content: str, expected_content: str | None = None) -> dict:
-        target = self.path(path)
-        data = content.encode("utf-8")
-        if len(data) > FILE_LIMIT:
-            raise ValueError("Write at most 1048576 UTF-8 bytes at a time.")
-        with self.folder(target.parent) as parent:
-            self.check_destination(parent)
-            if expected_content is not None:
-                with self.source(parent, target.name) as (stream, info):
-                    previous = stream.read(FILE_LIMIT + 1)
-                    if len(previous) > FILE_LIMIT:
-                        raise ValueError("Cannot replace files over 1048576 bytes.")
-                    try:
-                        text = previous.decode("utf-8")
-                    except UnicodeDecodeError:
-                        raise ValueError(
-                            "Cannot replace a file that is not valid UTF-8 text."
-                        ) from None
-                    if text != expected_content:
-                        raise ValueError("File changed. Read it again before replacing it.")
-            temporary = ".franki-" + uuid.uuid4().hex
-            fd = os.open(temporary, CREATE, 0o600, dir_fd=parent)
-            try:
-                with os.fdopen(fd, "wb") as stream:
-                    stream.write(data)
-                    stream.flush()
-                    if expected_content is not None:
-                        os.fchmod(fd, info.st_mode & 0o777)
-                if expected_content is None:
-                    rename_new(parent, temporary, parent, target.name)
-                else:
-                    current = os.stat(target.name, dir_fd=parent, follow_symlinks=False)
-                    if fingerprint(current) != fingerprint(info):
-                        raise ValueError("File changed while saving.")
-                    os.replace(temporary, target.name, src_dir_fd=parent, dst_dir_fd=parent)
-            finally:
-                try:
-                    os.unlink(temporary, dir_fd=parent)
-                except FileNotFoundError:
-                    pass
-        return {"written": True, "path": str(target), "bytes_written": len(data)}
-
-    def relocate(self, target, dst, name):
-        with self.folder(target.parent) as parent, opened(parent, target.name, os.O_PATH) as fd:
-            info = regular(os.fstat(fd))
-            self.check_state(info)
-            rename_new(parent, target.name, dst, name)
-            moved = os.stat(name, dir_fd=dst, follow_symlinks=False)
-            if not os.path.samestat(info, moved):
-                rename_new(dst, name, parent, target.name)
-                raise ValueError("File changed while moving.")
-
-    def move_file(self, path, destination):
-        target, new = self.path(path), self.path(destination)
-        with self.folder(new.parent) as dst:
-            self.check_destination(dst)
-            self.relocate(target, dst, new.name)
-        return {"moved": True, "path": str(new)}
-
-    def trash_file(self, path):
-        target = self.path(path)
-        root = self.root(target)
-        key = uuid.uuid4().hex
-        with self.folder(root) as parent:
-            try:
-                os.mkdir(".franki-trash", 0o700, dir_fd=parent)
-            except FileExistsError:
-                pass
-            with opened(parent, ".franki-trash", DIRECTORY) as trash:
-                info = os.fstat(trash)
-                if info.st_uid != os.getuid() or info.st_mode & 0o077:
-                    raise PermissionError("Trash must be private.")
-                os.mkdir(key, 0o700, dir_fd=trash)
-                with opened(trash, key, DIRECTORY) as dst:
-                    with os.fdopen(os.open("original", CREATE, 0o600, dir_fd=dst), "wb") as stream:
-                        stream.write(os.fsencode(target))
-                    self.relocate(target, dst, "file")
-        return {"trashed": True, "recovery_directory": str(root / ".franki-trash" / key)}
-
-    async def run_command(
-        self, command: str, working_directory: str = ".", timeout: int = 30
-    ) -> dict:
-        validate_command(command, timeout)
-        folder = self.path(working_directory)
-        with (
-            self.command_inputs(folder) as (parent, inputs, state),
-            tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", "/dev/shm")) as tmp,
-        ):
-            if self.approved_state is not None and self.approved_state != state:
-                raise ValueError("Working directory or inputs changed since approval.")
-            stage = Path(tmp) / "work"
-            stage.mkdir(mode=0o700)
-            mounts = ["--bind", str(stage), str(folder)]
-            for name, fd in inputs.items():
-                mounts.extend(["--ro-bind-fd", str(fd), str(folder / name)])
-            result = await sandbox(
-                command, timeout, folder, self.directory, Path(tmp), mounts, inputs
-            )
-            result["created"] = []
-            if not result["timed_out"] and result["exit_code"] == 0:
-                result["created"] = self.publish(stage, inputs, folder, parent)
-            return result
-
-    def publish(self, stage, inputs, folder, parent):
-        # No sandbox processes survive the PID namespace. Validate the entire output
-        # tree before copying, and never follow links or overwrite a host entry.
-        outputs = []
-        total = 0
-        for path in stage.rglob("*"):
-            relative = path.relative_to(stage)
-            if str(relative) in inputs:
-                continue
-            self.path(str(folder / relative))
-            info = path.lstat()
-            if not stat.S_ISDIR(info.st_mode):
-                total += regular(info).st_size
-            if len(outputs) >= 256 or total > 64 * 1024**2 or len(relative.parts) > 32:
-                raise ValueError("Too many or too large command outputs.")
-            outputs.append(relative)
-        if outputs:
-            with self.folder(folder) as current:
-                if not os.path.samestat(os.fstat(current), os.fstat(parent)):
-                    raise ValueError("Working folder changed.")
-        for relative in sorted(outputs):
-            with ExitStack() as stack:
-                dst = parent
-                for part in relative.parts[:-1]:
-                    dst = stack.enter_context(opened(dst, part, DIRECTORY))
-                path = stage / relative
-                if path.is_dir():
-                    os.mkdir(relative.name, 0o700, dir_fd=dst)
-                else:
-                    with (
-                        path.open("rb") as src,
-                        os.fdopen(
-                            os.open(relative.name, CREATE, 0o600, dir_fd=dst), "wb"
-                        ) as stream,
-                    ):
-                        shutil.copyfileobj(src, stream)
-        return [str(item) for item in outputs]
+                after = list(fingerprint(os.lstat(path)))
+            except FileNotFoundError:
+                after = None
+            if after != before:
+                change = "created" if before is None else "removed" if after is None else "modified"
+                result.setdefault(change, []).append(path)
+    return result
 
 
-async def sandbox(command, timeout, folder, home, tmp, mounts, inputs):
+async def sandbox(command, timeout, folder, home, tmp, mounts, fds):
     username = pwd.getpwuid(os.getuid()).pw_name
     passwd = tmp / "passwd"
     passwd.write_text(f"{username}:x:{os.getuid()}:{os.getgid()}::{home}:/bin/bash\n")
@@ -553,7 +406,7 @@ async def sandbox(command, timeout, folder, home, tmp, mounts, inputs):
         "-c",
         command,
         env={"HOME": str(home), "USER": username, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
-        pass_fds=tuple(inputs.values()),
+        pass_fds=tuple(fds),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -620,20 +473,14 @@ def verify_limits():
 def main():
     verify_limits()
     request = json.load(sys.stdin)
-    name = request["name"]
-    computer = HostComputer(Path(request["home"]), request["data"])
-    computer.approved_state = request["state"]
-    if name == "probe":
+    if request["name"] == "probe":
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", "/dev/shm")) as tmp:
-            result = asyncio.run(sandbox("true", 3, Path("/tmp"), Path("/tmp"), Path(tmp), [], {}))
+            result = asyncio.run(sandbox("true", 3, Path("/tmp"), Path("/tmp"), Path(tmp), [], []))
             return {"available": result["exit_code"] == 0}
-    if name not in TOOLS:
+    if request["name"] != "run_command":
         raise ValueError("Unknown computer tool.")
-    arguments = request["arguments"]
-    if needs_approval(name, arguments) and computer.approved_state is None:
-        raise PermissionError("Missing approval state.")
-    result = getattr(computer, name)(**arguments)
-    return asyncio.run(result) if name == "run_command" else result
+    workspace = Workspace(Path(request["home"]), request["data"])
+    return asyncio.run(run_command(workspace, request["arguments"], request["state"]))
 
 
 if __name__ == "__main__":

@@ -107,12 +107,8 @@ async def test_debug_log_shows_only_current_proposal_and_keeps_audit_redacted(
     async with registry.open(propose=submit) as tools:
         with pytest.raises(PromptRequired):
             await tools.call(
-                "computer__write_file",
-                {
-                    "path": "draft.txt",
-                    "expected_content": "sensitive original",
-                    "content": "private update",
-                },
+                "computer__run_command",
+                {"command": "printf 'private update' > draft.txt"},
             )
     async with TestClient(TestServer(receiver.setup_app())) as client:
         assert (await client.get("/debug-log")).status == 401
@@ -128,7 +124,7 @@ async def test_debug_log_shows_only_current_proposal_and_keeps_audit_redacted(
         assert "pending-action" not in await (await client.get("/")).text()
         request = await read()
         assert request["seconds_left"] is None
-        assert request["tool"] == "computer.write_file"
+        assert request["tool"] == "computer.run_command"
         assert "private update" in request["detail"]
         assert "sensitive original" not in str(request)
         assert (await read())["timestamp"] == request["timestamp"]
@@ -210,7 +206,7 @@ async def test_privacy_controls_cover_routes_context_search_and_lookup(tmp_path,
             read = json.loads(await box.call("memory__read_memory", {"memory_id": hidden_id}))
             assert read["ok"] and not read["result"]["found"]
             with pytest.raises(LocalReply) as private:
-                await box.call("computer__read_file", {"path": "note"})
+                await box.call("computer__run_command", {"command": "cat note"})
             assert private.value.answer == "hidden file"
             assert "hidden file" not in str(private.value)
             settings.save_response(config_body(share_memory=False))

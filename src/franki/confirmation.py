@@ -61,9 +61,9 @@ _STOP_WORDS = {
 _ASSENT = {"yes", "yeah", "yep", "yup", "okay", "ok", "sure", "absolutely", "affirmative"}
 _COURTESY = {"please", "franki", "frankie"}
 _TARGET_VERBS = {
-    ("computer", "trash_file"): {"trash", "delete", "remove"},
-    ("computer", "write_file"): {"replace", "overwrite", "write", "save"},
-    ("computer", "move_file"): {"move", "rename"},
+    ("computer", "delete"): {"delete", "remove"},
+    ("computer", "write"): {"replace", "overwrite", "write", "save"},
+    ("computer", "move"): {"move", "rename"},
     ("memory", "forget_memory"): {"forget"},
 }
 
@@ -98,8 +98,7 @@ def interpret_reply(text: str, *, server=None, tool=None) -> Reply:
         return Reply.APPROVE
     if words[:3] == ["go", "ahead", "and"]:
         words = words[3:]
-    # "Yes, delete it" can approve trashing a file, never a different
-    # operation. A named target or new argument always requires clarification.
+    # A verb must match the pending action. A new target requires clarification.
     if (
         len(words) == 2
         and words[1] in {"it", "that"}
@@ -125,28 +124,19 @@ class CannotConfirm(Exception):
 
 async def details(box, server, tool, args):
     if server == "computer":
-        path = Path(args["path"])
-        workspace = Workspace(data_dir=box.policy.data_dir)
-        destination = (
-            Path(args["destination"])
-            if tool == "move_file"
-            else path
-            if tool == "write_file"
-            else None
-        )
-        state = workspace.file_state(path, destination)
-        exists = state["file"] is not None
-        if tool in {"move_file", "trash_file"}:
-            if not exists:
-                raise CannotConfirm
-            if tool == "trash_file":
-                return state, f"Move {path} to Franki's recoverable trash"
-            if workspace.metadata(destination) is not None:
-                raise CannotConfirm
-            return state, f"Move {path} to {destination}"
-        if tool != "write_file" or not exists or not isinstance(args.get("expected_content"), str):
+        try:
+            plan = Workspace(data_dir=box.policy.data_dir).plan(**args)
+        except (ValueError, TypeError, OSError, RuntimeError):
+            raise CannotConfirm from None
+        if not plan.destructive:
             raise CannotConfirm
-        return state, f"Replace {path} with {len(args['content'])} characters"
+        targets = list(plan.state["targets"])
+        if plan.simple_delete and len(targets) == 1:
+            path = Path(targets[0])
+            location = "your home folder" if path.parent == Path.home() else str(path.parent)
+            return plan.approval(), f"Permanently delete {path.name} from {location}"
+        warning = "This can permanently delete files. " if plan.operation == "delete" else ""
+        return plan.approval(), f"{warning}Run this command in {plan.folder}. {plan.command}"
 
     if server == "memory":
         if box.policy.classify(server, "read_memory") is not Decision.ALLOW:
@@ -364,7 +354,11 @@ class VoiceConfirmations:
             and self.fresh(timing, text)
         )
         reply = (
-            interpret_reply(text, server=action.server, tool=action.tool)
+            interpret_reply(
+                text,
+                server=action.server,
+                tool=action.state["operation"] if action.server == "computer" else action.tool,
+            )
             if live_reply
             else Reply.DECLINE
         )
@@ -430,10 +424,11 @@ def outcome(action, output):
             return "I forgot the conversation and removed the original recording and transcript."
         return "I forgot that entry." if data.get("deleted") else "I couldn't find that entry."
     if action.server == "computer":
-        if action.tool == "move_file":
+        if data.get("removed") and action.state["operation"] == "delete":
+            return "I deleted the file." if len(data["removed"]) == 1 else "I deleted the files."
+        if data.get("created") and data.get("removed") and action.state["operation"] == "move":
             return "I moved the file."
-        if action.tool == "trash_file":
-            return "I moved the file to Franki's trash."
-        if action.tool == "write_file":
+        if data.get("modified") and action.state["operation"] == "write":
             return "I saved the file."
+        return "The command completed."
     return f"{action.server} completed {action.tool.replace('_', ' ')}."

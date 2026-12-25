@@ -150,7 +150,7 @@
       <h3>Computer access</h3>
       <label class="checkbox"><input type="checkbox" id="computer-enabled" disabled> Enable computer tools</label>
       <p id="computer-status" role="status" class="hint"></p>
-      <p class="hint">Franki can check the clock, read eligible files, create new documents and run sandboxed commands immediately. Commands have no network access and cannot change existing host files. Overwrites, moves and trash require approval. Check Debug log → Confirmations. After the Echo finishes speaking, say “Yes” or “Go ahead” to approve, or “No” or “Cancel” to stop. If Franki asks again, the original 60-second countdown continues.</p>
+      <p class="hint">Franki runs computer requests through Bash in the selected host folder. The sandbox blocks network access. Routine commands run immediately. Overwrites, moves and deletions require approval. An approved <code>rm</code> deletes the file directly. Check Debug log → Confirmations. After the Echo finishes speaking, say “Yes” or “Go ahead” to approve, or “No” or “Cancel” to stop. If Franki asks again, the original 60-second countdown continues.</p>
       <h3>Enabled external tools</h3>
       <p id="inventory" class="hint"></p>
       <h3>External servers</h3>

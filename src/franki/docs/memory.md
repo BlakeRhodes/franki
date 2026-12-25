@@ -10,7 +10,7 @@ When [memory sharing](providers.md) is on, Franki uses recent conversation, the 
 
 ## How Franki follows a conversation
 
-Try “Create a file called alphabet.md with letters A through Z in a table.” Then say “Now replace the letters with hot dog emojis.” Franki can use the path recorded by the file tool even if the second request gets a new topic. She should read the file again and ask for [approval](security.md) before replacing it.
+Try “Create a file called alphabet.md with letters A through Z in a table.” Then say “Now replace the letters with hot dog emojis.” Franki can use the path recorded when the shell created the document even if the second request gets a new topic. She should read the file again and ask for [approval](security.md) before replacing it.
 
 - **Recent exchanges** include complete questions and answers from the last 30 minutes across topics, in order. The most recent exchanges take priority. A new topic or a failed routing request still keeps this history.
 - **Topics** add earlier turns from the selected conversation. The router gets up to 24 active topic titles, the active ID and a short preview of the last two exchanges in that topic. Each topic expires after 30 minutes of inactivity. The timers survive restarts.
@@ -33,7 +33,7 @@ The tab is read-only. It searches the full local archive, including entries hidd
 
 Franki archives transcripts and final answers in `.local/memory.sqlite3` and imports eligible older recordings on startup. Each exchange has one entry per recording. A successful retry updates the saved reply and keeps its original creation date.
 
-With file and memory sharing on, each new exchange can also store the names of completed tools and paths used by built-in file tools. Successful commands can record the working directory and up to eight created paths when command sharing is on. These details travel with eligible conversation history and are removed when you forget the exchange. Franki excludes raw tool arguments and results, shell commands, file contents and provider reasoning from these summaries. The transcript or spoken answer itself may still include private information.
+With file and memory sharing on, each exchange can include completed tool names. When command sharing is also on, successful shell commands can record the working directory and up to eight verified paths in each group of created, modified or removed files. These details travel with eligible conversation history and are removed when you forget the exchange. Franki excludes raw tool arguments and results, shell commands, file contents and provider reasoning from these summaries. The transcript or spoken answer itself may still include private information.
 
 Transcripts recorded without a configured reply provider are searchable as soon as processing finishes. These and older recordings imported without a known topic have no neighboring turns.
 

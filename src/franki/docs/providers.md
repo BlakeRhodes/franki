@@ -27,7 +27,7 @@ For local inference use a locally installed model on the host. A remote server o
 
 ## Decide what the provider may receive
 
-> **All three sharing options start enabled.** When generating an answer, Franki sends the current transcript and character prompt to the selected provider. Computer status, directory listings and filename matches can reach it whenever those tools are available. Disable computer tools separately to prevent that access.
+> **All three sharing options start enabled.** When generating an answer, Franki sends the current transcript and character prompt to the selected provider. Computer status, directory listings and file reads are all shell output. They reach the model only when both file and command sharing are enabled. Disable computer tools separately to prevent shell execution.
 
 | Under Provider privacy | What clearing the box does |
 | --- | --- |

@@ -50,27 +50,24 @@ MEMORY_LOOKUP_INSTRUCTIONS = (
 )
 
 COMPUTER_INSTRUCTIONS = (
-    "The computer__ tools operate on the computer running this server, as its OS user. "
-    "For today's date, weekday, time or timezone, call computer__get_system_info now, "
-    "even if past replies say the clock is unavailable. Use it for whoami and pwd too. "
-    "Use computer__search_files to find files by name. "
-    "Run routine requests immediately. Use computer__run_command for sandboxed commands "
-    "such as date or mkdir. They can read eligible files directly in working_directory and "
-    "create new outputs there. They cannot change existing host files or access the network. "
-    "For file and folder listings use computer__list_directory, including for ls or ~. "
-    "Home is path ~. For hidden folders in home set hidden_only and directories_only true. "
-    "Listing hidden names is allowed without opening hidden paths. Follow next_offset for "
-    "all results. Use computer__get_system_status for disk, load, uptime and RAM checks. "
-    "Read documents only on request. Create new text files directly in eligible folders. "
-    "For edits to a file you just created, use the recorded path and the same tool service. "
-    "Read the current file first. Never substitute an editor's active document or guess "
-    "another target. If the reference is still ambiguous, ask which file the user means. "
-    "Keep the requested filename exactly, including extensionless names. Use dedicated tools "
-    "for overwrites, moves and deletions. Those require separate approval. Never use a command to evade "
-    "a restriction, access credentials or elevate privileges. Use explicit paths and short "
-    "commands. Read before overwriting and include expected_content. These tools provide "
-    "terminal and file access without visual desktop control."
+    "Use computer__run_command for all host tasks. It runs a fresh noninteractive shell as "
+    "the host user. For a requested command, run that command. For example, use date for "
+    "the current time or date, whoami for the user, ls for listings, find for file searches, "
+    "and cat to read a file. Use rm to delete a file, mv only for requested moves or renames. "
+    "Never move a file or keep a copy when the user asks to delete it. "
+    "Set working_directory to the folder containing the files on each call. The default is home. "
+    "Existing subfolders need their own call with that working_directory. "
+    "For changes, list any pattern matches first and give the shell literal paths. "
+    "Use exact filenames, quote literal arguments, and use -- before filenames where supported. "
+    "Use recent verified file paths for follow-ups. If the target is ambiguous, ask which file. "
+    "Read the current file before editing. Keep commands simple and separate destructive steps. "
+    "Use direct Bash commands for writes. Avoid nested shells or computed write targets. "
+    "Commands run without network access. Existing files outside the approved targets are read-only. "
+    "Franki handles approval. Check the exit status and output. Never repeat a command that "
+    "may already have changed something without checking the result first. "
+    "Do not elevate privileges, access credentials or work around restrictions."
 )
+
 
 SPOKEN_CONVERSATION_INSTRUCTIONS = (
     "You are talking with the user through the ATOM Echo, in an ongoing spoken conversation. "
@@ -116,13 +113,8 @@ def instructions(config: ResponseSettings, toolbox=None) -> str:
             "memory__forget_memory. Set remove_sources=true only when explicitly asked to "
             "permanently erase the original recording and transcript along with the exchange."
         )
-    if "computer__list_directory" in names:
+    if "computer__run_command" in names:
         capabilities += " " + COMPUTER_INSTRUCTIONS
-    if "computer__move_file" in names:
-        capabilities += (
-            " Use computer__move_file for moves and renames and computer__trash_file for "
-            "recoverable deletion."
-        )
     if "docs__lookup" in names:
         capabilities += (
             " For questions about Franki's setup, features, privacy or troubleshooting, "
@@ -132,8 +124,6 @@ def instructions(config: ResponseSettings, toolbox=None) -> str:
         )
     if not config.share_files:
         capabilities += " Personal file contents stay local. External tools are unavailable."
-        if "computer__read_file" in names:
-            capabilities += " A file read goes directly to local speech."
     if "computer__run_command" in names and not (config.share_commands and config.share_files):
         capabilities += " Command output goes directly to local speech."
     if not config.share_memory:

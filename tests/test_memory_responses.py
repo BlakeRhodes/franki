@@ -1,4 +1,5 @@
 import json
+import shlex
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
@@ -159,8 +160,9 @@ async def test_openai_tool_roundtrip_executes_real_mcp_and_preserves_only_final_
         *history,
         {"role": "user", "content": "Remember I prefer green tea."},
     ]
-    assert len(requests[0]["tools"]) == 11
-    assert "docs__lookup" in {tool["name"] for tool in requests[0]["tools"]}
+    names = {tool["name"] for tool in requests[0]["tools"]}
+    assert {name for name in names if name.startswith("computer__")} == {"computer__run_command"}
+    assert "docs__lookup" in names
     assert "docs__lookup" in requests[0]["instructions"]
     assert all(request["store"] is False for request in requests)
     assert len(history) == 2  # Tool continuations never mutate saved topic history.
@@ -275,8 +277,10 @@ async def test_ollama_tool_roundtrip_uses_real_mcp_and_returns_final_only(tmp_pa
             toolbox=tools,
         )
     assert answer == "Your notebook is blue."
-    assert len(requests) == 2 and len(requests[0]["tools"]) == 11
-    assert "docs__lookup" in {tool["function"]["name"] for tool in requests[0]["tools"]}
+    assert len(requests) == 2
+    names = {tool["function"]["name"] for tool in requests[0]["tools"]}
+    assert {name for name in names if name.startswith("computer__")} == {"computer__run_command"}
+    assert "docs__lookup" in names
     assert "docs__lookup" in requests[0]["messages"][0]["content"]
     assert all(request["think"] is False for request in requests)
 
@@ -393,15 +397,11 @@ async def test_revoking_memory_during_lookup_blocks_next_model_request(tmp_path,
 
 @pytest.mark.parametrize("provider", ["openai", "ollama"])
 @pytest.mark.parametrize(
-    ("tool", "share_files", "share_commands"),
-    [
-        ("read_file", False, True),
-        ("run_command", True, False),
-        ("run_command", False, True),
-    ],
+    ("share_files", "share_commands"),
+    [(False, False), (True, False), (False, True)],
 )
 async def test_automatic_private_result_is_spoken_locally_and_excluded_from_history(
-    tmp_path, monkeypatch, provider, tool, share_files, share_commands
+    tmp_path, monkeypatch, provider, share_files, share_commands
 ):
     from test_responses import config_body
 
@@ -415,8 +415,8 @@ async def test_automatic_private_result_is_spoken_locally_and_excluded_from_hist
         config_body(provider=provider, share_files=share_files, share_commands=share_commands)
     )
     (tmp_path / "note.txt").write_text("hidden sentence")
-    name = "computer__" + tool
-    args = {"path": "note.txt"} if tool == "read_file" else {"command": "cat note.txt"}
+    name = "computer__run_command"
+    args = {"command": "cat note.txt"}
     requests = []
     if provider == "openai":
 
@@ -472,7 +472,7 @@ async def test_automatic_private_result_is_spoken_locally_and_excluded_from_hist
         answer = await worker.answer("Read the note", settings.response, timing.recording, result)
         assert answer == "hidden sentence" and not voice.public()
         assert len(requests) == 1 and answer not in str(requests)
-        assert result["tools_used"] == [{"server": "computer", "tool": tool, "ok": True}]
+        assert result["tools_used"] == [{"server": "computer", "tool": "run_command", "ok": True}]
         assert store.search("hidden")["matches"]
         store.sharing_mask = settings.response.sharing_mask
         assert not store.search("hidden")["matches"]
@@ -555,21 +555,21 @@ async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
             messages = body["input"]
             requests.append(messages)
 
-            def call(function, **arguments):
+            def call(command):
                 return [
                     {
                         "type": "function_call",
                         "id": "fc_test",
                         "call_id": f"call_{len(requests)}",
-                        "name": "computer__" + function,
-                        "arguments": json.dumps(arguments),
+                        "name": "computer__run_command",
+                        "arguments": json.dumps({"command": command}),
                         "status": "completed",
                     }
                 ]
 
             match len(requests):
                 case 1:
-                    output = call("write_file", path="Frankie.md", content=original)
+                    output = call(f"printf %s {shlex.quote(original)} > Frankie.md")
                 case 2:
                     assert json.loads(messages[-1]["output"])["ok"]
                     output = [final_message("I created the alphabet table.")]
@@ -578,18 +578,15 @@ async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
                     assert messages[-1] == {"role": "user", "content": edit}
                     summary = messages[1]["content"]
                     assert "I created the alphabet table." in summary
-                    assert "computer__write_file" in summary and "created" in summary
-                    assert original not in summary and "expected_content" not in summary
+                    assert "computer__run_command" in summary and "created" in summary
+                    assert original not in summary and "printf" not in summary
                     activity = json.loads(summary.split("historical data): ")[1])
-                    output = call("read_file", path=activity[0]["path"])
+                    (created,) = activity[0]["created"]
+                    assert created == str(target)
+                    output = call(f"cat -- {shlex.quote(created)}")
                 case 4:
-                    file = json.loads(messages[-1]["output"])["result"]
-                    output = call(
-                        "write_file",
-                        path=file["path"],
-                        expected_content=file["content"],
-                        content=updated,
-                    )
+                    assert json.loads(messages[-1]["output"])["result"]["stdout"] == original
+                    output = call(f"printf %s {shlex.quote(updated)} > {shlex.quote(str(target))}")
                 case _:
                     pytest.fail("Unexpected model request")
         return httpx.Response(200, json=response_output(output))
@@ -626,8 +623,8 @@ async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
         assert str(target) in routes[1]["recent_exchanges"][1]["content"]
         assert second["confirmation"] == "requested"
         assert target.read_text() == original
-        assert voice.action.tool == "write_file" and voice.action.server == "computer"
-        assert json.loads(voice.action.arguments)["path"] == str(target)
+        assert voice.action.tool == "run_command" and voice.action.server == "computer"
+        assert str(target) in voice.action.state["targets"]
         diagnostic = timing.data["metadata"]["context"]
         assert diagnostic["recordings"] == ["aaaa0000"]
         assert diagnostic["recent"] == diagnostic["actions"] == 1
@@ -640,9 +637,9 @@ async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
         assert target.read_text() == (updated if approved else original)
         restored = store.history(None, None, mask=3, rolling=True)
         history = str(restored.messages)
-        assert ("replaced" in history) == approved
-        assert "computer__read_file" in history
-        assert "expected_content" not in history and "🌭" not in history
+        assert ("modified" in history) == approved
+        assert "computer__run_command" in history
+        assert "printf" not in history and "🌭" not in history
         assert not store.history(None, None, mask=0, rolling=True).messages
         assert len(requests) == 4 and len(routes) == 2
     finally:

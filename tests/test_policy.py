@@ -42,7 +42,7 @@ async def test_external_tools_need_local_grants_and_revocation_is_live(tmp_path)
     def save(permissions):
         settings.save_tool_policy({"server": "notes", "url": URL, "permissions": permissions})
 
-    for name in ("activate_tools", "activate_tool", "fetch", "run_command"):
+    for name in ("activate_tools", "activate_tool", "fetch", "run_command", "write_file"):
         with pytest.raises(ValueError):
             save({name: "allow"})
     save({"lookup": "allow", "delete_vault_file": "confirm"})
@@ -107,9 +107,12 @@ async def test_local_ui_catalog_and_master_switch(tmp_path, monkeypatch):
     assert (await post("/tool-policy", {"computer_enabled": "false"})).status == 400
     registry = MCPRegistry(tmp_path / "memory.sqlite3", settings.mcp_servers, settings=settings)
     async with registry.open() as box:
-        assert json.loads(await box.call("computer__get_system_info", {}))["ok"]
+        assert json.loads(await box.call("computer__run_command", {"command": "whoami"}))["ok"]
         assert (await post("/tool-policy", {"computer_enabled": False})).status == 200
-        assert json.loads(await box.call("computer__get_system_info", {}))["error"] == "denied"
+        assert (
+            json.loads(await box.call("computer__run_command", {"command": "whoami"}))["error"]
+            == "denied"
+        )
         assert json.loads(await box.call("notes__search_vault", {"query": "example"}))["ok"]
         assert json.loads(await box.call("memory__search_memory", {"query": ""}))["ok"]
     assert not Settings(tmp_path).computer_enabled
@@ -129,8 +132,8 @@ async def test_no_side_effects_for_unapproved_or_sensitive_targets(tmp_path, mon
     note.write_text("before")
     async with MCPRegistry(data / "memory.sqlite3").open() as box:
 
-        async def call(name, **args):
-            return json.loads(await box.call("computer__" + name, args))
+        async def run(command, **args):
+            return json.loads(await box.call("computer__run_command", {"command": command, **args}))
 
         for path in [
             "link.txt",
@@ -141,32 +144,17 @@ async def test_no_side_effects_for_unapproved_or_sensitive_targets(tmp_path, mon
             "/proc/self/environ",
             "/etc/passwd",
         ]:
-            assert (await call("read_file", path=path))["error"] == "denied"
-        assert (await call("write_file", path="Downloads/missing", content="after"))[
-            "error"
-        ] == "denied"
-        assert not any("private" in str(event) for event in box.trace)
-    async with MCPRegistry(data / "memory.sqlite3").open() as box:
-        (tmp_path / "Downloads").mkdir()
-        for path in ["install.sh", "Downloads/restart.desktop"]:
-            assert (await call("write_file", path=path, content="after"))["ok"]
-            assert (tmp_path / path).stat().st_mode & 0o777 == 0o600
-            assert (await call("read_file", path=path))["result"]["content"] == "after"
-        assert (await call("write_file", path="note.txt", content="after"))[
-            "error"
-        ] == "confirmation_required"
-        assert (
-            await call("write_file", path="note.txt", content="after", expected_content="before")
-        )["error"] == "confirmation_required"
-        assert (await call("run_command", command="touch unexpected", confirmed=True))[
-            "error"
-        ] == "denied"
+            assert (await run(f"rm -- {path}"))["error"] == "denied"
+        assert (await run("rm -- note.txt", approved=True))["error"] == "denied"
+        assert (await run("rm -- note.txt"))["error"] == "confirmation_required"
+        assert (await run("printf after > note.txt"))["error"] == "confirmation_required"
+        assert (await run("touch unexpected", confirmed=True))["error"] == "denied"
         assert not (tmp_path / "unexpected").exists()
         assert note.read_text() == "before"
         assert secret.read_text() == "private"
         assert not any("private" in str(event) or "touch" in str(event) for event in box.trace)
         monkeypatch.setattr(box.policy, "authorize", lambda *_: None)
-        assert not (await call("write_file", path="safe.txt", content="hello"))["ok"]
+        assert not (await run("printf hello > safe.txt"))["ok"]
         assert not (tmp_path / "safe.txt").exists()
 
 
@@ -243,42 +231,40 @@ async def test_provider_cannot_override_policy_with_character_or_tool_arguments(
 async def test_extensionless_text_document_preserves_name_and_guards(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     async with MCPRegistry(tmp_path / ".data/memory.sqlite3").open() as box:
-        args = {"path": "~/test-franky", "content": "hello"}
-        assert json.loads(await box.call("computer__write_file", args))["ok"]
+
+        async def run(command):
+            return json.loads(await box.call("computer__run_command", {"command": command}))
+
+        assert (await run("printf hello > ~/test-franky"))["ok"]
         path = tmp_path / "test-franky"
         assert path.stat().st_mode & 0o777 == 0o600
-        read = json.loads(await box.call("computer__read_file", {"path": args["path"]}))
-        assert read["result"]["content"] == "hello"
-        result = json.loads(await box.call("computer__write_file", {**args, "content": "again"}))
-        assert result["error"] == "confirmation_required"
+        assert (await run("cat ~/test-franky"))["result"]["stdout"] == "hello"
+        assert (await run("printf again > ~/test-franky"))["error"] == "confirmation_required"
         assert path.read_text() == "hello"
         for name in ("~/.profile", "~/credentials"):
-            result = json.loads(await box.call("computer__write_file", {**args, "path": name}))
-            assert result["error"] == "denied"
+            assert (await run(f"printf after > {name}"))["error"] == "denied"
 
 
-async def test_hidden_home_listing_filters_before_paging_without_opening_hidden_paths(
-    tmp_path, monkeypatch
-):
+async def test_shell_lists_hidden_names_without_reading_their_contents(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     for name in (".one", ".two", "visible"):
         (tmp_path / name).mkdir()
-    (tmp_path / ".file").touch()
+    (tmp_path / ".file").write_text("private contents")
+    (tmp_path / ".one" / "note").write_text("private contents")
     async with MCPRegistry(tmp_path / "visible/memory.sqlite3").open() as box:
         for names in (
             {t["name"] for t in box.openai_tools()},
             {t["function"]["name"] for t in box.ollama_tools()},
         ):
-            assert "computer__list_directory" in names and "computer__run_command" in names
-            assert "computer__trash_file" not in names
-        args = {"path": "~", "hidden_only": True, "directories_only": True, "limit": 1}
-        first = json.loads(await box.call("computer__list_directory", args))["result"]
-        second = json.loads(
-            await box.call("computer__list_directory", {**args, "offset": first["next_offset"]})
-        )["result"]
-        assert {item["name"] for item in first["entries"] + second["entries"]} == {".one", ".two"}
-        assert second["next_offset"] is None
-        assert (
-            json.loads(await box.call("computer__list_directory", {"path": "~/.one"}))["error"]
-            == "denied"
-        )
+            assert {name for name in names if name.startswith("computer__")} == {
+                "computer__run_command"
+            }
+        result = json.loads(await box.call("computer__run_command", {"command": "ls -A ~"}))
+        assert set(result["result"]["stdout"].splitlines()) == {".file", ".one", ".two", "visible"}
+        for arguments in (
+            {"command": "cat .file"},
+            {"command": "cat .one/note"},
+            {"command": "ls", "working_directory": "~/.one"},
+        ):
+            output = json.loads(await box.call("computer__run_command", arguments))
+            assert not output["ok"] and "private contents" not in str(output)

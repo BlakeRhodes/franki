@@ -1,4 +1,5 @@
 import json
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -83,11 +84,11 @@ async def test_confirmed_overwrite_runs_once_with_frozen_arguments(flow, tmp_pat
     voice, registry, record, propose = flow
     target = tmp_path / "counter"
     target.write_text("initial")
-    args = {"path": "counter", "expected_content": "initial", "content": "one"}
-    await propose("computer__write_file", args)
+    args = {"command": "printf one > counter"}
+    await propose("computer__run_command", args)
     assert "counter" in voice.public()["detail"]
     assert "initial" not in voice.public()["detail"]
-    args["content"] = "tampered"
+    args["command"] = "printf tampered > counter"
     assert target.read_text() == "initial"
     timing = record(text)
     result = {}
@@ -119,7 +120,7 @@ async def test_decline_consumes_pending_action(flow, tmp_path, reply):
     voice, registry, record, propose = flow
     target = tmp_path / "keep"
     target.write_text("safe")
-    await propose("computer__trash_file", {"path": "keep"})
+    await propose("computer__run_command", {"command": "rm -- keep"})
     assert await voice.execute(registry, record(reply), reply, {}) == CANCELLED
     assert not voice.public() and target.read_text() == "safe"
 
@@ -144,12 +145,12 @@ async def test_decline_consumes_pending_action(flow, tmp_path, reply):
         "Um, yes. Thank you.",
         "Confirm",
         "Please, go ahead and delete it",
-        "Yeah, trash that.",
+        "Yeah, remove that.",
         "Let’s do it.",
     ],
 )
 def test_natural_approval(text):
-    assert interpret_reply(text, server="computer", tool="trash_file") is Reply.APPROVE
+    assert interpret_reply(text, server="computer", tool="delete") is Reply.APPROVE
 
 
 @pytest.mark.parametrize(
@@ -164,6 +165,8 @@ def test_natural_approval(text):
         "Yes, and delete more",
         "go ahead tomorrow",
         "Yes, move it",
+        "Yes, save a copy",
+        "Send it to the trash",
         "What if I say yes",
         "yesterday",
         "I think so",
@@ -179,7 +182,7 @@ def test_natural_approval(text):
     ],
 )
 def test_uncertain_or_modified_requests_never_approve(text):
-    assert interpret_reply(text, server="computer", tool="trash_file") is not Reply.APPROVE
+    assert interpret_reply(text, server="computer", tool="delete") is not Reply.APPROVE
 
 
 async def test_unclear_reply_repeats_same_target_without_resetting_deadline(flow, tmp_path):
@@ -188,7 +191,7 @@ async def test_unclear_reply_repeats_same_target_without_resetting_deadline(flow
     voice.clock = lambda: now
     target = tmp_path / "Frankie.md"
     target.write_text("letters")
-    original = await propose("computer__trash_file", {"path": "Frankie.md"})
+    original = await propose("computer__run_command", {"command": "rm -- Frankie.md"})
     action, timer = voice.action, voice.timer
     now += 15
     result = {}
@@ -210,10 +213,8 @@ async def test_unclear_reply_repeats_same_target_without_resetting_deadline(flow
     assert [e["confirmation"] for e in events[:2]] == ["resumed", "unclear"]
     assert "Frankie.md" not in str(events)
     text = "Yes, please delete it."
-    assert "trash" in await voice.execute(registry, record(text), text, {})
+    assert "deleted" in await voice.execute(registry, record(text), text, {})
     assert not target.exists() and voice.action is None
-    (saved,) = (tmp_path / ".franki-trash").iterdir()
-    assert (saved / "file").read_text() == "letters"
 
 
 @pytest.mark.parametrize("case", ["changed", "expired", "failed", "early", "different_device"])
@@ -223,7 +224,7 @@ async def test_clarification_cannot_bypass_live_checks(flow, tmp_path, case):
     voice.clock = lambda: now
     target = tmp_path / "keep"
     target.write_text("safe")
-    await propose("computer__trash_file", {"path": "keep"})
+    await propose("computer__run_command", {"command": "rm -- keep"})
     timing = record("Maybe")
     assert await voice.execute(registry, timing, "Maybe", {}) == CLARIFY
     if case != "early":
@@ -242,7 +243,7 @@ async def test_silent_tap_keeps_original_request_without_authorization(flow, tmp
     voice, registry, record, propose = flow
     target = tmp_path / "keep"
     target.write_text("safe")
-    await propose("computer__trash_file", {"path": "keep"})
+    await propose("computer__run_command", {"command": "rm -- keep"})
     deadline = voice.deadline
     voice.begin(voice.session)
     timing = TurnTiming(tmp_path / "silent.wav", "capture_end_received")
@@ -262,7 +263,7 @@ async def test_invalid_approval_cannot_dispatch(flow, tmp_path, case):
     voice.clock = lambda: now
     target = tmp_path / "keep"
     target.write_text("safe")
-    original = await propose("computer__trash_file", {"path": "keep"}, played=None)
+    original = await propose("computer__run_command", {"command": "rm -- keep"}, played=None)
     now = 90
     assert voice.public()["seconds_left"] is None
     if case != "no_playback":
@@ -287,13 +288,13 @@ async def test_changed_file_and_explicit_overwrite(flow, tmp_path):
     voice, registry, record, propose = flow
     path = tmp_path / "note"
     path.write_text("first")
-    args = {"path": "~/note", "expected_content": "first", "content": "second"}
-    await propose("computer__write_file", args)
-    assert "Replace" in voice.public()["prompt"]
+    args = {"command": "printf second > ~/note"}
+    await propose("computer__run_command", args)
+    assert args["command"] in voice.public()["prompt"]
     path.write_text("edited")
     assert await voice.execute(registry, record("yes confirm"), "yes confirm", {}) == CHANGED
     assert path.read_text() == "edited"
-    await propose("computer__write_file", {**args, "expected_content": "edited"})
+    await propose("computer__run_command", args)
     assert "saved" in await voice.execute(registry, record("yes confirm"), "yes confirm", {})
     assert path.read_text() == "second"
 
@@ -360,8 +361,8 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
     async def generate(text, config, history=None, toolbox=None):
         assert text == "Replace my note"
         await toolbox.call(
-            "computer__write_file",
-            {"path": "note.txt", "content": "replacement", "expected_content": "original"},
+            "computer__run_command",
+            {"command": "printf replacement > note.txt"},
         )
         pytest.fail("The model continued after proposing the overwrite")
 
@@ -471,11 +472,11 @@ async def test_changed_move_target_and_changed_session(flow, tmp_path):
     voice, registry, record, propose = flow
     path = tmp_path / "note"
     path.write_text("first")
-    move = {"path": "note", "destination": "moved"}
-    await propose("computer__move_file", move)
+    move = {"command": "mv -- note moved"}
+    await propose("computer__run_command", move)
     path.write_text("changed")
     assert await voice.execute(registry, record("yes confirm"), "yes confirm", {}) == CHANGED
-    await propose("computer__move_file", move)
+    await propose("computer__run_command", move)
     assert (
         await voice.execute(registry, record("yes confirm", object()), "yes confirm", {})
         == CANCELLED
@@ -545,31 +546,53 @@ async def test_external_approval_binds_schema_and_original_arguments(
     session.call_tool.assert_awaited_once_with(tool, args)
 
 
-async def test_move_and_recoverable_trash_need_separate_confirmations(flow, tmp_path):
+async def test_move_and_delete_need_separate_confirmations(flow, tmp_path):
     voice, registry, record, propose = flow
     source = tmp_path / "report"
     destination = tmp_path / "renamed"
     source.write_text("keep")
     source.chmod(0o640)
-    move = {"path": "report", "destination": "renamed"}
-    await propose("computer__move_file", move)
+    move = {"command": "mv -- report renamed"}
+    await propose("computer__run_command", move)
     assert "report" in voice.action.prompt and "renamed" in voice.action.prompt
     assert not destination.exists()
     destination.write_text("occupied")
     assert await voice.execute(registry, record("yes confirm"), "yes confirm", {}) == CHANGED
     assert destination.read_text() == "occupied"
     destination.unlink()
-    await propose("computer__move_file", move)
+    await propose("computer__run_command", move)
     assert "moved" in await voice.execute(registry, record("yes confirm"), "yes confirm", {})
     assert not source.exists() and destination.read_text() == "keep"
-    await propose("computer__trash_file", {"path": "renamed"})
-    assert destination.exists()
-    assert "trash" in await voice.execute(registry, record("yes confirm"), "yes confirm", {})
+    assert destination.stat().st_mode & 0o777 == 0o640
+    await propose("computer__run_command", {"command": "rm -- renamed"})
+    assert "Permanently delete renamed from your home folder" in voice.public()["prompt"]
+    assert "rm -- renamed" in voice.public()["detail"]
+    assert voice.public()["tool"] == "computer.run_command"
+    before = set(tmp_path.iterdir())
+    result = {}
+    activity = []
+    with destination.open("rb") as original:
+        assert os.fstat(original.fileno()).st_nlink == 1
+        timing = record("Yes")
+        reply = await voice.execute(registry, timing, "Yes", result, activity=activity)
+        assert reply == "I deleted the file."
+        # A renamed file would still have a directory entry.
+        assert os.fstat(original.fileno()).st_nlink == 0
     assert not destination.exists()
-    (recovered,) = (tmp_path / ".franki-trash").iterdir()
-    assert (recovered / "original").read_text() == str(destination)
-    assert (recovered / "file").read_text() == "keep"
-    assert (recovered / "file").stat().st_mode & 0o777 == 0o640
+    assert set(tmp_path.iterdir()) == before - {destination}
+    assert result["tools_used"] == [
+        {"server": "computer", "tool": "run_command", "decision": "approved", "ok": True}
+    ]
+    assert activity == [
+        {
+            "tool": "computer__run_command",
+            "working_directory": str(tmp_path),
+            "removed": [str(destination)],
+        }
+    ]
+    destination.write_text("new file")
+    assert await voice.execute(registry, timing, "Yes", {}) == CANCELLED
+    assert destination.read_text() == "new file"
 
 
 async def test_confirmed_forgetting_can_remove_bound_sources(flow):
@@ -614,9 +637,25 @@ async def test_expiry_is_audited_without_file_name(flow, monkeypatch, tmp_path):
     voice, _, _, propose = flow
     monkeypatch.setattr(confirmation, "WINDOW", 0.01)
     (tmp_path / "never-log-this").write_text("keep")
-    await propose("computer__trash_file", {"path": "never-log-this"})
+    await propose("computer__run_command", {"command": "rm -- never-log-this"})
     await asyncio.sleep(0.05)
     assert not voice.action
     events = voice.settings.audit.recent()
     assert any(e["confirmation"] == "expired" for e in events)
     assert "never-log-this" not in str(events)
+
+
+@pytest.mark.parametrize("share", [{"share_files": False}, {"share_commands": False}])
+async def test_private_approval_finishes_locally_without_archiving_paths(flow, tmp_path, share):
+    voice, registry, record, propose = flow
+    voice.settings.save_response(config_body(**share))
+    registry.policy.privacy = voice.settings.response
+    target = tmp_path / "unshared"
+    target.write_text("before")
+    await propose("computer__run_command", {"command": "rm -- unshared"})
+    activity = []
+    result = {}
+    answer = await voice.execute(registry, record("Yes"), "Yes", result, activity=activity)
+    assert answer == "I deleted the file."
+    assert not target.exists() and activity == []
+    assert "unshared" not in str(result) + str(voice.settings.audit.recent())

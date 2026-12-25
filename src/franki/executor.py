@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import sys
 import uuid
 from pathlib import Path
 
@@ -73,9 +74,9 @@ async def execute(name, arguments, data_dir, state=None):
         "LANG=C.UTF-8",
         "PATH=/usr/bin:/bin",
         "TMPDIR=${RUNTIME_DIRECTORY}",
-        "/usr/bin/python3",
+        sys.executable,
         "-I",
-        "-S",
+        "-B",
         str(Path(host_worker.__file__).resolve()),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,

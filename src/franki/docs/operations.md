@@ -27,7 +27,7 @@ Go to **Franki configuration → Storage and retention**. Choose separate lifeti
 - **1–3650 days** permanently removes expired data, including existing files. Cleanup runs at startup and hourly when idle. File age follows modification time. A content-free status can remain beside a WAV to prevent automatic reprocessing.
 - **Recording storage limit** defaults to 2048 MiB across recordings and speech. It accepts 64–65536 MiB. Franki reserves room for pending work and checks for at least 128 MiB of additional free space. It can reject a recording or retry near the limit. Lowering the limit does not immediately free space.
 
-These settings leave [long-term memory](memory.md), backups, model caches and computer-tool trash alone. Stored replies can contain provider output and private tool results.
+These settings leave [long-term memory](memory.md), backups and model caches alone. Stored replies can contain provider output and private tool results.
 
 ## Stop and back up
 

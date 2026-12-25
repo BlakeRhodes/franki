@@ -16,6 +16,8 @@ dependencies = [
     "cryptography>=46,<52",
     "langchain-core>=1.2,<2",
     "langsmith>=0.4,<1",
+    "tree-sitter>=0.27,<0.28",
+    "tree-sitter-bash>=0.25,<0.26",
 ]
 
 [project.scripts]

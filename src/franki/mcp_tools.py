@@ -38,14 +38,12 @@ class ToolLimit(Exception):
 class LocalReply(Exception):
     """End the model loop without sending private output to the provider."""
 
-    def __init__(self, tool, output):
+    def __init__(self, output):
         super().__init__("Private tool result for local playback.")
-        self.exposure = 3 if tool == "run_command" else 1
+        self.exposure = 3
         data = output.get("result")
         if not output["ok"] or not isinstance(data, dict):
             self.answer = "The local action failed. Check for partial changes before retrying."
-        elif tool == "read_file":
-            self.answer = data["content"][:500] or "The file is empty."
         else:
             self.answer = data.get("stdout", "").strip()[:500] or "The command completed."
 
@@ -74,22 +72,14 @@ def tool_alias(server: str, tool: str) -> str:
     return alias
 
 
-def completed_activity(server, tool, arguments, result):
-    """Only carry successful tool names and verified host file targets across turns."""
+def completed_activity(server, tool, result):
+    """Retain observed path changes, never the command or its output."""
     entry = {"tool": tool_alias(server, tool)}
-    if server != "computer":
-        return entry
-    if tool in {"read_file", "write_file", "move_file", "trash_file"}:
-        # Authorization normalized these paths. Never copy arbitrary arguments,
-        # expected_content, text, shell commands or external server responses.
-        entry["path"] = arguments["path"]
-        if tool == "write_file":
-            entry["effect"] = "replaced" if "expected_content" in arguments else "created"
-        elif tool == "move_file":
-            entry["destination"] = arguments["destination"]
-    elif tool == "run_command" and isinstance(result, dict) and result.get("created"):
-        entry["working_directory"] = arguments["working_directory"]
-        entry["created"] = result["created"][:8]
+    if server == "computer" and isinstance(result, dict):
+        for key in ("created", "modified", "removed"):
+            if result.get(key):
+                entry["working_directory"] = result["working_directory"]
+                entry[key] = result[key][:8]
     return entry
 
 
@@ -203,7 +193,7 @@ class Toolbox:
         tool = self._tools.get(name)
         if tool is None or not isinstance(arguments, dict):
             # Unknown, malformed and unadvertised calls still consume the budget
-            # and pass through the same denial, audit and command shortcut logic.
+            # and pass through the same authorization and audit checks.
             output = await self._dispatch(name, arguments)
             return ToolMessage(
                 content=output,
@@ -226,23 +216,6 @@ class Toolbox:
 
     async def _dispatch(self, name, arguments, action=None):
         self._count_call()
-        # Exact shortcuts select structured operations. No command text reaches Bash.
-        if (
-            name == "computer__run_command"
-            and action is None
-            and isinstance(arguments, dict)
-            and arguments.keys() <= {"command", "working_directory", "timeout"}
-            and arguments.get("working_directory", ".") in (".", "~", str(Path.home()))
-            and arguments.get("timeout", 30) == 30
-            and isinstance(arguments.get("command"), str)
-        ):
-            command = arguments["command"].strip()
-            if command in {"whoami", "pwd"}:
-                name, arguments = "computer__get_system_info", {}
-            elif command in {"uptime", "df", "df -h", "free", "free -h"}:
-                name, arguments = "computer__get_system_status", {}
-            elif command in {"ls", "ls ~", "ls -a", "ls -a ~", "ls -la", "ls -la ~"}:
-                name, arguments = "computer__list_directory", {"path": "~"}
         route = self.routes.get(name)
         if not route:
             if self.audit:
@@ -343,10 +316,11 @@ class Toolbox:
                 "ok": False,
                 "error": f"MCP server {server} could not complete {original}. Do not claim success.",
             }
-        if self.policy.local_only(server, original):
+        # Confirmed commands already return directly to the local voice handler.
+        if action is None and self.policy.local_only(server, original):
             log(authorization, "completed" if ok else "failed")
             self.trace.append({**trace, "ok": ok})
-            raise LocalReply(original, output)
+            raise LocalReply(output)
         encoded = json.dumps(output, ensure_ascii=False)
         if len(encoded.encode()) > MAX_TOOL_BYTES:
             log(authorization, "result_too_large")
@@ -360,8 +334,12 @@ class Toolbox:
         log(authorization, "completed" if ok else "failed")
         self.trace.append({**trace, "ok": ok})
         privacy = self.policy.privacy
-        if ok and (privacy is None or (privacy.share_memory and privacy.share_files)):
-            self.activity.append(completed_activity(server, original, arguments, payload))
+        if (
+            ok
+            and (privacy is None or (privacy.share_memory and privacy.share_files))
+            and not self.policy.local_only(server, original)
+        ):
+            self.activity.append(completed_activity(server, original, payload))
         return encoded
 
 

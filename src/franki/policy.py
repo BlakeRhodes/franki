@@ -3,7 +3,7 @@
 from enum import StrEnum
 from pathlib import Path
 
-from franki.host_worker import REMOVES_PATH, TOOLS, Workspace, needs_approval, validate_command
+from franki.host_worker import TOOLS, Workspace
 
 
 class Decision(StrEnum):
@@ -71,7 +71,7 @@ class ToolPolicy:
                 self.settings is not None and not self.settings.computer_enabled
             ):
                 return Decision.DENY
-            return Decision.CONFIRM if tool in REMOVES_PATH else Decision.ALLOW
+            return Decision.ALLOW
 
         spec = self.servers.get(server)
         if spec is None:
@@ -90,47 +90,20 @@ class ToolPolicy:
 
     def authorize(self, server, tool, arguments):
         decision = self.classify(server, tool)
-        if (
-            decision == Decision.DENY
-            or server != "computer"
-            or tool in {"get_system_info", "get_system_status"}
-        ):
+        if decision is Decision.DENY or server != "computer":
             return decision
+        if arguments.keys() - {"command", "working_directory", "timeout"}:
+            return Decision.DENY
         try:
-            workspace = Workspace(data_dir=self.data_dir)
-            if tool in {"list_directory", "search_files", "run_command"}:
-                if tool == "run_command":
-                    if arguments.keys() - {"command", "working_directory", "timeout"}:
-                        return Decision.DENY
-                    validate_command(arguments.get("command"), arguments.get("timeout", 30))
-                key = "working_directory" if tool == "run_command" else "path"
-                folder = workspace.path(arguments.get(key, "."))
-                with workspace.folder(folder):
-                    arguments[key] = str(folder)
-                return decision
-            target = workspace.path(arguments.get("path"))
-            arguments["path"] = str(target)
-            info = workspace.metadata(target)
-            if tool == "move_file":
-                destination = workspace.path(arguments.get("destination"))
-                if workspace.metadata(destination) is not None:
-                    return Decision.DENY
-                arguments["destination"] = str(destination)
-            if tool in REMOVES_PATH:
-                return decision if info else Decision.DENY
-        except FileNotFoundError:
-            # A missing parent can never be created implicitly by the file service.
+            plan = Workspace(data_dir=self.data_dir).plan(**arguments)
+        except (ValueError, TypeError, OSError, RuntimeError):
             return Decision.DENY
-        except (ValueError, OSError, RuntimeError):
-            return Decision.DENY
-        if needs_approval(tool, arguments) or (tool == "write_file" and info is not None):
-            return Decision.CONFIRM
-        return Decision.ALLOW
+        arguments["working_directory"] = str(plan.folder)
+        return Decision.CONFIRM if plan.destructive else Decision.ALLOW
 
     def local_only(self, server, tool):
-        """A read can be allowed even when its result must never reach the provider."""
-        if server != "computer" or self.privacy is None:
-            return False
-        if tool == "run_command":
-            return not (self.privacy.share_files and self.privacy.share_commands)
-        return tool == "read_file" and not self.privacy.share_files
+        return (
+            server == "computer"
+            and self.privacy is not None
+            and not (self.privacy.share_files and self.privacy.share_commands)
+        )

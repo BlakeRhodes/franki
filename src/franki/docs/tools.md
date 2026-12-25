@@ -12,16 +12,16 @@ This works without computer tools, file sharing or a separate MCP service. The s
 
 Open **Franki configuration → Long-term memory and MCP tools → Enable computer tools**. This switch is on by default and saves immediately. It affects subsequent dispatches. Built-in memory and separately configured MCP services have their own permissions.
 
-The computer service requires a working systemd user manager, cgroup v2 CPU, memory and process limits, Bash, system Python, `setpriv` and [Bubblewrap](https://github.com/containers/bubblewrap) with user namespaces. On Debian or Ubuntu the relevant packages include `python3`, `util-linux` and `bubblewrap`. Check from the same user session that runs Franki.
+The computer service requires a working systemd user manager, cgroup v2 CPU, memory and process limits, Bash, `setpriv` and [Bubblewrap](https://github.com/containers/bubblewrap) with user namespaces. On Debian or Ubuntu the relevant packages include `util-linux` and `bubblewrap`. Check from the same user session that runs Franki.
 
 ```sh
 systemctl --user status
 cat /sys/fs/cgroup/cgroup.controllers
-ls /usr/bin/systemd-run /usr/bin/python3 /usr/bin/setpriv /usr/bin/bwrap /bin/bash
-/usr/bin/bwrap --help | grep -E -- '--disable-userns|--ro-bind-fd'
+ls /usr/bin/systemd-run /usr/bin/setpriv /usr/bin/bwrap /bin/bash
+/usr/bin/bwrap --help | grep -E -- '--disable-userns|--bind-fd|--ro-bind-fd'
 ```
 
-Look for `cpu`, `memory` and `pids` and both Bubblewrap flags. To test the actual isolation requirements from the project root, run Franki’s probe. It starts a short-lived user service and runs `true` inside the sandbox.
+Look for `cpu`, `memory` and `pids` and all three Bubblewrap flags. To test the actual isolation requirements from the project root, run Franki’s probe. It starts a short-lived user service and runs `true` inside the sandbox.
 
 ```sh
 uv run --no-sync python -c 'import asyncio, pathlib; from franki.executor import require_isolation; asyncio.run(require_isolation(pathlib.Path(".local"))); print("Computer isolation available")'
@@ -31,32 +31,37 @@ If the probe fails, check the user manager, installed versions and distribution 
 
 ## What you can ask
 
-| Request | Usual behavior |
-| --- | --- |
-| “Who am I?” or “How much disk space is free?” | System information and status need no approval. Exact shortcuts such as `whoami`, `pwd`, `uptime`, `df -h`, `free` and `ls ~` use structured operations in the default directory with the default timeout. |
-| “What day is it?” or “Run date.” | Franki can check the host’s current local date, weekday, time and timezone. Plain and formatted `date` commands can run immediately. |
-| “Find files with invoice in the name.” | Lists or searches eligible names. Search examines up to 10,000 entries and returns up to 100 matches. Narrow the folder if truncated. |
-| “Create a file called groceries in my home folder.” | Creating an ordinary document at an unused path needs no approval. Extensionless names work. |
-| “Read groceries.” | Eligible reads run immediately. If file sharing is off, Franki speaks the result locally. |
-| “Rename groceries to shopping.” | Moving, trashing or overwriting an existing file requires [spoken confirmation](security.md). |
-| “Create a folder called Recipes in Documents.” | A sandboxed command can create the folder automatically if it doesn’t already exist. |
+Franki has one built-in computer tool, `computer.run_command`. Every request to operate the host goes through a fresh, noninteractive Bash process. Franki passes the selected command to Bash unchanged. Settings, saved memories, bundled guides and separately connected MCP services have their own interfaces.
 
-Franki runs routine actions immediately with computer tools enabled. A change that removes a file from its original path or replaces its contents needs a separate approval. Use the dedicated move, trash and write tools for those changes. The command sandbox cannot change existing host files, even with an approval.
+| Request | Example command | When it runs |
+| --- | --- | --- |
+| “What time is it?” | `date` | Immediately |
+| “Who am I?” | `whoami` | Immediately |
+| “List my home directory, including hidden names.” | `ls -la ~` | Immediately |
+| “Read groceries.” | `cat -- groceries` | Immediately |
+| “Create a note called groceries with the word milk.” | `printf '%s\n' milk > groceries` | Immediately for a new file. Replacing a file requires approval. |
+| “Rename groceries to shopping.” | `mv -- groceries shopping` | After approval |
+| “Delete shopping.” | `rm -- shopping` | After approval. Franki keeps no recovery copy. |
 
-## File boundaries
+For a destructive command, listen to the proposed action. The live **Debug log → Confirmations** line shows the full command and working directory. [Approve or cancel](security.md) using the paired Echo. Approval covers that exact command once. A change to a checked file, directory or setting can invalidate the request.
 
-Relative paths start at home. A `~/src` symlink to the recognized parent of Franki’s checkout can also expose projects there. Franki excludes its own checkout and data, hidden paths, common credential names and browser profiles. Listing hidden directory names does not grant access to their contents. Name filters cannot detect secrets in an ordinary document.
+## How the shell runs
 
-- Franki can read eligible files and create new text files anywhere in the permitted workspace. The parent folder must already exist. A filename or extension alone never grants access to a protected path.
-- Reads default to 32 KiB and can request up to 1 MiB. Writes are limited to 1 MiB. Text is UTF-8. New files use mode 0600. Replacements require the exact prior content and preserve ordinary permission bits.
-- File operations require regular, singly linked files. Symlinks and nested mounts are refused. Moves need an existing destination folder and unused name on the same filesystem.
-- Trash moves a file into a private `.franki-trash/<id>/` at the workspace root. For recovery read `original`, check that the old path is free and move `file` back. This trash has no automatic expiry.
+The working directory defaults to the home of the Linux account running Franki. Each call can choose another eligible directory. Ask Franki to work in the folder containing your files. A change of directory or a shell variable lasts for one call.
 
-## Shell boundaries
+Bash and its programs operate directly on the host files. A host file watcher can see a creation or deletion as it happens. Linux auditing can record program executions and system calls according to the host's configuration. The shell starts without interactive profiles, aliases or terminal history. Franki's own persistent security log omits command text and output.
 
-Each request starts a resource-limited user service. Bash runs without host network, desktop session, agent sockets or privilege escalation. It gets up to 256 eligible read-only input files directly in the working folder. Existing subdirectories are omitted. Choose a folder containing only inputs you are willing to expose to the command.
+A command can change a file before it exits. Failure, timeout and cancellation do not roll those changes back. Check the result before repeating a command.
 
-After success, only newly created regular files and directories are copied back, up to 256 entries and 64 MiB. A copy failure can leave partial output. Check the folder before retrying. Jobs have one CPU’s worth of time, 512 MiB of memory and 48 tasks. The command timeout defaults to 30 seconds and allows 1–120 seconds. The service has five extra seconds for setup and cleanup. Each output stream retains up to 32 KiB. [Provider privacy](providers.md) controls whether the model can see the output. Local speech can include up to 500 characters of private results.
+## What the sandbox does
+
+Bubblewrap gives Bash access to the selected working directory. It blocks access to the host network, desktop session, agent sockets and privilege escalation. The directory is mounted from the host. The shell has private temporary space.
+
+- Select a directory under home. A recognized `~/src` alias can also select a project outside home. Franki excludes its own checkout, data directory, hidden paths, common credential names and browser profiles. Directory listings can show protected names. Name filters cannot detect secrets inside ordinary documents.
+- Existing subdirectories have to be selected as a working directory for a separate call. Keep changes in a single folder. Use literal filenames. The worker checks regular files and rejects linked or protected targets.
+- Franki checks the Bash syntax for changes to existing files. Unrelated existing files remain read-only. Commands with no recognized write target run with a read-only working directory. Use direct commands with literal targets for changes. Franki rejects combinations that would give a nested shell or an unrecognized program write access.
+- Each call runs in a systemd user service limited to one CPU's worth of time, 512 MiB of memory and 48 tasks. The timeout defaults to 30 seconds and allows 1–120 seconds. The service has five extra seconds for setup and cleanup.
+- Each output stream retains up to 32 KiB. [Provider privacy](providers.md) controls whether the model can receive command output. Franki can speak up to 500 characters of private output locally.
 
 ## Connect an external MCP server
 

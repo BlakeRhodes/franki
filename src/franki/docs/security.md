@@ -40,9 +40,9 @@ Franki uses owner-only files for sensitive settings. Anyone controlling that acc
 
 ## Approve one action
 
-With [computer access](tools.md) enabled, reading the clock, running sandboxed commands, reading eligible files and creating new files or folders can happen immediately. Replacing a file, moving it away from its current path, sending it to Trash or forgetting a memory needs approval. External tools keep their configured permissions.
+With [shell access](tools.md) enabled, routine commands such as `date`, listings, reads and new file creation can run immediately. Replacing, moving or deleting a file and forgetting a memory require approval. An approved `rm` deletes the file directly. Franki cannot undo it. External tools keep their configured permissions.
 
-1. To test a prompt, ask Franki to replace a test note you created earlier. Listen to the proposed action. In **Debug log**, choose **All sources** or **Confirmations** and resume **Live**. A highlighted `franki.confirm` line shows the pending action and the time left.
+1. To test a prompt, ask Franki to replace a test note you created earlier. Listen to the proposed action. In **Debug log**, choose **All sources** or **Confirmations** and resume **Live**. A highlighted `franki.confirm` line shows the pending action and the time left. For shell commands, check the full command and working directory on this line.
 2. Wait for the Echo to finish speaking. If you want the proposed action, hold the button again, say **“Yes”**, then release. “Yes, please”, “Yep”, “Go ahead”, “Yes, confirm” and “Yes, confirmed” also work.
 3. Say **“No”** or **“Cancel”** to decline. Words like “stop” and “wait” cancel the action even if you also said “yes”. To change the target, cancel and make a fresh request.
 
@@ -58,4 +58,4 @@ A disconnect, interrupted prompt, settings change or restart can clear a pending
 
 Disconnect or power down a misplaced Echo. Disable computer tools and revoke unneeded external grants. For immediate isolation, stop the receiver and [restart on loopback](install.md). Rotate the pairing key before returning to the LAN. Turning off a permission cannot undo a completed operation or reliably stop work already dispatched.
 
-Under **Debug log → Security**, review the last 50 authentication, confirmation and tool events. The audit database omits command lines, paths, credentials, file contents and replies. Session IDs identify connections. Target identifiers change on restart. If Franki cannot log the start of an action it blocks execution. The local audit database can be altered by the Linux account. The separate recording log may contain sensitive text.
+Under **Debug log → Security**, review the last 50 authentication, confirmation and tool events. The audit database omits command lines, paths, credentials, file contents and replies. Session IDs identify connections. Target identifiers change on restart. If Franki cannot log the start of an action it blocks execution. The local audit database can be altered by the Linux account. The separate recording log may contain sensitive text. Host process monitoring and operating system logs can include the full shell command.

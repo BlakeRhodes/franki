@@ -74,12 +74,12 @@ async def test_audit_excludes_arguments_results_and_model_invented_names(tmp_pat
             )["ok"]
             (tmp_path / "private-document").write_text("private")
             assert (
-                json.loads(await box.call("computer__trash_file", {"path": "private-document"}))[
-                    "error"
-                ]
+                json.loads(
+                    await box.call("computer__run_command", {"command": "rm -- private-document"})
+                )["error"]
                 == "confirmation_required"
             )
-            await box.call("computer__read_file", {"path": ".private-name"})
+            await box.call("computer__run_command", {"command": "touch .private-name"})
             await box.call("unconnected__injected-secret", {})
     finally:
         current.reset(token)
@@ -94,7 +94,7 @@ async def test_audit_excludes_arguments_results_and_model_invented_names(tmp_pat
     settings.audit.path = tmp_path / "unavailable" / "audit.sqlite3"
     async with MCPRegistry(settings.directory / "memory.sqlite3", settings=settings).open() as box:
         output = json.loads(
-            await box.call("computer__write_file", {"path": "test", "content": "text"})
+            await box.call("computer__run_command", {"command": "printf text > test"})
         )
         assert not output["ok"] and not (tmp_path / "test").exists()
 
