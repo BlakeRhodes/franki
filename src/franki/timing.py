@@ -1,0 +1,80 @@
+"""Local per-attempt latency measurements; durations use a monotonic clock."""
+
+import json
+import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from pathlib import Path
+from time import perf_counter
+from uuid import uuid4
+
+from franki.storage import write_private
+
+current: ContextVar["TurnTiming | None"] = ContextVar("turn_timing", default=None)
+
+
+class TurnTiming:
+    def __init__(self, recording: Path, origin: str, started: float | None = None):
+        self.device_session = None
+        self.model_requests = 0
+        self.recording = recording
+        self.started = perf_counter() if started is None else started
+        self.saved = False
+        self.data = {
+            "attempt": uuid4().hex,
+            "recording": recording.name,
+            "started_at": datetime.now(UTC).isoformat(),
+            "origin": origin,
+            "status": "pending",
+            "stages": {},
+            "milestones": {},
+            "metadata": {},
+        }
+
+    @staticmethod
+    def read(recording: Path) -> dict | None:
+        try:
+            data = json.loads(recording.with_suffix(".timing.json").read_text())
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def duration(self, name: str, seconds: float):
+        item = self.data["stages"].setdefault(name, {"seconds": 0.0, "calls": 0})
+        item["seconds"] += max(0.0, seconds)
+        item["calls"] += 1
+
+    def mark(self, name: str):
+        self.data["milestones"].setdefault(name, max(0.0, perf_counter() - self.started))
+
+    def save(self, status: str):
+        self.data["status"] = status
+        try:
+            previous = self.read(self.recording) if self.saved else None
+            if previous and previous.get("attempt") != self.data["attempt"]:
+                return  # An older playback must not overwrite a newer retry's measurements.
+            write_private(
+                self.recording.with_suffix(".timing.json"),
+                json.dumps(self.data),
+            )
+            self.saved = True
+        except OSError:
+            # Diagnostics must never prevent a reply or stop a worker.
+            print(f"Could not save timing for {self.recording.name}", file=sys.stderr)
+
+
+@contextmanager
+def stage(name: str):
+    timing = current.get()
+    started = perf_counter()
+    try:
+        yield
+    finally:
+        if timing is not None:
+            timing.duration(name, perf_counter() - started)
+
+
+def metadata(**values):
+    if timing := current.get():
+        timing.data["metadata"].update(values)

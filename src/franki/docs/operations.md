@@ -1,0 +1,75 @@
+# Storage, updates and recovery
+
+Franki stores private state in `.local/` under its working directory by default. Keep that directory private, including any copies. Start Franki from the same project root each time. Starting elsewhere can create a different set of keys and an empty archive.
+
+## What lives where
+
+| Path under the data directory | Contents |
+| --- | --- |
+| `admin.key` | Local admin credential |
+| `tls/ca.key` and `tls/ca.pem` | Private CA signing key and public certificate used for the Echo connection |
+| `settings.json` | Pairing and service credentials, model, prompt, permissions and retention |
+| `network.json` | Optional reserved address pair for LAN audio |
+| `recordings/` | Microphone WAV, transcript text and JSON, response text and JSON, speech status and timings |
+| `speech/` | Synthesized reply WAVs |
+| `memory.sqlite3` | Topics, notes, archived conversations and forgotten-recording markers |
+| `security.sqlite3` | Security events |
+| `models/`, `voices/` | Downloaded Whisper and Piper files |
+| `platformio/` | Firmware toolchain when using the documented build commands |
+
+For a custom directory, pass `--data-dir` with the same private path on every start. The receiver looks for keys, network configuration, recordings and models there. The standalone asset command uses `.local/` in the current directory. With a custom location, the receiver can download models there on first use.
+
+## Set retention before accumulating recordings
+
+Go to **Franki configuration → Storage and retention**. Choose separate lifetimes for audio, transcripts, replies and timings, and security events. Select **Save retention settings**.
+
+- **0 days** keeps a category indefinitely. This is the default.
+- **1–3650 days** permanently removes expired data, including existing files. Cleanup runs at startup and hourly when idle. File age follows modification time. A content-free status can remain beside a WAV to prevent automatic reprocessing.
+- **Recording storage limit** defaults to 2048 MiB across recordings and speech. It accepts 64–65536 MiB. Franki reserves room for pending work and checks for at least 128 MiB of additional free space. It can reject a recording or retry near the limit. Lowering the limit does not immediately free space.
+
+These settings leave [long-term memory](memory.md), backups, model caches and computer-tool trash alone. Stored replies can contain provider output and private tool results.
+
+## Stop and back up
+
+Wait for playback and pending work to finish. Stop foreground Franki with **Ctrl+C**. Stop any standalone memory client. If you run an existing service, use its service manager instead. Keep the host stopped while copying the databases and any associated journal files.
+
+For the default directory, the following example copies all state and caches into a new private folder under home. Check available space first. Keep backups outside the checkout and out of shared or synced folders.
+
+```sh
+du -sh .local
+backup=$(mktemp -d "$HOME/.franki-backup.XXXXXXXX") &&
+  cp -a .local "$backup/" &&
+  printf 'Backup directory: %s\n' "$backup"
+```
+
+Check that the copy succeeded before changing anything. Keep a protected off-device copy if needed. Backups retain keys, recordings and memories that you may later forget.
+
+## Update a checkout
+
+After backing up and updating the source, run the following from the project root. Include `--group firmware` on the sync command if you also use PlatformIO.
+
+```sh
+uv sync --locked
+uv run --no-sync python -m franki.assets
+uv run --no-sync franki
+```
+
+Use your original start options if you changed the data path, addresses or ports. For an existing service, restart it instead of launching a second instance. Reopen the host page, sign in and verify the Echo. Firmware changes require a [separate USB upload](firmware.md).
+
+## Keep the Echo trust intact
+
+Each receiver start issues a new server certificate valid for up to 365 days under the same CA. Check its expiry in **ATOM Echo setup**. Restart Franki before expiry. Restarting the receiver or changing its IP does not require reflashing while the CA remains the same.
+
+Keep the `tls/` directory (0700) and both files (0600) in a protected backup. The CA lasts 3650 days. Run `uv run --no-sync python -m franki.echo_tls` to see its fingerprint and expiry. If one file is missing or the pair mismatches, restore the matching pair with the receiver stopped. Losing both creates a new identity on the next start.
+
+For a lost, compromised or expiring CA, stop Franki, move the old `tls/` directory to private storage, generate a new CA and [rebuild and reflash](firmware.md). Rotate the device key, especially if the previous CA could be in someone else’s hands. Replacing the CA without updating the board prevents it from connecting.
+
+## Recover access or settings
+
+- **Lost admin key.** If the file exists and is private, read it on the host. If compromised, stop Franki, move `admin.key` into a private location outside the checkout and restart. Franki generates a new key. The Echo pairing key is separate.
+- **Lost or exposed device key.** Use [pairing key rotation](security.md). Update the device after saving the replacement.
+- **Startup fails after an address change.** Use the [loopback-only command](install.md) and correct the address reservations, firewall and `network.json` before restarting normally.
+- **Damaged settings.** Stop Franki and preserve the current data directory. Restore just `settings.json` from a known good backup with owner-only permissions. Start on loopback, review keys, provider sharing, computer access and MCP permissions, then reconnect. An older backup can restore revoked credentials.
+- **Damaged memory database.** Stop all clients and preserve the entire current database and its journals separately. Restore a consistent stopped backup as a unit. Mixing files from different snapshots risks data loss. Restoring an old archive loses newer changes and can reintroduce forgotten information.
+
+Check the [debug log](troubleshooting.md) after recovery. Startup can resume unfinished transcription and the newest unanswered turn. A configured provider can receive that transcript. Startup recovery cannot use tools.

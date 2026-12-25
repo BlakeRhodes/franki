@@ -1,0 +1,48 @@
+# Models and privacy
+
+Open **Franki configuration → Reasoning model & character**. Choose one provider. Whisper handles English transcription on the host and Piper turns the answer into speech. The selected model handles topic selection and answers.
+
+## OpenAI
+
+1. Create an API key for your project using the [OpenAI API quickstart](https://developers.openai.com/api/docs/quickstart). API usage is billed separately from ChatGPT.
+2. Select **OpenAI** and a model your API project can access. The dropdown is a list built into Franki. Its default is `gpt-6.3-astra`. Selecting a name does not confirm account access.
+3. Enter the key in **OpenAI API key**. On later saves, leaving this blank preserves it. To clear it, select **Remove saved API key** and save.
+
+Franki uses the Responses API. Topic selection and answering can make separate requests, with additional requests for tools. Review the privacy choices below before the first question.
+
+## Ollama
+
+Install [Ollama for Linux](https://docs.ollama.com/linux) on the host. If it is already running as a service, use that service. Otherwise run `ollama serve` in a separate terminal. Install a model that fits your system and supports [structured output](https://docs.ollama.com/capabilities/structured-outputs) and [tool calls](https://docs.ollama.com/capabilities/tool-calling). For example, use the [Ollama CLI](https://docs.ollama.com/cli) to download and list a model.
+
+```sh
+ollama pull qwen3
+ollama ls
+```
+
+Select **Ollama**, enter the server base URL (normally `http://127.0.0.1:11434`), select **Load installed models** and choose the installed model. Franki does not install models for you. Local Ollama needs no OpenAI key.
+
+For local inference use a locally installed model on the host. A remote server or [cloud model](https://docs.ollama.com/quickstart) can send data off this computer. Use a trusted HTTPS endpoint for a remote service. Enter the final base URL without credentials, query parameters or `/api/chat`. Franki does not follow redirects.
+
+## Decide what the provider may receive
+
+> **All three sharing options start enabled.** When generating an answer, Franki sends the current transcript and character prompt to the selected provider. Computer status, directory listings and filename matches can reach it whenever those tools are available. Disable computer tools separately to prevent that access.
+
+| Under Provider privacy | What clearing the box does |
+| --- | --- |
+| Share file contents and external tool results | Pauses external MCP tools. Local file reads need confirmation and can be spoken locally. |
+| Allow command output in later conversations | Keeps command results out of later provider history and retrieval. Sharing them requires both command and file sharing. |
+| Share saved memories, topic titles and earlier conversation history | Starts fresh context and disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
+
+The choices apply to future requests. Franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. See [memory](memory.md).
+
+## Save and test
+
+Edit **Franki’s character prompt** for tone and length. Keep secrets out of the prompt. Select **Save settings** and record a new question. Existing queued replies keep their prior settings. Saving alone does not trigger playback.
+
+Look for `franki.response` followed by `franki.speech` in **Debug log**. The LED turns cyan as the Echo speaks, then returns to green. Use **Retry latest** while live to regenerate the last completed transcript without tools. This can incur charges.
+
+If models fail to load or the answer never arrives, use [logs and troubleshooting](troubleshooting.md).
+
+---
+
+Next → [Review security and confirmations](security.md)

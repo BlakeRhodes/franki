@@ -1,0 +1,52 @@
+# Development
+
+Run commands from the project root. Install [uv and Python](install.md) and a recent Node.js for the JavaScript tests. The browser receives plain HTML, CSS and JavaScript without a frontend build.
+
+## Source map
+
+| Location | Purpose |
+| --- | --- |
+| `firmware/atom-echo/` | PlatformIO project and ESP32 firmware |
+| `src/franki/receiver.py` | Separate device and local administration listeners |
+| `src/franki/static/` | Host interface and documentation styles |
+| `src/franki/docs/` | Markdown guides bundled in the Python package |
+| `src/franki/documentation.py` | Guide navigation, allowed pages and HTML rendering |
+| `tests/` | Python integration tests and JavaScript tests |
+
+Use relative Markdown links between guides. Register each new guide in `GUIDES` and link it from the index. The local reader renders the Markdown with raw HTML disabled. Only include material appropriate for a local reader before sign-in. Keep credentials, private examples and machine-specific output out of these files.
+
+## Run checks
+
+```sh
+uv sync --locked --group firmware
+uv run --no-sync pytest -q
+uv run --no-sync ruff check src tests scripts firmware/atom-echo/trust.py
+node tests/test_ui.mjs
+scripts/check-security.sh
+```
+
+The security script audits locked dependencies and checks the pinned speech assets. It needs network access for advisories and missing downloads. Use [the firmware build](firmware.md) to verify compilation separately. The upload command replaces device firmware.
+
+Tests use simulated devices and providers. To check real hardware, record a short question, verify the transcript, listen to the reply, reconnect the Echo and repeat. Test power-bank behavior and Wi-Fi coverage in the intended room.
+
+## Keep local data out of Git
+
+Keep `uv.lock`, `.python-version` and the firmware project files including `platformio.ini`, `sdkconfig.defaults`, `partitions.csv` and `dependencies.lock` in source control. The generated environment, build products, model files and PlatformIO cache stay local.
+
+Keep the entire `.local/` directory private. Use the default directory or place a custom data directory and standalone memory database outside the checkout. Store backups and exports outside the checkout too. Ignoring common filenames cannot prevent a renamed copy or a pasted transcript from being committed.
+
+Review the file list and staged diff in a private terminal before committing.
+
+```sh
+git status --short --untracked-files=all
+git diff --cached
+```
+
+If a secret was exposed, revoke it with its issuer. Removing a file from a later commit leaves earlier history intact. See [security](security.md).
+
+## Implementation references
+
+- [WiFiManager portal](https://github.com/tzapu/WiFiManager) and [Arduino WebSockets](https://github.com/Links2004/arduinoWebSockets)
+- [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [pinned Whisper model](https://huggingface.co/Systran/faster-whisper-small.en/tree/d1d751a5f8271d482d14ca55d9e2deeebbae577f)
+- [Piper Python API](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/API_PYTHON.md) and [Lessac voice model card](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/lessac/medium/MODEL_CARD)
+- [OpenAI function calling](https://developers.openai.com/api/docs/guides/function-calling), [Ollama chat](https://docs.ollama.com/api/chat) and [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)

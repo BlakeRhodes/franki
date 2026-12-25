@@ -1,0 +1,174 @@
+import json
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+from test_responses import config_body, transcript
+
+from franki import admin
+from franki.conversation import Conversations
+from franki.destinations import direct_client, validate_url
+from franki.mcp_tools import MCPRegistry
+from franki.memory import MemoryStore
+from franki.receiver import Receiver
+from franki.settings import Settings
+
+
+async def test_admin_session_guards_reads_changes_and_key_reveal(tmp_path, monkeypatch):
+    receiver = Receiver(tmp_path / ".local")
+    directory = receiver.settings.directory
+    directory.chmod(0o775)
+    Settings(directory)
+    assert directory.stat().st_mode & 0o777 == 0o700
+    monkeypatch.setattr(admin, "LIFETIME", 60)
+    async with TestClient(TestServer(receiver.setup_app())) as client:
+        assert (await client.get("/")).status == 200
+        assert (await client.get("/static/app.js")).status == 200
+        for path in ("settings", "debug-log", "mcp-settings", "response-settings", "models"):
+            assert (await client.get("/" + path)).status == 401
+        assert (await client.post("/login", json={"key": receiver.settings.token})).status == 401
+        path = directory / "admin.key"
+        assert path.stat().st_mode & 0o777 == 0o600
+        login = {"key": path.read_text().strip()}
+        session = await (await client.post("/login", json=login)).json()
+        headers = {"X-Franki-Session": session["session"]}
+        status = await client.get("/settings", headers=headers)
+        assert status.status == 200 and "device_token" not in await status.json()
+        assert receiver.settings.token not in await status.text()
+        assert status.headers["Cache-Control"] == "no-store"
+        for path in ("settings", "tool-policy", "reveal-key", "retry-recording", "logout"):
+            assert (await client.post("/" + path, json={}, headers=headers)).status == 403
+        headers["X-Franki-CSRF"] = session["csrf"]
+        assert (
+            await client.post(
+                "/reveal-key", json={}, headers={**headers, "Origin": "https://example.invalid"}
+            )
+        ).status == 403
+        result = await client.post("/reveal-key", json={}, headers=headers)
+        assert await result.json() == {"device_token": receiver.settings.token}
+        large = config_body(character_prompt="x" * (512 * 1024))
+        assert (await client.post("/response-settings", json=large, headers=headers)).status == 413
+        assert not receiver.settings.response.ready
+        assert (await client.post("/logout", json={}, headers=headers)).status == 200
+        assert (await client.get("/settings", headers=headers)).status == 401
+        monkeypatch.setattr(admin, "LIFETIME", 0)
+        expired = await (await client.post("/login", json=login)).json()
+        assert (
+            await client.get("/settings", headers={"X-Franki-Session": expired["session"]})
+        ).status == 401
+
+
+async def test_debug_pages_and_login_rate_limit(tmp_path):
+    for i in range(5):
+        transcript(tmp_path, f"{i}.wav")
+    async with TestClient(TestServer(Receiver(tmp_path).setup_app())) as client:
+        login = {"key": (tmp_path / "admin.key").read_text().strip()}
+        session = await (await client.post("/login", json=login)).json()
+        headers = {"X-Franki-Session": session["session"]}
+        seen = []
+        offset = 0
+        while offset is not None:
+            page = await (
+                await client.get(f"/debug-log?offset={offset}&limit=2", headers=headers)
+            ).json()
+            assert 1 <= len(page["recordings"]) <= 2
+            seen.extend(record["recording"] for record in page["recordings"])
+            offset = page["next_offset"]
+        assert len(set(seen)) == len(seen) == 5
+        for query in ("offset=-1", "limit=51", "limit=0", "limit=oops"):
+            assert (await client.get("/debug-log?" + query, headers=headers)).status == 400
+        for _ in range(10):
+            assert (await client.post("/login", json={"key": "invalid"})).status == 401
+        assert (await client.post("/login", json=login)).status == 429
+
+
+async def test_credentials_never_follow_redirects_or_use_remote_http(tmp_path, monkeypatch):
+    settings = Settings(tmp_path)
+    spec = {"name": "notes", "url": "http://example.invalid/mcp", "token": "private"}
+    with pytest.raises(ValueError, match="HTTPS"):
+        settings.save_mcp_servers([spec])
+    for url in (
+        "http://[::1]:8000/mcp",
+        "http://127.0.0.1/mcp",
+        "http://localhost/mcp",
+        "https://example.invalid/mcp",
+    ):
+        settings.save_mcp_servers([{**spec, "url": url}])
+    for url in (
+        "http://169.254.169.254",
+        "http://0.0.0.0",
+        "https://example.invalid:0",
+        "http://127.0.0.1\\@example.invalid",
+        "http://user@localhost",
+        "http://localhost\n/",
+    ):
+        with pytest.raises(ValueError):
+            validate_url(url)
+    # Existing configuration is also checked at connection time.
+    from franki import mcp_tools
+
+    transport = AsyncMock()
+    monkeypatch.setattr(mcp_tools, "streamablehttp_client", transport)
+    async with MCPRegistry(tmp_path / "memory.sqlite3", [spec]).open() as box:
+        assert box.errors == ["MCP server notes is unavailable."]
+    transport.assert_not_called()
+
+    requests = []
+
+    def redirect(request):
+        requests.append(str(request.url))
+        return httpx.Response(307, headers={"location": "https://other.invalid/mcp"})
+
+    async with direct_client(transport=httpx.MockTransport(redirect)) as client:
+        assert (await client.get("https://example.invalid/mcp")).status_code == 307
+    assert requests == ["https://example.invalid/mcp"]
+
+
+async def test_privacy_controls_cover_routes_context_search_and_lookup(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    settings = Settings(tmp_path / ".local")
+    settings.save_response(config_body(share_files=False, share_commands=False))
+    assert Settings(settings.directory).response.sharing_mask == 0
+    store = MemoryStore(settings.directory / "memory.sqlite3")
+    try:
+        topic = store.select_topic(None, "Test")
+        store.archive_turn(topic, "file.wav", "request", "hidden file detail", exposure=1)
+        store.archive_turn(topic, "command.wav", "request", "hidden command detail", exposure=2)
+        store.archive_turn(topic, "ordinary.wav", "request", "ordinary answer", exposure=0)
+        hidden_id = store.search("command")["matches"][0]["id"]
+        assert len(store.context(topic["id"], mask=0)) == 2
+        assert "hidden file" not in str(store.context(topic["id"], mask=2))
+        assert "hidden command" not in str(store.context(topic["id"], mask=1))
+        assert len(store.context(topic["id"])) == 6
+        (tmp_path / "note").write_text("hidden file")
+        async with MCPRegistry(store.path, settings=settings).open() as box:
+            for query in ("hidden", ""):
+                result = json.loads(await box.call("memory__search_memory", {"query": query}))
+                assert result["ok"] and "hidden" not in str(result)
+            read = json.loads(await box.call("memory__read_memory", {"memory_id": hidden_id}))
+            assert read["ok"] and not read["result"]["found"]
+            assert (
+                json.loads(await box.call("computer__read_file", {"path": "note"}))["error"]
+                == "confirmation_required"
+            )
+            settings.save_response(config_body(share_memory=False))
+            assert (
+                json.loads(await box.call("memory__search_memory", {"query": ""}))["error"]
+                == "denied"
+            )
+        async with MCPRegistry(store.path, settings=settings).open() as box:
+            assert "memory__read_memory" not in {tool["name"] for tool in box.tools}
+            assert (
+                json.loads(await box.call("memory__search_memory", {"query": ""}))["error"]
+                == "denied"
+            )
+        router = AsyncMock()
+        context = await Conversations(store).prepare(
+            router, "current request", settings.response, "new.wav"
+        )
+        assert not context.history
+        router.choose_topic.assert_not_called()
+        assert "hidden command" in store.read(hidden_id)["content"]
+    finally:
+        store.close()

@@ -1,0 +1,74 @@
+# Flash the original ATOM Echo
+
+The Echo needs a firmware image built with the public certificate authority (CA) of the host it will connect to. An Echo already running this firmware for the same CA can go straight to [pairing](network.md). If your board uses plaintext or TLS 1.2, upgrade it over USB before switching to the TLS 1.3 receiver.
+
+> **Uploading replaces the firmware on the selected USB device.** Confirm the board and serial port first. The target is the original ESP32-PICO-D4 ATOM Echo. EchoS3R and Atomic Echo Base need different firmware.
+
+## Identify the port
+
+Connect the Echo directly with a USB data cable. From the project root, use the same terminal for these steps so PlatformIO keeps its toolchain under `.local/`.
+
+```sh
+uv sync --locked --group firmware
+uv run --no-sync python -m franki.echo_tls
+export PLATFORMIO_CORE_DIR="$PWD/.local/platformio8"
+uv run --no-sync pio device list
+```
+
+Compare the list with the board unplugged and plugged in if needed. Replace `/dev/ttyUSB0` below with the port that appeared. Close any program holding that port, including an open serial monitor.
+
+If Linux denies access, check the group and permissions with `ls -l /dev/ttyUSB0`. Follow [PlatformIO’s Linux USB access instructions](https://docs.platformio.org/en/latest/core/installation/udev-rules.html), reconnect the board and start a new login session if group membership changed. Run the build as your normal user.
+
+## Build and upload
+
+Start Franki or run the command above on the host to create or reuse its private CA. Match the printed SHA-256 fingerprint to **ATOM Echo setup** in the running host UI. The build embeds only the public certificate in the firmware. Use a trusted USB cable and a trusted build machine.
+
+For a custom data directory, pass `--data-dir` to `franki.echo_tls` and set `FRANKI_CA` to the absolute path of that directory’s `tls/ca.pem`. To build on a different machine, transfer **only ca.pem** over a trusted channel and verify the printed fingerprint. Never copy `ca.key` to the Echo or commit it.
+
+The [PlatformIO board](https://docs.platformio.org/en/latest/boards/espressif32/m5stack-atom.html), platform and libraries are pinned in `firmware/atom-echo/platformio.ini`. The first build downloads them. Allow about 6 GiB for the toolchain and build files, plus temporary space for downloads. Check the CA fingerprint again in the build output before upload.
+
+This project builds Arduino-ESP32 3.3.13 with ESP-IDF 5.5.6 using [pioarduino 55.03.313](https://github.com/pioarduino/platform-espressif32/releases/tag/55.03.313). Keep both frameworks enabled. The build uses `sdkconfig.defaults` to compile mbedTLS with TLS 1.3 and certificate time checks. An Arduino-only build with the precompiled libraries lacks these settings.
+
+```sh
+export ECHO_PORT=/dev/ttyUSB0
+uv run --no-sync pio run --project-dir firmware/atom-echo
+```
+
+After a successful build, upload to the verified port.
+
+```sh
+uv run --no-sync pio run --project-dir firmware/atom-echo \
+  --target upload --upload-port "$ECHO_PORT"
+uv run --no-sync pio device monitor --port "$ECHO_PORT" --baud 115200
+```
+
+## Get the setup password
+
+1. If you missed the startup output, tap the side reset button with the monitor open.
+2. Find **Setup Wi-Fi** in the serial output. The device generates and stores the password for **Franki-Echo**. Keep the serial output private.
+3. First boot opens the setup network. To reopen it on a configured device, hold the front button, press and release the side reset button, then release the front button once setup starts.
+
+The portal times out after five minutes. Repeat the reset sequence if needed. Keep the monitor open through pairing to see the assigned IP. Exit with **Ctrl+C** before another upload.
+
+---
+
+## Upgrade and rotate the pairing key
+
+1. Back up the host data directory privately. Keep its CA and the last working firmware image together with the matching server version for recovery.
+2. Install the current dependencies and build with the same host CA. Upload over USB. The original 4 MiB layout in `partitions.csv` keeps Wi-Fi and pairing settings in a separate partition. Avoid erasing flash.
+3. If the previous receiver already supports TLS 1.3, leave it running for a test. Wait for clock sync, a green LED and **TLSv1.3** in **ATOM Echo setup**. Ask a short question and listen for the reply. If upgrading from plaintext, stop the old receiver before uploading and start the new receiver for this test.
+4. Restart with the updated receiver and confirm **TLSv1.3** again. A TLS 1.2 board cannot connect to this version. If the upgrade fails, check [troubleshooting](troubleshooting.md) before changing the pairing key. For recovery, use a matched encrypted firmware and server backup.
+
+Rotate any pairing key previously sent over plaintext. With the new receiver running, close the serial monitor, confirm the USB port and run this from the project root. The command resets the selected device and replaces the pairing key on both sides.
+
+```sh
+uv run --no-sync python scripts/pair-echo.py "$ECHO_PORT"
+```
+
+The utility authenticates to the loopback admin API. It generates a fresh device key and writes it to the Echo during a 2.5-second boot window. After a USB acknowledgement it saves the same key on the host. It accepts `--data-dir` and `--setup-port` for custom installations. If interrupted, rerun it with the correct device attached. The admin key stays on the host.
+
+Check the connection again and test a spoken question. The same USB procedure can provision a fresh board’s key before joining Wi-Fi. Leave the portal’s pairing key blank to keep the USB-provisioned key. Use [manual setup](network.md) if the board needs new Wi-Fi or host details.
+
+---
+
+Next → [Pair and connect](network.md)

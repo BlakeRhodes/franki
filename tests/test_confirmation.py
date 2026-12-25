@@ -1,0 +1,402 @@
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from aiohttp import WSMessage, WSMsgType, web
+from test_responses import config_body
+from test_speech import Connection, SilentSynthesizer, drain_queue
+
+from franki.confirmation import CANCELLED, CHANGED, NO_PENDING, PromptRequired, VoiceConfirmations
+from franki.conversation import Conversations
+from franki.mcp_tools import MCPRegistry
+from franki.memory import MemoryStore
+from franki.receiver import RATE, Receiver
+from franki.responses import ResponseWorker
+from franki.settings import Settings
+from franki.speech import EchoSpeaker, SpeechWorker
+from franki.timing import TurnTiming, current
+from franki.transcription import TranscriptionWorker
+
+
+@pytest.fixture
+def flow(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    data = tmp_path / ".data"
+    settings = Settings(data)
+    settings.save_response(config_body())
+    voice = VoiceConfirmations(settings)
+    session = object()
+    registry = MCPRegistry(data / "memory.sqlite3", settings=settings)
+
+    def record(text, device=session):
+        voice.begin(device)
+        timing = TurnTiming(tmp_path / "live.wav", "capture_end_received")
+        voice.captured(timing)
+        voice.transcribed(timing, {"status": "completed", "text": text})
+        return timing
+
+    async def propose(tool, args, played=True):
+        timing = record("request")
+
+        async def submit(box, alias, params):
+            await voice.propose(box, alias, params, timing, "request")
+
+        async with registry.open(propose=submit) as box:
+            assert tool in {t["name"] for t in box.tools}
+            with pytest.raises(PromptRequired):
+                await box.call(tool, args)
+        if played is not None:
+            voice.playback(timing, voice.action.prompt, played)
+        return timing
+
+    yield voice, registry, record, propose
+    voice.reset()
+
+
+async def test_confirmed_command_runs_once_with_frozen_arguments(flow, tmp_path):
+    voice, registry, record, propose = flow
+    args = {"command": "printf one >> counter"}
+    await propose("computer__run_command", args)
+    assert "printf one >> counter" in voice.public()["detail"]
+    args["command"] = "touch changed"
+    assert not (tmp_path / "counter").exists()
+    text = "Yes, confirm."
+    timing = record(text)
+    result = {}
+    answer = await voice.execute(registry, timing, text, result)
+    assert "completed" in answer and result["tools_used"][-1]["decision"] == "approved"
+    assert not voice.public()
+    assert await voice.execute(registry, timing, text, {}) == CANCELLED
+    assert (tmp_path / "counter").read_text() == "one"
+    assert not (tmp_path / "changed").exists()
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "yes",
+        "No, yes confirm",
+        "yes confirm except the other file",
+        "Cancel",
+        "What time is it?",
+        "Yes, confirm?",
+    ],
+)
+async def test_non_approval_consumes_pending_action(flow, tmp_path, reply):
+    voice, registry, record, propose = flow
+    await propose("computer__run_command", {"command": "touch unexpected"})
+    assert await voice.execute(registry, record(reply), reply, {}) == CANCELLED
+    assert not voice.public() and not (tmp_path / "unexpected").exists()
+
+
+@pytest.mark.parametrize(
+    "case", ["no_playback", "failed", "expired", "disconnect", "policy", "replay", "tamper", "late"]
+)
+async def test_invalid_approval_cannot_dispatch(flow, tmp_path, case):
+    voice, registry, record, propose = flow
+    now = 0
+    voice.clock = lambda: now
+    original = await propose("computer__run_command", {"command": "touch unexpected"}, played=None)
+    now = 90
+    assert voice.public()["seconds_left"] is None
+    if case != "no_playback":
+        voice.playback(original, voice.action.prompt, case != "failed")
+    if case == "expired":
+        now += 60
+    if case == "disconnect":
+        voice.reset()
+    text = "Yes confirm"
+    timing = record("Cancel" if case == "tamper" else text)
+    if case == "policy":
+        voice.settings.save_tool_policy({"computer_enabled": False})
+    if case == "replay":
+        timing = TurnTiming(timing.recording, "response_enqueued")
+    if case == "late":
+        now += 61
+    assert await voice.execute(registry, timing, text, {}) == CANCELLED
+    assert not (tmp_path / "unexpected").exists()
+
+
+async def test_changed_file_and_explicit_overwrite(flow, tmp_path):
+    voice, registry, record, propose = flow
+    path = tmp_path / "note"
+    path.write_text("first")
+    args = {"path": "~/note", "expected_content": "first", "content": "second"}
+    await propose("computer__write_file", args)
+    assert "Replace" in voice.public()["prompt"]
+    path.write_text("edited")
+    assert await voice.execute(registry, record("yes confirm"), "yes confirm", {}) == CHANGED
+    assert path.read_text() == "edited"
+    await propose("computer__write_file", {**args, "expected_content": "edited"})
+    assert "saved" in await voice.execute(registry, record("yes confirm"), "yes confirm", {})
+    assert path.read_text() == "second"
+
+
+async def test_confirmed_memory_delete(flow):
+    voice, registry, record, propose = flow
+    store = MemoryStore(registry.database)
+    try:
+        saved = store.remember("Tea", "The user likes tea.")
+        await propose("memory__forget_memory", {"memory_id": saved["id"]})
+        assert store.read(saved["id"])["found"]
+        assert "forgot" in await voice.execute(registry, record("Yes confirm"), "Yes confirm", {})
+        assert not store.read(saved["id"])["found"]
+    finally:
+        store.close()
+
+
+async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    data = tmp_path / ".franki"
+    settings = Settings(data)
+    settings.save_response(config_body())
+    memory = MemoryStore(data / "memory.sqlite3")
+    speaker = EchoSpeaker()
+    synth = SilentSynthesizer()
+    speech = SpeechWorker(data, speaker, synth)
+
+    async def generate(text, config, history=None, toolbox=None):
+        assert text == "Make my folder"
+        await toolbox.call("computer__run_command", {"command": "mkdir myfolder"})
+        pytest.fail("The model continued after proposing the command")
+
+    client = SimpleNamespace(
+        choose_topic=AsyncMock(return_value={"topic_id": None, "title": "Folders"}),
+        generate=AsyncMock(side_effect=generate),
+    )
+    responses = ResponseWorker(
+        data, settings, client, on_response=speech.enqueue, conversations=Conversations(memory)
+    )
+    texts = iter(["Make my folder", "Yes, confirm.", "Yes confirm"])
+    transcriber = SimpleNamespace(
+        transcribe=lambda path: {"status": "completed", "text": next(texts)}
+    )
+    transcriptions = TranscriptionWorker(data, transcriber, responses.enqueue)
+    receiver = Receiver(data, transcriptions, responses, settings, speaker, speech)
+    workers = (transcriptions, responses, speech)
+
+    class Socket(Connection):
+        async def prepare(self, request):
+            pass
+
+        def __aiter__(self):
+            return self.iterate()
+
+        async def iterate(self):
+            def event(kind, **values):
+                return WSMessage(WSMsgType.TEXT, json.dumps({"type": kind, **values}), "")
+
+            yield event("hello", protocol=2, playback=True)
+            for i in range(3):
+                yield event("start", sample_rate=RATE)
+                yield WSMessage(WSMsgType.BINARY, bytes(3200), "")
+                yield event("end")
+                for worker in workers:
+                    await drain_queue(worker.queue)
+                path = receiver.recordings / receiver.last_recording
+                if not i:
+                    assert not (tmp_path / "myfolder").exists()
+                    assert "yes, confirm" in synth.calls[-1]
+                    assert "mkdir myfolder" not in responses.sidecar(path).read_text()
+                    assert receiver.confirmations.public()["seconds_left"] is not None
+                    retry = TurnTiming(path, "response_enqueued")
+                    token = current.set(retry)
+                    try:
+                        assert (
+                            await responses.answer("yes confirm", settings.response, path, {})
+                            == NO_PENDING
+                        )
+                    finally:
+                        current.reset(token)
+                    assert not (tmp_path / "myfolder").exists()
+                elif i == 1:
+                    assert (tmp_path / "myfolder").is_dir()
+                    assert "completed" in synth.calls[-1]
+                else:
+                    assert synth.calls[-1] == NO_PENDING
+
+    monkeypatch.setattr(web, "WebSocketResponse", lambda **kw: Socket(speaker))
+    for worker in reversed(workers):
+        await worker.start()
+    try:
+        await receiver.audio(
+            SimpleNamespace(
+                remote="127.0.0.1", headers={"Authorization": f"Bearer {settings.token}"}
+            )
+        )
+        client.generate.assert_awaited_once()
+        client.choose_topic.assert_awaited_once()
+    finally:
+        for worker in workers:
+            await worker.close()
+        memory.close()
+
+
+async def test_changed_command_target_and_changed_session(flow, tmp_path):
+    voice, registry, record, propose = flow
+    path = tmp_path / "note"
+    path.write_text("first")
+    await propose("computer__run_command", {"command": "mv note moved"})
+    path.write_text("changed")
+    assert await voice.execute(registry, record("yes confirm"), "yes confirm", {}) == CHANGED
+    await propose("computer__run_command", {"command": "mv note moved"})
+    assert (
+        await voice.execute(registry, record("yes confirm", object()), "yes confirm", {})
+        == CANCELLED
+    )
+    assert path.read_text() == "changed"
+
+
+async def test_external_approval_rechecks_target_and_binds_server(tmp_path, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from mcp.types import CallToolResult, ListToolsResult, Tool
+
+    from franki import mcp_tools
+
+    class Vault:
+        version = 1
+        deleted = False
+
+        async def list_tools(self, cursor=None):
+            return ListToolsResult(
+                tools=[
+                    Tool(name=name, inputSchema={"type": "object", "required": ["path"]})
+                    for name in ("delete_vault_file", "get_file_info")
+                ]
+            )
+
+        async def call_tool(self, name, arguments):
+            assert arguments == {"path": "example.md"}
+            if name == "delete_vault_file":
+                self.deleted = True
+            return CallToolResult(content=[], structuredContent={"mtime": self.version})
+
+    vault = Vault()
+
+    @asynccontextmanager
+    async def connect(spec):
+        yield vault
+
+    monkeypatch.setattr(mcp_tools, "HTTPMCPConnection", connect)
+    settings = Settings(tmp_path)
+    url = "http://example.invalid/mcp"
+    settings.save_mcp_servers([{"name": "obsidian", "url": url}])
+    settings.save_tool_policy(
+        {
+            "server": "obsidian",
+            "url": url,
+            "permissions": {"delete_vault_file": "confirm", "get_file_info": "allow"},
+        }
+    )
+    registry = MCPRegistry(tmp_path / "memory.sqlite3", settings.mcp_servers, settings=settings)
+    voice = VoiceConfirmations(settings)
+    device = object()
+
+    async def ask():
+        original = TurnTiming(tmp_path / "original.wav", "capture_end_received")
+        voice.begin(device)
+        voice.captured(original)
+        voice.transcribed(original, {"status": "completed", "text": "delete example"})
+
+        async def submit(box, alias, params):
+            await voice.propose(box, alias, params, original, "delete example")
+
+        async with registry.open(propose=submit) as box:
+            with pytest.raises(PromptRequired):
+                await box.call("obsidian__delete_vault_file", {"path": "example.md"})
+        assert "example.md" in voice.action.prompt
+        voice.playback(original, voice.action.prompt, True)
+        voice.begin(device)
+        reply = TurnTiming(tmp_path / "reply.wav", "capture_end_received")
+        voice.captured(reply)
+        voice.transcribed(reply, {"status": "completed", "text": "yes confirm"})
+        return reply
+
+    reply = await ask()
+    vault.version += 1
+    assert await voice.execute(registry, reply, "yes confirm", {}) == CHANGED
+    assert not vault.deleted
+    reply = await ask()
+    assert not vault.deleted
+    assert "completed" in await voice.execute(registry, reply, "yes confirm", {})
+    assert vault.deleted
+
+
+async def test_move_and_recoverable_trash_need_separate_confirmations(flow, tmp_path):
+    voice, registry, record, propose = flow
+    source = tmp_path / "report"
+    destination = tmp_path / "renamed"
+    source.write_text("keep")
+    source.chmod(0o640)
+    move = {"path": "report", "destination": "renamed"}
+    await propose("computer__move_file", move)
+    assert "report" in voice.action.prompt and "renamed" in voice.action.prompt
+    assert not destination.exists()
+    destination.write_text("occupied")
+    assert await voice.execute(registry, record("yes confirm"), "yes confirm", {}) == CHANGED
+    assert destination.read_text() == "occupied"
+    destination.unlink()
+    await propose("computer__move_file", move)
+    assert "moved" in await voice.execute(registry, record("yes confirm"), "yes confirm", {})
+    assert not source.exists() and destination.read_text() == "keep"
+    await propose("computer__trash_file", {"path": "renamed"})
+    assert destination.exists()
+    assert "trash" in await voice.execute(registry, record("yes confirm"), "yes confirm", {})
+    assert not destination.exists()
+    (recovered,) = (tmp_path / ".franki-trash").iterdir()
+    assert (recovered / "original").read_text() == str(destination)
+    assert (recovered / "file").read_text() == "keep"
+    assert (recovered / "file").stat().st_mode & 0o777 == 0o640
+
+
+async def test_confirmed_forgetting_can_remove_bound_sources(flow):
+    voice, registry, record, propose = flow
+    store = MemoryStore(registry.database)
+    try:
+        recordings = registry.database.parent / "recordings"
+        recordings.mkdir()
+        path = recordings / "source.wav"
+        for suffix in (".wav", ".txt", ".json", ".response.txt"):
+            path.with_suffix(suffix).write_text("original")
+        topic = store.select_topic(None, "Private topic")
+        store.archive_turn(topic, path.name, "request", "reply")
+        args = {"memory_id": store.search("request")["matches"][0]["id"], "remove_sources": True}
+        await propose("memory__forget_memory", args)
+        assert "Permanently delete" in voice.action.prompt
+        path.with_suffix(".txt").write_text("changed")
+        assert await voice.execute(registry, record("yes confirm"), "yes confirm", {}) == CHANGED
+        assert path.exists() and store.read(args["memory_id"])["found"]
+        await propose("memory__forget_memory", args)
+        assert await voice.execute(registry, record("cancel"), "cancel", {}) == CANCELLED
+        assert path.exists()
+        await propose("memory__forget_memory", args)
+        answer = await voice.execute(registry, record("yes confirm"), "yes confirm", {})
+        assert "removed" in answer
+        assert not any(path.with_suffix(s).exists() for s in (".wav", ".txt", ".json"))
+        assert path.with_suffix(".response.txt").exists()
+        assert not store.read(args["memory_id"])["found"]
+        assert any(
+            e["operation"] == "forget_with_sources" and e["confirmation"] == "approved"
+            for e in voice.settings.audit.recent()
+        )
+    finally:
+        store.close()
+
+
+async def test_expiry_is_audited_without_command_text(flow, monkeypatch):
+    import asyncio
+
+    from franki import confirmation
+
+    voice, _, _, propose = flow
+    monkeypatch.setattr(confirmation, "WINDOW", 0.01)
+    await propose("computer__run_command", {"command": "echo never-log-this"})
+    await asyncio.sleep(0.05)
+    assert not voice.action
+    events = voice.settings.audit.recent()
+    assert any(e["confirmation"] == "expired" for e in events)
+    assert "never-log-this" not in str(events)

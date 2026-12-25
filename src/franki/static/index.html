@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Franki · Host</title>
+  <link rel="stylesheet" href="/static/style.css?v=wss1">
+</head>
+<body>
+<main>
+  <h1 class="brand">Franki <span>/ Host</span></h1>
+  <form id="login" class="log-entry" method="post">
+    <h3>Sign in to manage Franki</h3>
+    <p class="hint">Use the admin key from <code>.local/admin.key</code> in Franki’s project directory. The Echo uses a separate pairing key.</p>
+    <label for="admin-key">Admin key</label>
+    <input type="password" id="admin-key" autocomplete="current-password" maxlength="128" required>
+    <button type="submit">Sign in</button>
+    <p id="login-status" role="status"></p>
+    <a class="docs-link" href="/docs/" target="_blank" rel="noopener noreferrer">Documentation ↗</a>
+  </form>
+  <div id="console" hidden>
+  <div class="host-status">
+    <p id="status" role="status">Checking connection…</p>
+    <a class="docs-link" href="/docs/" target="_blank" rel="noopener noreferrer">Documentation ↗</a>
+    <button id="logout" type="button">Sign out</button>
+  </div>
+  <aside id="pending-action" class="log-entry" role="status" hidden>
+    <h3>Spoken confirmation</h3>
+    <p id="pending-prompt"></p>
+    <pre id="pending-detail"></pre>
+    <p id="pending-time" class="hint"></p>
+  </aside>
+  <nav class="tabs" role="tablist" aria-label="Franki sections">
+    <button id="tab-debug" type="button" role="tab" aria-controls="panel-debug" aria-selected="true">Debug log</button>
+    <button id="tab-franki" type="button" role="tab" aria-controls="panel-franki" aria-selected="false" tabindex="-1">Franki configuration</button>
+    <button id="tab-echo" type="button" role="tab" aria-controls="panel-echo" aria-selected="false" tabindex="-1">ATOM Echo setup</button>
+  </nav>
+  <section id="panel-debug" class="tab-panel" role="tabpanel" aria-labelledby="tab-debug">
+    <div class="terminal">
+      <div class="log-controls">
+        <button id="follow" type="button" aria-pressed="true" title="Pause automatic updates">Live</button>
+        <select id="log-source" aria-label="Log source">
+          <option value="all">All sources</option>
+          <option value="recording">Recordings</option>
+          <option value="security">Security</option>
+        </select>
+        <select id="log-level" aria-label="Minimum log level">
+          <option value="DEBUG">DEBUG+</option>
+          <option value="INFO" selected>INFO+</option>
+          <option value="WARN">WARN+</option>
+          <option value="ERROR">ERROR</option>
+        </select>
+        <input type="search" id="log-search" autocomplete="off" spellcheck="false" aria-label="Filter log lines" placeholder="Filter by text, component or ID">
+        <label class="checkbox"><input type="checkbox" id="log-wrap" checked>Wrap</label>
+        <button id="copy-log" type="button" title="Copy the visible log lines">Copy</button>
+      </div>
+      <pre id="debug-log" tabindex="0" role="textbox" aria-multiline="true" aria-readonly="true"
+        aria-label="Franki debug log in chronological order" aria-describedby="debug-log-status"
+        data-placeholder="Loading events…"></pre>
+      <div class="log-footer">
+        <button type="button" id="older" disabled>← Older</button>
+        <button type="button" id="newer" disabled>Newer →</button>
+        <span id="debug-log-status" role="status"></span>
+        <button type="button" id="retry" disabled title="Retry the latest transcript without tools. Provider charges may apply.">Retry latest</button>
+      </div>
+    </div>
+    <p id="log-notice" role="status" hidden></p>
+    <div class="runtime-status">
+      <span id="security-status" role="status">Checking service status…</span>
+      <span id="queue-status"></span>
+    </div>
+  </section>
+  <section id="panel-franki" class="tab-panel" role="tabpanel" aria-labelledby="tab-franki" hidden>
+    <h2>Franki configuration</h2>
+    <p class="hint">Read about <a href="/docs/providers.md" target="_blank" rel="noopener noreferrer">provider privacy</a> and <a href="/docs/security.md" target="_blank" rel="noopener noreferrer">security and confirmations</a> before enabling tools.</p>
+    <h3>Reasoning model &amp; character</h3>
+    <form id="response-settings">
+      <label for="provider">Model provider</label>
+      <select id="provider"><option value="openai">OpenAI · cloud</option><option value="ollama">Ollama · local server</option></select>
+      <div id="ollama-fields" hidden>
+        <label for="ollama-url">Ollama server URL</label>
+        <input id="ollama-url" type="url" value="http://127.0.0.1:11434" maxlength="500">
+      </div>
+      <label for="model">Reasoning model</label>
+      <select id="model" required>
+        <option value="gpt-6.3-astra">GPT-6.3 Astra · complex reasoning</option>
+        <option value="gpt-6.2-sol">GPT-6.2 Sol · everyday agent tasks</option>
+        <option value="gpt-6.1-terra">GPT-6.1 Terra · fast responses</option>
+        <option value="gpt-6-luna">GPT-6 Luna · efficient focused tasks</option>
+      </select>
+      <button type="button" id="load-models" hidden>Load installed models</button>
+      <p id="model-note" class="hint">Choose Astra for complex reasoning, Sol for everyday agent tasks, Terra for fast responses, or Luna for efficient focused tasks.</p>
+      <div id="openai-fields">
+        <label for="api-key">OpenAI API key</label>
+        <input id="api-key" type="password" maxlength="1024" autocomplete="off" placeholder="Enter a key, or leave blank to keep the saved key">
+        <p id="key-status" class="hint"></p>
+        <label class="checkbox"><input id="clear-api-key" type="checkbox"> Remove saved API key</label>
+      </div>
+      <label for="character-prompt">Franki’s character prompt</label>
+      <textarea id="character-prompt" rows="8"></textarea>
+      <p class="hint">Controls how Franki speaks. The model handles the request and uses this prompt for tone and delivery.</p>
+      <p id="privacy-note" class="hint">OpenAI receives the transcript and permitted context. Audio transcription stays local. API use is billed separately from ChatGPT.</p>
+      <fieldset>
+        <legend>Provider privacy</legend>
+        <p class="hint">Applies to both providers. The current transcript and character prompt always go to the selected model.</p>
+        <label class="checkbox"><input type="checkbox" id="share-files"> Share file contents and external tool results</label>
+        <label class="checkbox"><input type="checkbox" id="share-commands"> Allow command output in later conversations</label>
+        <label class="checkbox"><input type="checkbox" id="share-memory"> Share saved memories, topic titles and earlier conversation history</label>
+        <p class="hint">Disabling a category also hides older entries that may contain it. Disabling file sharing pauses external tools. Commands and confirmed reads can still be spoken locally.</p>
+      </fieldset>
+      <button type="submit" id="save-response" disabled>Save settings</button>
+      <p id="response-settings-status" role="status"></p>
+    </form>
+    <details>
+      <summary>Storage and retention</summary>
+      <form id="retention">
+        <p class="hint">Enter days to keep each category. Zero keeps it indefinitely. At startup and hourly when idle, Franki permanently removes expired files, including older captures. This leaves long-term memory intact.</p>
+        <div class="periods">
+          <label>Input and reply audio<input id="keep-audio" type="number" min="0" max="3650" required></label>
+          <label>Transcripts<input id="keep-transcripts" type="number" min="0" max="3650" required></label>
+          <label>Replies and timings<input id="keep-responses" type="number" min="0" max="3650" required></label>
+          <label>Security events<input id="keep-audit" type="number" min="0" max="3650" required></label>
+        </div>
+        <label>Recording storage limit in MiB<input id="keep-storage_mib" type="number" min="64" max="65536" required></label>
+        <p class="hint">Franki reserves space for work in progress and stops accepting recordings near the limit. Lowering the limit alone never removes a recording.</p>
+        <button id="save-retention" type="submit" disabled>Save retention settings</button>
+        <p role="status" id="retention-status"></p>
+      </form>
+    </details>
+    <details>
+      <summary>Long-term memory and MCP tools</summary>
+      <p class="hint">Franki’s local memory MCP is built in. Past conversations stay searchable, while each topic’s working context expires after 30 minutes of inactivity. Older details are retrieved only when needed.</p>
+      <h3>Computer access</h3>
+      <label class="checkbox"><input type="checkbox" id="computer-enabled" disabled> Enable computer tools</label>
+      <p id="computer-status" role="status" class="hint"></p>
+      <p class="hint">Changes apply immediately to new tool calls. Franki can check your username and system status, search filenames and work with text documents. Isolated commands can read files in one folder and create new outputs. They have no network access. For commands, overwrites, moves and recoverable trash, wait for the Echo to finish speaking. Hold the button and say “Yes, confirm” within 60 seconds or say “Cancel.” Provider privacy settings govern what the model can receive.</p>
+      <h3>Enabled external tools</h3>
+      <p id="inventory" class="hint"></p>
+      <h3>External servers</h3>
+      <form id="mcp-settings">
+        <p class="hint">Save the server, then review its tools. Remote servers with a bearer token require HTTPS. New tools start disabled. Only allow operations you trust to run without confirmation. Changing the server name or URL resets its permissions and saved token.</p>
+        <div id="mcp-servers"></div>
+        <button id="add-mcp" type="button">Add MCP server</button>
+        <button type="submit">Save MCP servers</button>
+        <p id="mcp-status" role="status"></p>
+      </form>
+    </details>
+  </section>
+  <section id="panel-echo" class="tab-panel" role="tabpanel" aria-labelledby="tab-echo" hidden>
+    <h2>ATOM Echo setup</h2>
+    <p id="echo-transport" role="status">Checking Echo transport…</p>
+    <p id="echo-ca" class="hint"></p>
+    <p>Read the <a href="/docs/firmware.md" target="_blank" rel="noopener noreferrer">firmware guide</a> and <a href="/docs/network.md" target="_blank" rel="noopener noreferrer">pairing and firewall instructions</a>. Flash the Echo with this host’s public CA before connecting. The audio receiver requires TLS 1.3 firmware.</p>
+    <h3>Pairing key</h3>
+    <form id="settings">
+      <label for="key">Device pairing key</label>
+      <input id="key" type="password" minlength="24" maxlength="128" autocomplete="off" required placeholder="Enter a new key or choose Show key">
+      <div><button type="button" id="reveal">Show key</button><button type="button" id="generate-key">Generate new key</button><button type="submit">Save pairing key</button></div>
+    </form>
+    <p class="hint">Generate a new key when you have the Echo ready for setup. Saving it disconnects the Echo until you enter the same key in its setup portal.</p>
+    <p id="pairing-status" role="status"></p>
+    <h3>Wi-Fi and server connection</h3>
+    <ol class="setup-steps">
+      <li>To reopen setup, hold the front button while pressing and releasing the small reset button on the side.</li>
+      <li>Join the <strong>Franki-Echo</strong> setup Wi-Fi network. Its password is shown in the USB serial monitor.</li>
+      <li>Open <a href="http://192.168.4.1" target="_blank" rel="noopener noreferrer">192.168.4.1</a> and enter your existing home Wi-Fi details, the host’s LAN address, port <strong>8765</strong>, and the pairing key above.</li>
+      <li>Choose a reachable NTP server for certificate date checks. The default is <code>pool.ntp.org</code>.</li>
+      <li>Save and check the Echo IP in the serial monitor. Reserve it in your router and configure the host firewall and <code>.local/network.json</code> before starting LAN audio. The LED turns green when connected.</li>
+    </ol>
+  </section>
+  </div>
+</main>
+<script src="/static/app.js?v=wss1"></script>
+</body>
+</html>

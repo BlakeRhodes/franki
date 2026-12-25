@@ -1,0 +1,712 @@
+"""Direct ATOM Echo audio capture with local speech-to-text."""
+
+import argparse
+import asyncio
+import hmac
+import io
+import json
+import os
+import sqlite3
+import sys
+import wave
+from collections import deque
+from datetime import UTC, datetime
+from ipaddress import IPv4Address, IPv4Network
+from pathlib import Path
+from time import perf_counter
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from aiohttp import WSMsgType, web
+
+from franki import documentation, echo_tls, retention
+from franki.admin import Administration
+from franki.confirmation import VoiceConfirmations
+from franki.conversation import Conversations
+from franki.mcp_tools import HTTPMCPConnection, discover
+from franki.memory import TOPIC_TIMEOUT, MemoryStore
+from franki.policy import BLOCKED, RESTRICTED, external_decision
+from franki.responses import ResponseClient, ResponseError, ResponseWorker
+from franki.settings import ResponseSettings, Settings, validate_ollama_url
+from franki.speech import EchoSpeaker, SpeechWorker
+from franki.timing import TurnTiming, current
+from franki.transcription import TranscriptionWorker
+
+RATE = 16_000
+MAX_SECONDS = 30
+MAX_BYTES = RATE * 2 * MAX_SECONDS
+ROOT = Path(__file__).parent
+LOOPBACK = "127.0.0.1"
+LAN_RANGES = tuple(IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def network_addresses(directory: Path, listen=None, echo_ip=None) -> tuple[str, str]:
+    """Use a complete explicit address pair or stay local. Never learn a peer on connect."""
+    if listen is None and echo_ip is None:
+        try:
+            config = json.loads((directory / "network.json").read_text())
+        except FileNotFoundError:
+            return LOOPBACK, LOOPBACK
+        if not isinstance(config, dict) or set(config) != {"listen", "echo_ip"}:
+            raise ValueError("network.json must contain listen and echo_ip.")
+        listen, echo_ip = config["listen"], config["echo_ip"]
+    if not all(isinstance(address, str) for address in (listen, echo_ip)):
+        raise ValueError("Specify both --listen and --echo-ip as IPv4 addresses.")
+    if listen == echo_ip == LOOPBACK:
+        return listen, echo_ip
+    for address in (listen, echo_ip):
+        ip = IPv4Address(address)
+        if not any(ip in net for net in LAN_RANGES):
+            raise ValueError("Use private LAN IPv4 addresses for the receiver and Echo.")
+    if listen == echo_ip:
+        raise ValueError("The receiver and Echo must have different LAN addresses.")
+    return listen, echo_ip
+
+
+class MinuteLimit:
+    """One rolling window per receiver, shared across reconnects."""
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.events = deque()
+
+    def full(self):
+        now = perf_counter()
+        while self.events and self.events[0] <= now - 60:
+            self.events.popleft()
+        return len(self.events) >= self.limit
+
+    def take(self):
+        if self.full():
+            return False
+        self.events.append(perf_counter())
+        return True
+
+
+def wav_bytes(pcm: bytes) -> bytes:
+    if not pcm or len(pcm) % 2 or len(pcm) > MAX_BYTES:
+        raise ValueError("Recording must contain complete 16-bit samples, up to 30 seconds.")
+    output = io.BytesIO()
+    with wave.open(output, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(RATE)
+        audio.writeframes(pcm)
+    return output.getvalue()
+
+
+class Receiver:
+    def __init__(
+        self,
+        directory: Path,
+        transcriptions: TranscriptionWorker | None = None,
+        responses: ResponseWorker | None = None,
+        settings: Settings | None = None,
+        speaker: EchoSpeaker | None = None,
+        speech: SpeechWorker | None = None,
+        *,
+        echo_ip: str = LOOPBACK,
+    ):
+        self.settings = settings or Settings(directory)
+        self.audit = self.settings.audit
+        self.audit.record("service", "receiver", status="ready")
+        self.cleaning = False
+        self.workers = {
+            name: worker
+            for name, worker in (
+                ("transcription", transcriptions),
+                ("response", responses),
+                ("speech", speech),
+            )
+            if worker is not None
+        }
+        self.recordings = directory / "recordings"
+        self.recordings.mkdir(exist_ok=True, mode=0o700)
+        self.connected = False
+        self.tls_info = None
+        self.tls_version = None
+        self.last_recording: str | None = None
+        self.connection: web.WebSocketResponse | None = None
+        self.transcriptions = transcriptions
+        self.responses = responses
+        self.speaker = speaker or EchoSpeaker()
+        self.speech = speech
+        self.confirmations = VoiceConfirmations(self.settings)
+        for worker in (speech, transcriptions, responses):
+            if worker is not None:
+                worker.confirmations = self.confirmations
+        self.echo_ip = echo_ip
+        self.connections = MinuteLimit(12)
+        self.auth_failures = MinuteLimit(5)
+        self.rejected_sources = MinuteLimit(5)
+        self.captures = MinuteLimit(12)
+        previous = sorted(self.recordings.glob("*.wav"), key=lambda path: path.stat().st_mtime)
+        if previous:
+            self.last_recording = previous[-1].name
+            self.speaker.latest_recording = self.last_recording
+
+    def capacity(self):
+        outstanding = sum(w.queue.qsize() + int(w.busy) for w in self.workers.values())
+        if any(w.queue.full() for w in self.workers.values()):
+            return "queue"
+        if not retention.has_capacity(self.settings, outstanding):
+            return "storage"
+        return None
+
+    async def cleanup(self):
+        if (
+            self.cleaning
+            or self.speaker.capturing
+            or self.confirmations.valid()
+            or any(w.busy or not w.queue.empty() for w in self.workers.values())
+        ):
+            return
+        self.cleaning = True
+        try:
+            await asyncio.to_thread(retention.expire, self.settings)
+        except (ValueError, OSError, sqlite3.Error):
+            self.audit.record("service", "retention", status="failed")
+        finally:
+            self.cleaning = False
+
+    async def maintenance(self):
+        while True:
+            await asyncio.sleep(3600)
+            await self.cleanup()
+
+    async def audio(self, request: web.Request):
+        # Check the socket peer before accounting attempts. Ignore proxy headers.
+        if request.remote != self.echo_ip:
+            if self.rejected_sources.take():
+                self.audit.record(
+                    "authentication", "echo_source", decision="deny", status="blocked"
+                )
+            raise web.HTTPForbidden()
+        if self.auth_failures.full() or not self.connections.take():
+            raise web.HTTPTooManyRequests(headers={"Retry-After": "60"})
+        expected = f"Bearer {self.settings.token}".encode()
+        actual = request.headers.get("Authorization", "").encode()
+        if not hmac.compare_digest(actual, expected):
+            self.auth_failures.take()
+            self.audit.record("authentication", "echo", decision="deny", status="failed")
+            raise web.HTTPUnauthorized()
+        if self.connection is not None:
+            raise web.HTTPConflict(text="An ATOM Echo is already connected.")
+        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=4096)
+        self.connection = ws
+        try:
+            await ws.prepare(request)
+            self.speaker.connect(ws)
+            self.connected = True
+            if self.tls_info:
+                self.tls_version = request.transport.get_extra_info("ssl_object").version()
+            session = uuid4().hex[:16]
+            self.audit.record(
+                "authentication", "echo", session=session, decision="allow", status="connected"
+            )
+            pcm: bytearray | None = None
+            started = 0.0
+            async for message in ws:
+                # Rotating the key also revokes an existing device connection.
+                if not hmac.compare_digest(actual, f"Bearer {self.settings.token}".encode()):
+                    await ws.close(code=1008, message=b"Pairing key changed")
+                    break
+                if message.type == WSMsgType.TEXT:
+                    try:
+                        event = json.loads(message.data)
+                        if not isinstance(event, dict):
+                            raise TypeError("Expected a JSON object")
+                        action = event.get("type")
+                        if self.speaker.receive(event):
+                            continue
+                        if action == "start" and pcm is None:
+                            if self.speaker.playing:
+                                await ws.send_json(
+                                    {
+                                        "type": "error",
+                                        "message": "Speaker playback is still in progress",
+                                    }
+                                )
+                                continue
+                            if event.get("sample_rate") != RATE:
+                                raise ValueError("Expected 16000 Hz mono PCM16LE")
+                            if not self.captures.take():
+                                await ws.send_json(
+                                    {"type": "error", "message": "Recording rate limit reached"}
+                                )
+                                continue
+                            if reason := self.capacity():
+                                self.audit.record(
+                                    "capacity",
+                                    reason,
+                                    session=session,
+                                    decision="deny",
+                                    status="full",
+                                )
+                                await ws.send_json(
+                                    {"type": "error", "message": f"Recording {reason} full"}
+                                )
+                                continue
+                            pcm = bytearray()
+                            self.confirmations.begin(ws)
+                            self.speaker.begin_capture()
+                            started = asyncio.get_running_loop().time()
+                            await ws.send_json({"type": "ready"})
+                        elif action == "end" and pcm is not None:
+                            end_received = perf_counter()
+                            if reason := self.capacity():
+                                pcm = None
+                                self.confirmations.reset()
+                                self.speaker.finish_capture()
+                                self.audit.record(
+                                    "capacity",
+                                    reason,
+                                    session=session,
+                                    decision="deny",
+                                    status="full",
+                                )
+                                await ws.send_json(
+                                    {"type": "error", "message": f"Recording {reason} full"}
+                                )
+                                continue
+                            data = wav_bytes(bytes(pcm))
+                            filename = f"atom-{uuid4().hex}.wav"
+                            destination = self.recordings / filename
+                            timing = TurnTiming(destination, "capture_end_received", end_received)
+                            timing.device_session = session
+                            timing.data["metadata"]["recording_seconds"] = len(pcm) / (RATE * 2)
+                            # Unique names and exclusive creation never replace a recording.
+                            with destination.open("xb") as stream:
+                                os.chmod(destination, 0o600)
+                                stream.write(data)
+                            self.last_recording = filename
+                            self.confirmations.captured(timing)
+                            self.speaker.finish_capture(filename)
+                            await ws.send_json(
+                                {
+                                    "type": "captured",
+                                    "recording": filename,
+                                    "seconds": len(pcm) / (RATE * 2),
+                                }
+                            )
+                            pcm = None
+                            timing.save("captured")
+                            if self.transcriptions is not None:
+                                context = current.set(timing)
+                                try:
+                                    self.transcriptions.enqueue(destination)
+                                finally:
+                                    current.reset(context)
+                        elif action == "cancel":
+                            pcm = None
+                            self.confirmations.reset()
+                            self.speaker.finish_capture()
+                        else:
+                            raise ValueError("Unexpected recording event")
+                    except OSError:
+                        pcm = None
+                        self.confirmations.reset()
+                        self.speaker.finish_capture()
+                        self.audit.record("capacity", "storage", session=session, status="failed")
+                        await ws.send_json({"type": "error", "message": "Could not save recording"})
+                    except (ValueError, TypeError):
+                        pcm = None
+                        self.confirmations.reset()
+                        self.speaker.finish_capture()
+                        await ws.send_json({"type": "error", "message": "Invalid recording event"})
+                elif message.type == WSMsgType.BINARY:
+                    if (
+                        pcm is None
+                        or len(message.data) % 2
+                        or len(pcm) + len(message.data) > MAX_BYTES
+                        or asyncio.get_running_loop().time() - started > MAX_SECONDS + 5
+                    ):
+                        pcm = None
+                        await ws.close(code=1008, message=b"Invalid audio or recording too long")
+                        break
+                    pcm.extend(message.data)
+                elif message.type == WSMsgType.ERROR:
+                    break
+        finally:
+            # An interrupted capture is discarded, never saved as a complete recording.
+            self.connected = False
+            self.tls_version = None
+            self.connection = None
+            self.confirmations.reset()
+            self.speaker.disconnect(ws)
+        return ws
+
+    def device_app(self) -> web.Application:
+        app = web.Application(client_max_size=4096)
+
+        async def secure_audio(request):
+            if not request.transport.get_extra_info("ssl_object"):
+                raise web.HTTPForbidden()
+            return await self.audio(request)
+
+        app.router.add_get("/audio", secure_audio)
+        return app
+
+    def setup_app(self) -> web.Application:
+        admin = Administration(self.settings.directory, audit=self.audit)
+
+        @web.middleware
+        async def local_only(request, handler):
+            if request.remote not in {"127.0.0.1", "::1"}:
+                raise web.HTTPForbidden()
+            if urlsplit(f"http://{request.host}").hostname not in {"localhost", "127.0.0.1", "::1"}:
+                raise web.HTTPForbidden()
+            origin = request.headers.get("Origin")
+            if origin and origin != f"{request.scheme}://{request.host}":
+                raise web.HTTPForbidden()
+            admin.authorize(request)
+            response = await handler(request)
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'"
+            )
+            return response
+
+        app = web.Application(middlewares=[local_only], client_max_size=512 * 1024)
+
+        async def page(request):
+            return web.FileResponse(ROOT / "static" / "index.html")
+
+        async def settings(request):
+            if request.method == "POST":
+                if request.content_type != "application/json":
+                    raise web.HTTPUnsupportedMediaType()
+                try:
+                    body = await request.json()
+                    if not isinstance(body, dict):
+                        raise TypeError("Expected settings object")
+                    self.settings.save(body.get("device_token"))
+                    self.confirmations.reset()
+                    if self.connection is not None:
+                        await self.connection.close(code=1008, message=b"Pairing key changed")
+                except (ValueError, TypeError):
+                    raise web.HTTPBadRequest(
+                        text="Use a pairing key of 24–128 printable ASCII characters without spaces."
+                    ) from None
+            topic = None
+            if self.responses is not None and self.responses.conversations is not None:
+                topic = self.responses.conversations.store.current_topic()
+                if topic:
+                    topic["expires_at"] = topic["last_active"] + TOPIC_TIMEOUT
+            return web.json_response(
+                {
+                    "connected": self.connected,
+                    "confirmation": self.confirmations.public(),
+                    "last_recording": self.last_recording,
+                    "transcription": (
+                        TranscriptionWorker.result(self.recordings / self.last_recording)
+                        if self.last_recording and self.transcriptions is not None
+                        else None
+                    ),
+                    "response": (
+                        ResponseWorker.result(self.recordings / self.last_recording)
+                        if self.last_recording and self.responses is not None
+                        else None
+                    ),
+                    "speech": (
+                        SpeechWorker.result(self.recordings / self.last_recording)
+                        if self.last_recording and self.speech is not None
+                        else None
+                    ),
+                    "conversation": topic,
+                    "timing": (
+                        TurnTiming.read(self.recordings / self.last_recording)
+                        if self.last_recording
+                        else None
+                    ),
+                }
+            )
+
+        async def response_settings(request):
+            if request.method == "POST":
+                if request.content_type != "application/json":
+                    raise web.HTTPUnsupportedMediaType()
+                try:
+                    body = await request.json()
+                    if not isinstance(body, dict):
+                        raise TypeError("Expected settings object")
+                    self.settings.save_response(body)
+                    self.confirmations.reset()
+                except (ValueError, TypeError) as error:
+                    return web.json_response({"error": str(error)}, status=400)
+            return web.json_response(self.settings.response.public())
+
+        async def reveal(request):
+            self.audit.record("admin", "pairing_key", status="revealed")
+            return web.json_response({"device_token": self.settings.token})
+
+        async def retry(request):
+            try:
+                body = await request.json()
+            except ValueError:
+                raise web.HTTPBadRequest() from None
+            if not self.last_recording or body != {"recording": self.last_recording}:
+                return web.json_response(
+                    {"error": "Latest recording changed. Refresh and retry."}, status=409
+                )
+            path = self.recordings / self.last_recording
+            if (
+                self.responses is None
+                or self.cleaning
+                or self.capacity()
+                or not self.settings.response.ready
+                or path in self.responses.queued
+                or self.confirmations.valid()
+                or TranscriptionWorker.result(path).get("status") != "completed"
+            ):
+                return web.json_response(
+                    {"error": "A reply is pending, or the transcript or model is unavailable."},
+                    status=409,
+                )
+            self.responses.enqueue(path)
+            return web.json_response({"queued": True})
+
+        async def models(request):
+            try:
+                provider = request.query.get("provider", self.settings.response.provider)
+                if provider not in {"openai", "ollama"}:
+                    raise ValueError("Choose OpenAI or Ollama.")
+                url = validate_ollama_url(
+                    request.query.get("ollama_url", self.settings.response.ollama_url)
+                )
+                names = await ResponseClient().models(
+                    ResponseSettings(provider=provider, ollama_url=url)
+                )
+            except ValueError as error:
+                return web.json_response({"error": str(error)}, status=400)
+            except ResponseError as error:
+                return web.json_response({"error": str(error)}, status=503)
+            return web.json_response({"models": names})
+
+        async def mcp_settings(request):
+            if request.method == "POST":
+                if request.content_type != "application/json":
+                    raise web.HTTPUnsupportedMediaType()
+                try:
+                    body = await request.json()
+                    if not isinstance(body, dict):
+                        raise TypeError("Expected a settings object")
+                    self.settings.save_mcp_servers(body.get("servers"))
+                    self.confirmations.reset()
+                except (ValueError, TypeError) as error:
+                    return web.json_response({"error": str(error)}, status=400)
+            return web.json_response(
+                {
+                    "servers": self.settings.public_mcp_servers(),
+                    "computer_enabled": self.settings.computer_enabled,
+                }
+            )
+
+        async def tool_policy(request):
+            if request.content_type != "application/json":
+                raise web.HTTPUnsupportedMediaType()
+            try:
+                body = await request.json()
+                self.settings.save_tool_policy(body)
+                self.confirmations.reset()
+            except (ValueError, TypeError) as error:
+                return web.json_response({"error": str(error)}, status=400)
+            return web.json_response({"computer_enabled": self.settings.computer_enabled})
+
+        async def tool_catalog(request):
+            if request.content_type != "application/json":
+                raise web.HTTPUnsupportedMediaType()
+            try:
+                body = await request.json()
+                if not isinstance(body, dict):
+                    raise TypeError("Expected a saved server.")
+                spec = self.settings.configured_server(body.get("server"), body.get("url"))
+            except (ValueError, TypeError) as error:
+                return web.json_response({"error": str(error)}, status=400)
+            try:
+                async with asyncio.timeout(30), HTTPMCPConnection(spec) as session:
+                    tools = [
+                        {
+                            "name": t.name,
+                            "description": (t.description or "")[:500],
+                            "permission": external_decision(t.name, spec.get("permissions")),
+                            "blocked": t.name in BLOCKED,
+                            "restricted": t.name in RESTRICTED,
+                        }
+                        async for t in discover(session)
+                    ]
+            except Exception:  # noqa: BLE001 - Never return server bodies or tokens.
+                return web.json_response({"error": "Tool discovery failed."}, status=503)
+            return web.json_response({"tools": tools})
+
+        async def security(request):
+            if request.method == "POST":
+                try:
+                    self.settings.save_retention(await request.json())
+                except (TypeError, ValueError) as error:
+                    return web.json_response({"error": str(error)}, status=400)
+                self.confirmations.reset()
+            events = self.audit.recent()
+            return web.json_response(
+                {
+                    "retention": self.settings.retention,
+                    "used_bytes": await asyncio.to_thread(retention.usage, self.settings.directory),
+                    "queues": {name: w.queue.qsize() for name, w in self.workers.items()},
+                    "audit_available": self.audit.available,
+                    "computer_enabled": self.settings.computer_enabled,
+                    "echo_tls": {**self.tls_info, "version": self.tls_version}
+                    if self.tls_info
+                    else None,
+                    "events": events,
+                }
+            )
+
+        async def debug_log(request):
+            try:
+                offset = int(request.query.get("offset", 0))
+                limit = int(request.query.get("limit", 20))
+                if offset < 0 or not 1 <= limit <= 50:
+                    raise ValueError
+            except ValueError:
+                raise web.HTTPBadRequest(text="Invalid history page.") from None
+            records = []
+            # A transcript or response can outlive its audio. Keep retained
+            # records visible without recreating any expired capture.
+            times = {}
+            for item in self.recordings.iterdir():
+                stem, _, suffix = item.name.partition(".")
+                if item.suffix == ".wav":
+                    path = item
+                elif retention.CAPTURE.fullmatch(stem) and suffix in {
+                    "json",
+                    "response.json",
+                    "speech.json",
+                    "timing.json",
+                }:
+                    path = self.recordings / (stem + ".wav")
+                else:
+                    continue
+                try:
+                    if item.is_symlink() or not item.is_file():
+                        continue
+                    timestamp = item.stat().st_mtime
+                except OSError:
+                    continue
+                if item == path:
+                    times[path] = timestamp
+                else:
+                    times.setdefault(path, timestamp)
+            paths = sorted(((stamp, path) for path, stamp in times.items()), reverse=True)
+            for captured_at, path in paths[offset : offset + limit]:
+                records.append(
+                    {
+                        "recording": path.name,
+                        "captured_at": datetime.fromtimestamp(captured_at, UTC).isoformat(),
+                        "transcription": TranscriptionWorker.result(path)
+                        if path.exists() or path.with_suffix(".json").exists()
+                        else {"status": "removed"},
+                        "audio_available": path.is_file(),
+                        "response": ResponseWorker.result(path),
+                        "speech": SpeechWorker.result(path),
+                        "timing": TurnTiming.read(path),
+                    }
+                )
+            return web.json_response(
+                {
+                    "recordings": records,
+                    "next_offset": offset + limit if offset + limit < len(paths) else None,
+                }
+            )
+
+        app.router.add_get("/", page)
+        for path in ("/docs", *documentation.PAGES):
+            app.router.add_get(path, documentation.guide)
+        app.router.add_post("/login", admin.login)
+        app.router.add_post("/logout", admin.logout)
+        app.router.add_post("/reveal-key", reveal)
+        app.router.add_post("/retry-recording", retry)
+        app.router.add_static("/static/", ROOT / "static")
+        app.router.add_get("/settings", settings)
+        app.router.add_post("/settings", settings)
+        app.router.add_get("/response-settings", response_settings)
+        app.router.add_post("/response-settings", response_settings)
+        app.router.add_get("/models", models)
+        app.router.add_get("/mcp-settings", mcp_settings)
+        app.router.add_post("/mcp-settings", mcp_settings)
+        app.router.add_post("/tool-policy", tool_policy)
+        app.router.add_post("/tool-catalog", tool_catalog)
+        app.router.add_get("/debug-log", debug_log)
+        app.router.add_get("/security", security)
+        app.router.add_post("/security", security)
+        return app
+
+
+async def serve(args):
+    directory = Path(args.data_dir)
+    listen, echo_ip = network_addresses(directory, args.listen, args.echo_ip)
+    if not (1 <= args.port <= 65535 and 1 <= args.setup_port <= 65535):
+        raise ValueError("Ports must be between 1 and 65535.")
+    if args.port == args.setup_port:
+        raise ValueError("Audio and setup must use separate ports.")
+    settings = Settings(directory)
+    tls_context, tls_info = echo_tls.server_context(directory, listen)
+    memory = MemoryStore(directory / "memory.sqlite3")
+    memory.import_recordings(directory / "recordings")
+    speaker = EchoSpeaker()
+    speech = SpeechWorker(directory, speaker)
+    responses = ResponseWorker(
+        directory, settings, on_response=speech.enqueue, conversations=Conversations(memory)
+    )
+    transcriptions = TranscriptionWorker(directory, on_transcribed=responses.enqueue)
+    receiver = Receiver(
+        directory, transcriptions, responses, settings, speaker, speech, echo_ip=echo_ip
+    )
+    receiver.tls_info = tls_info
+    await receiver.cleanup()
+    maintenance = asyncio.create_task(receiver.maintenance())
+    setup = web.AppRunner(receiver.setup_app(), access_log=None)
+    device = web.AppRunner(receiver.device_app(), access_log=None)
+    try:
+        await setup.setup()
+        await device.setup()
+        await web.TCPSite(setup, LOOPBACK, args.setup_port).start()
+        await web.TCPSite(device, listen, args.port, ssl_context=tls_context).start()
+        await speech.start()
+        await responses.start()
+        await transcriptions.start()
+        print(f"ATOM Echo setup: http://127.0.0.1:{args.setup_port}", flush=True)
+        print(
+            f"Audio receiver: wss://{listen}:{args.port}/audio, allowed Echo: {echo_ip}. "
+            f"Recordings: {receiver.recordings.resolve()}",
+            flush=True,
+        )
+        await asyncio.Event().wait()
+    finally:
+        maintenance.cancel()
+        await asyncio.gather(maintenance, return_exceptions=True)
+        if receiver.connection is not None:
+            await receiver.connection.close()
+        await device.cleanup()
+        await setup.cleanup()
+        await transcriptions.close()
+        await responses.close()
+        await speech.close()
+        memory.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--listen", help="Host LAN IPv4 address (requires --echo-ip)")
+    parser.add_argument("--echo-ip", help="Only allowed Echo IPv4 address (requires --listen)")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--setup-port", type=int, default=8766)
+    parser.add_argument("--data-dir", default=".local")
+    args = parser.parse_args()
+    try:
+        asyncio.run(serve(args))
+    except KeyboardInterrupt:
+        pass
+    except (OSError, ValueError) as error:
+        print(f"Could not start Franki: {error}", file=sys.stderr)
+        raise SystemExit(1) from None

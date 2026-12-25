@@ -1,0 +1,71 @@
+# Franki's default data directory and local snapshots
+.local/
+.local.*
+.local-*
+.franki-trash/
+# Incomplete atomic writes use a 32-character ID.
+.franki-????????????????????????????????
+
+# Private configuration, including copies under a custom --data-dir
+admin.key*
+settings.json*
+network.json*
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+secrets.h
+*.bak
+*~
+*.log
+
+# Memory and audit databases, including SQLite journals, WAL and shared memory
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.sqlite3.*
+
+# Microphone audio, synthesized speech, transcripts, responses and timings
+recordings/
+speech/
+*.wav
+atom-*.txt
+atom-*.json
+
+# Whisper and Piper downloads
+models--*/
+**/models/.locks/
+**/models/blobs/
+**/models/CACHEDIR.TAG
+voices/
+*.onnx
+*.onnx.json
+
+# Python environments, build products and test caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+build/
+dist/
+*.whl
+
+# PlatformIO build tree, downloaded libraries and toolchains
+.pio/
+.platformio/
+platformio/
+firmware/atom-echo/managed_components/
+firmware/atom-echo/sdkconfig.atom-echo*
+firmware/atom-echo/sdkconfig.old

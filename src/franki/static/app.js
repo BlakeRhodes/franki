@@ -1,0 +1,707 @@
+const key = document.querySelector('#key');
+const status = document.querySelector('#status');
+const field = id => document.getElementById(id);
+const responseSettingsStatus = field('response-settings-status');
+async function readJson(response) {
+  const text = await response.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    if (response.status === 413) {
+      throw new Error('HTTP 413: request exceeds the 512 KiB limit. Shorten the input and try again.');
+    }
+    const message = `HTTP ${response.status}${response.statusText ? `: ${response.statusText}` : ''}`;
+    throw new Error(`${message}. The server did not return JSON. Restart Franki and reload this page.`);
+  }
+  if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}: ${response.statusText}`);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('The server returned an unexpected response. Restart Franki and reload this page.');
+  }
+  return data;
+}
+function timingView(timing) {
+  if (!timing) return {summary:'Record a new request to measure response time.', rows:[]};
+  const stages = timing.stages || {};
+  const milestones = timing.milestones || {};
+  const metadata = timing.metadata || {};
+  const seconds = value => `${value.toFixed(2)} s`;
+  const full = timing.origin === 'capture_end_received';
+  let summary = typeof milestones.first_audio_ack === 'number'
+    ? `${full ? 'Recording end received to first audio acknowledgement' : 'This attempt to first audio acknowledgement'}: ${seconds(milestones.first_audio_ack)}.`
+    : 'Audio start has not been confirmed for this attempt. Showing measurements so far.';
+  if (!full) summary += ' This attempt used an existing recording or transcript; a full recording-to-audio time is unavailable.';
+  if (metadata.whisper_cold_start) summary += ' First-use Whisper loading is included.';
+  if (metadata.piper_cold_start) summary += ' First-use Piper loading is included.';
+  summary += ' Substeps are included in their parent stages; do not add every row together. Audio acknowledgement approximates playback start.';
+  const labels = {
+    transcription_queue:'Transcription queue wait', transcription:'Transcription',
+    whisper_load:'Whisper loading (within transcription)', response_queue:'Response queue wait',
+    topic_selection:'Topic selection', mcp_connect:'Tool connections and discovery',
+    answer_generation:'Answer generation, including tools',
+    model_requests:'Model requests (within answer)', tool_calls:'Tool calls (within answer)',
+    speech_queue:'Speech queue wait', speech_synthesis:'Speech synthesis',
+    piper_load:'Piper loading (within synthesis)', audio_start:'Audio delivery to first acknowledgement',
+    playback:'Playback, including speaking',
+  };
+  const rows = Object.entries(labels).filter(([name]) => stages[name]).map(([name, label]) => {
+    const item = stages[name];
+    const calls = name === 'model_requests' || name === 'tool_calls' ? ` (${item.calls})` : '';
+    return [label + calls, seconds(item.seconds)];
+  });
+  return {summary, rows};
+}
+
+function toolOutcome(tool) {
+  if (tool.decision === 'confirm') return 'confirmation requested';
+  if (tool.decision === 'deny') return 'denied by policy';
+  return tool.ok ? 'completed' : 'failed';
+}
+
+const levels = ['DEBUG', 'INFO', 'WARN', 'ERROR'];
+
+// Each event stays on one physical line even if a transcript contains newlines,
+// control characters, or text that looks like a second logger prefix.
+function singleLine(value) {
+  return String(value).replace(/[\r\n\t]/g, c => ({'\r':'\\r', '\n':'\\n', '\t':'\\t'})[c])
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '�');
+}
+
+function logTime(ms) {
+  if (!Number.isFinite(ms)) return '---- -- -- --:--:--.---';
+  const date = new Date(ms);
+  return new Date(ms - date.getTimezoneOffset() * 60000).toISOString().slice(0, 23).replace('T', ' ');
+}
+
+function logEntries(records, events) {
+  const entries = [];
+  function add(time, level, source, id, logger, message) {
+    const stamp = logTime(time);
+    const context = ' --- [' + singleLine(id || 'host').slice(0, 8).padEnd(8) + '] ';
+    const component = ('franki.' + logger).padEnd(15);
+    const body = singleLine(message);
+    const parts = [stamp, ' ' + level.padStart(5), context, component, ' : ' + body];
+    entries.push({time, level, source, parts, line:parts.join('')});
+  }
+  for (const record of records) {
+    const {recording, transcription:stt, response:reply, speech, timing} = record;
+    const id = recording.replace(/^atom-/, '').replace(/\.wav$/, '');
+    const capture = Date.parse(record.captured_at);
+    const start = Date.parse(timing?.started_at);
+    const marks = timing?.milestones || {};
+    const meta = timing?.metadata || {};
+    const at = (key, fallback) => Number.isFinite(start) && Number.isFinite(marks[key])
+      ? start + Math.round(marks[key] * 1000) : fallback;
+    const transcribed = at('transcription_ready', capture);
+    const answered = at('response_ready', Math.max(transcribed, Number.isFinite(start) ? start : capture));
+    const played = at('playback_finished', at('first_audio_ack', at('speech_ready', answered)));
+    const log = (time, level, logger, message) => add(time, level, 'recording', id, logger, message);
+    const duration = Number.isFinite(meta.recording_seconds) ? ' duration=' + meta.recording_seconds.toFixed(2) + 's' : '';
+    log(capture, 'INFO', 'receiver', (record.audio_available === false ? 'Audio removed ' : 'Captured ') + recording + duration);
+    if (timing?.origin && timing.origin !== 'capture_end_received') {
+      log(Number.isFinite(start) ? start : capture, 'INFO', 'worker', 'Resumed from ' + timing.origin);
+    }
+    if (stt?.status) {
+      const level = stt.status === 'error' ? 'ERROR' : stt.status === 'no_speech' ? 'WARN' : 'INFO';
+      log(transcribed, level, 'stt', [stt.status, stt.text, stt.error].filter(Boolean).join('  '));
+    }
+    if (reply?.topic?.title) log(answered, 'INFO', 'topic', reply.topic.title);
+    if (reply?.topic_routing_error) log(answered, 'WARN', 'topic', 'Routing failed, started fresh context');
+    for (const tool of reply?.tools_used || []) {
+      const level = tool.decision === 'deny' ? 'WARN' : tool.ok || tool.decision === 'confirm' ? 'INFO' : 'ERROR';
+      log(answered, level, 'tools', tool.server + '.' + tool.tool + '  ' + toolOutcome(tool));
+    }
+    for (const error of reply?.tool_errors || []) log(answered, 'ERROR', 'mcp', error);
+    if (reply?.status && reply.status !== 'no_speech' &&
+        (reply.status !== 'not_configured' || stt?.status === 'completed')) {
+      const level = reply.status === 'error' ? 'ERROR' : reply.status === 'not_configured' ? 'WARN' : 'INFO';
+      log(answered, level, 'response', [reply.status, reply.model, reply.text, reply.error].filter(Boolean).join('  '));
+    }
+    if (speech?.status && speech.status !== 'idle') {
+      const level = speech.status === 'error' ? 'ERROR' : speech.error || ['offline','superseded','needs_firmware'].includes(speech.status) ? 'WARN' : 'INFO';
+      const ack = Number.isFinite(marks.first_audio_ack) ? 'firstAudio=' + Math.round(marks.first_audio_ack * 1000) + 'ms' : '';
+      const playback = timing?.stages?.playback?.seconds;
+      log(played, level, 'speech', [speech.status, ack, Number.isFinite(playback) && 'playback=' + Math.round(playback*1000) + 'ms', speech.error].filter(Boolean).join('  '));
+    }
+    if (timing) {
+      const view = timingView(timing);
+      log(played, 'DEBUG', 'timing', view.summary);
+      for (const [label, value] of view.rows) log(played, 'DEBUG', 'timing', label + ' = ' + value);
+    }
+  }
+  for (const event of events) {
+    const level = event.decision === 'deny' || ['expired','cancelled','changed'].includes(event.confirmation) ? 'WARN'
+      : ['failed','interrupted','full','result_too_large'].includes(event.status) ? 'ERROR' : 'INFO';
+    const fields = ['decision','confirmation','status','target'].filter(k => event[k]).map(k => k + '=' + event[k]);
+    add(Date.parse(event.timestamp), level, 'security', event.session, 'audit',
+      [event.category + '.' + event.operation, ...fields].join(' '));
+  }
+  return entries.sort((a,b) => (a.time || 0) - (b.time || 0));
+}
+
+function filterEntries(entries, source, level, search) {
+  const query = search.trim().toLowerCase();
+  return entries.filter(entry =>
+    (source === 'all' || entry.source === source) &&
+    levels.indexOf(entry.level) >= levels.indexOf(level) &&
+    (!query || entry.line.toLowerCase().includes(query)));
+}
+
+function selectTab(selected) {
+  if (selected.id === 'tab-debug') requestAnimationFrame(fitLog);
+  if (selected.id !== 'tab-echo') {
+    if (key.dataset.saved) key.value = '';
+    delete key.dataset.saved;
+    key.type = 'password';
+    field('reveal').textContent = 'Show key';
+  }
+  document.querySelectorAll('[role="tab"]').forEach(tab => {
+    const active = tab === selected;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    field(tab.getAttribute('aria-controls')).hidden = !active;
+  });
+}
+
+let session;
+let latestRecording;
+let historyOffset = 0;
+let nextOffset = null;
+let expiration;
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    ...options, redirect:'error', cache:'no-store',
+    headers:{...options.headers, 'X-Franki-Session':session.session, 'X-Franki-CSRF':session.csrf},
+  });
+  if (response.status === 401) lockPage();
+  return response;
+}
+function lockPage() {
+  field('console').hidden = true;
+  window.location.reload();
+}
+const area = field('debug-log');
+let savedRetention;
+let entries = [];
+let following = true;
+let retryAvailable = false;
+let logVersion = 0;
+let loadingPage = false;
+let noticeTimer;
+
+function notice(message) {
+  clearTimeout(noticeTimer);
+  field('log-notice').textContent = message;
+  field('log-notice').hidden = false;
+  noticeTimer = setTimeout(() => { field('log-notice').hidden = true; }, 6000);
+}
+
+function fitLog() {
+  if (following) area.scrollTop = area.scrollHeight;
+}
+
+function selectLog() {
+  area.focus();
+  window.getSelection().selectAllChildren(area);
+}
+
+function drawLog(reposition = false) {
+  const visible = filterEntries(entries, field('log-source').value, field('log-level').value, field('log-search').value);
+  const text = visible.map(item => item.line).join('\n');
+  if (text !== area.textContent) {
+    const spans = document.createDocumentFragment();
+    for (const [index, item] of visible.entries()) {
+      if (index) spans.append('\n');
+      const names = ['stamp', item.level, 'context', 'component', 'message'];
+      item.parts.forEach((part, column) => {
+        const span = document.createElement('span');
+        span.className = names[column];
+        span.textContent = part;
+        spans.append(span);
+      });
+    }
+    area.replaceChildren(spans);
+    area.scrollLeft = 0;
+    reposition = true;
+  }
+  area.dataset.placeholder = entries.length ? 'No lines match these filters.' : 'No events on this page.';
+  field('copy-log').disabled = !text;
+  const securityOnly = field('log-source').value === 'security';
+  field('older').disabled = securityOnly || nextOffset === null;
+  field('newer').disabled = securityOnly || !historyOffset;
+  const page = securityOnly ? 'Recent security events' : 'Page ' + (historyOffset / 20 + 1);
+  field('debug-log-status').textContent = page + ' · ' + visible.length + (visible.length === 1 ? ' line' : ' lines');
+  if (reposition) {
+    area.scrollTop = following ? area.scrollHeight : 0;
+  }
+}
+
+function follow(active) {
+  following = active;
+  const button = field('follow');
+  button.setAttribute('aria-pressed', String(active));
+  button.textContent = active ? 'Live' : 'Paused';
+  button.title = active ? 'Pause automatic updates' : 'Return to the latest events and resume updates';
+  field('retry').disabled = !active || !retryAvailable;
+}
+
+function renderSecurity(data) {
+  if (!savedRetention) {
+    savedRetention = data.retention;
+    for (const [key, value] of Object.entries(data.retention)) field('keep-' + key).value = value;
+    field('save-retention').disabled = false;
+  }
+  const state = field('security-status');
+  state.classList.toggle('log-error', !data.audit_available);
+  state.textContent = [
+    data.audit_available ? 'Audit active' : 'Audit unavailable. Tool calls blocked',
+    data.computer_enabled ? 'Computer enabled' : 'Computer disabled',
+    data.echo_tls ? (data.echo_tls.version ? 'Echo encrypted · ' + data.echo_tls.version : 'Echo TLS required') : 'Echo audio unencrypted',
+  ].join(' · ');
+  field('echo-transport').textContent = data.echo_tls
+    ? (data.echo_tls.version ? 'Connected over ' + data.echo_tls.version : 'Waiting for a secure connection') +
+      ' · Server certificate expires ' + new Date(data.echo_tls.expires).toLocaleDateString()
+    : 'Legacy receiver. Audio is unencrypted until the host and Echo are both upgraded.';
+  field('echo-ca').textContent = data.echo_tls ? 'Echo CA SHA-256 · ' + data.echo_tls.ca_sha256 : '';
+  const queues = Object.entries(data.queues).map(([name, count]) => name + ' ' + count + '/8');
+  field('queue-status').textContent = [
+    (data.used_bytes / 1048576).toFixed(1) + ' / ' + data.retention.storage_mib + ' MiB',
+    ...queues
+  ].join(' · ');
+}
+
+async function loadDebugLog(offset, manual = false) {
+  // A routine status poll must not supersede a user paging through history.
+  if (loadingPage && !manual) return;
+  loadingPage = manual;
+  const version = ++logVersion;
+  const needsPage = following || manual;
+  try {
+    const [page, security] = await Promise.all([
+      needsPage && api('/debug-log?limit=20&offset=' + offset).then(readJson),
+      api('/security').then(readJson),
+    ]);
+    if (version !== logVersion) return;
+    renderSecurity(security);
+    if (!page || (!manual && !following)) return;
+    historyOffset = offset;
+    nextOffset = page.next_offset;
+    entries = logEntries(page.recordings, offset ? [] : security.events);
+    drawLog(manual);
+  } catch (error) {
+    if (version === logVersion) field('debug-log-status').textContent = 'Refresh failed. ' + error.message;
+  } finally {
+    if (version === logVersion) loadingPage = false;
+  }
+}
+
+async function refresh() {
+  try {
+    const data = await readJson(await api('/settings'));
+    latestRecording = data.last_recording;
+    retryAvailable = latestRecording && !data.confirmation && data.transcription?.status === 'completed' &&
+      !['pending','generating'].includes(data.response?.status);
+    field('retry').disabled = !following || !retryAvailable;
+    const pending = data.confirmation;
+    field('pending-action').hidden = !pending;
+    field('pending-prompt').textContent = pending?.prompt || '';
+    field('pending-detail').textContent = pending?.detail || '';
+    field('pending-time').textContent = !pending ? '' : pending.seconds_left === null
+      ? 'Wait for the Echo to finish speaking.'
+      : pending.seconds_left + ' seconds left. Reply using the Echo button.';
+    status.classList.toggle('connected', data.connected);
+    status.textContent = data.connected ? 'ATOM Echo connected' : 'Waiting for ATOM Echo';
+    if (!field('panel-debug').hidden || !savedRetention) await loadDebugLog(historyOffset);
+    else if (!field('panel-echo').hidden) renderSecurity(await readJson(await api('/security')));
+  } catch (error) {
+    status.classList.remove('connected');
+    status.textContent = 'Receiver unavailable';
+    field('debug-log-status').textContent = error.message;
+  }
+}
+
+const openaiModelOptions = field('model').innerHTML;
+let modelLoadVersion = 0;
+
+function clearInstalledModels(message = 'Choose an installed model') {
+  const option = document.createElement('option');
+  option.value = '';
+  option.textContent = message;
+  field('model').replaceChildren(option);
+}
+
+async function loadInstalledModels(selected = field('model').value) {
+  const version = ++modelLoadVersion;
+  const button = field('load-models');
+  const url = field('ollama-url').value;
+  button.disabled = true;
+  clearInstalledModels('Loading installed models…');
+  try {
+    const query = new URLSearchParams({provider:'ollama', ollama_url:url});
+    const data = await readJson(await api(`/models?${query}`));
+    if (version !== modelLoadVersion || field('provider').value !== 'ollama') return;
+    clearInstalledModels(data.models.length ? 'Choose an installed model' : 'No installed models found');
+    field('model').append(...data.models.map(name => {
+      const option = document.createElement('option');
+      option.value = name;
+      option.textContent = name;
+      return option;
+    }));
+    field('model').value = data.models.includes(selected) ? selected : '';
+    responseSettingsStatus.textContent = data.models.length ? 'Installed models loaded. Choose one from the dropdown.' : 'No models found on this Ollama server.';
+  } catch (error) {
+    if (version !== modelLoadVersion || field('provider').value !== 'ollama') return;
+    clearInstalledModels('Could not load installed models');
+    responseSettingsStatus.textContent = error.message;
+  } finally {
+    if (version === modelLoadVersion) button.disabled = false;
+  }
+}
+
+key.oninput = () => { delete key.dataset.saved; };
+field('generate-key').onclick = () => {
+  delete key.dataset.saved;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  key.value = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  key.type = 'password';
+  field('reveal').textContent = 'Show key';
+  field('pairing-status').textContent = 'New key generated. Save it to replace the current key.';
+};
+document.querySelector('#reveal').onclick = async () => {
+  if (key.type === 'password' && !key.value) {
+    try {
+      const data = await policyRequest('/reveal-key', {});
+      key.value = data.device_token;
+      key.dataset.saved = 'true';
+    } catch (error) {
+      field('pairing-status').textContent = error.message;
+      return;
+    }
+  } else if (key.type === 'text' && key.dataset.saved) {
+    key.value = '';
+    delete key.dataset.saved;
+  }
+  key.type = key.type === 'password' ? 'text' : 'password';
+  document.querySelector('#reveal').textContent = key.type === 'password' ? 'Show key' : 'Hide key';
+};
+document.querySelector('#settings').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const response = await api('/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({device_token:key.value})});
+    if (response.ok) {
+      key.value = '';
+      key.type = 'password';
+      field('reveal').textContent = 'Show key';
+    }
+    field('pairing-status').textContent = response.ok ? 'Pairing key saved. Update the Echo to match.' : await response.text();
+  } catch { field('pairing-status').textContent = 'Could not save the pairing key.'; }
+};
+
+function showProvider() {
+  const local = field('provider').value === 'ollama';
+  field('ollama-fields').hidden = !local;
+  field('openai-fields').hidden = local;
+  field('load-models').hidden = !local;
+  field('model-note').textContent = local
+    ? 'Choose an installed model with JSON-schema and tool-call support. Use Load installed models to refresh the dropdown from your Ollama server.'
+    : 'Choose Astra for complex reasoning, Sol for everyday agent tasks, Terra for fast responses, or Luna for efficient focused tasks.';
+  field('privacy-note').textContent = local
+    ? 'Ollama receives the transcript and permitted context. Ollama cloud models may send these off-device.'
+    : 'OpenAI receives the transcript and permitted context. Audio transcription stays local. API use is billed separately from ChatGPT.';
+}
+
+async function loadResponseSettings() {
+  try {
+    const response = await api('/response-settings');
+    const data = await readJson(response);
+    field('provider').value = data.provider;
+    field('share-files').checked = data.share_files;
+    field('share-commands').checked = data.share_commands;
+    field('share-memory').checked = data.share_memory;
+    field('save-response').disabled = false;
+    field('ollama-url').value = data.ollama_url;
+    field('character-prompt').value = data.character_prompt;
+    field('key-status').textContent = data.api_key_set ? 'API key saved. Leave the field blank to keep it.' : 'No API key saved.';
+    showProvider();
+    if (data.provider === 'ollama') await loadInstalledModels(data.model);
+    else {
+      field('model').innerHTML = openaiModelOptions;
+      field('model').value = data.model;
+    }
+  } catch (error) { responseSettingsStatus.textContent = `Could not load response settings. ${error.message}`; }
+}
+
+field('provider').onchange = () => {
+  ++modelLoadVersion;
+  field('load-models').disabled = false;
+  showProvider();
+  if (field('provider').value === 'openai') {
+    field('model').innerHTML = openaiModelOptions;
+    field('model').value = 'gpt-6.3-astra';
+  } else {
+    loadInstalledModels('');
+  }
+};
+
+field('load-models').onclick = () => loadInstalledModels();
+
+field('response-settings').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  if (button) button.disabled = true;
+  responseSettingsStatus.textContent = 'Saving…';
+  try {
+    const response = await api('/response-settings', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({provider:field('provider').value, model:field('model').value,
+        ollama_url:field('ollama-url').value, api_key:field('api-key').value,
+        share_files:field('share-files').checked, share_commands:field('share-commands').checked,
+        share_memory:field('share-memory').checked, clear_api_key:field('clear-api-key').checked, character_prompt:field('character-prompt').value})
+    });
+    const data = await readJson(response);
+    field('api-key').value = '';
+    field('clear-api-key').checked = false;
+    field('key-status').textContent = data.api_key_set ? 'API key saved. Leave the field blank to keep it.' : 'No API key saved.';
+    responseSettingsStatus.textContent = data.ready ? 'Saved for new recordings.' : 'Saved. Enter an API key to enable OpenAI replies.';
+    refresh();
+  } catch (error) { responseSettingsStatus.textContent = error.message; }
+  finally { if (button) button.disabled = false; }
+};
+
+async function policyRequest(url, body) {
+  return readJson(await api(url, {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+  }));
+}
+
+const computerSwitch = field('computer-enabled');
+computerSwitch.onchange = async () => {
+  computerSwitch.disabled = true;
+  try {
+    const data = await policyRequest('/tool-policy', {computer_enabled:computerSwitch.checked});
+    computerSwitch.checked = data.computer_enabled;
+    field('computer-status').textContent = computerSwitch.checked ? 'Computer tools enabled.' : 'Computer tools disabled.';
+  } catch (error) {
+    computerSwitch.checked = !computerSwitch.checked;
+    field('computer-status').textContent = error.message;
+  } finally { computerSwitch.disabled = false; }
+};
+
+async function reviewTools(row) {
+  const identity = {server:row.querySelector('[data-field="name"]').value,
+                    url:row.querySelector('[data-field="url"]').value};
+  const panel = row.querySelector('[data-field="permissions"]');
+  panel.textContent = 'Loading tools…';
+  try {
+    const data = await policyRequest('/tool-catalog', identity);
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.textContent = 'Confirm requires a separate spoken approval on the paired Echo for each action.';
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.textContent = 'Save permissions';
+    panel.replaceChildren(save, status);
+    const controls = new Map();
+    for (const tool of data.tools) {
+      const label = document.createElement('label');
+      label.textContent = tool.name;
+      const select = document.createElement('select');
+      select.add(new Option('Deny', 'deny'));
+      if (!tool.blocked) select.add(new Option('Confirm', 'confirm'));
+      if (!tool.blocked && !tool.restricted) select.add(new Option('Allow', 'allow'));
+      select.value = tool.permission;
+      select.disabled = tool.blocked;
+      controls.set(tool.name, select);
+      const detail = document.createElement('small');
+      detail.textContent = tool.description;
+      label.append(select, detail);
+      panel.append(label);
+    }
+    save.onclick = async () => {
+      save.disabled = true;
+      try {
+        const permissions = Object.fromEntries([...controls].map(([name, select]) => [name, select.value]));
+        await policyRequest('/tool-policy', {...identity, permissions});
+        renderInventory((await readJson(await api('/mcp-settings'))).servers);
+        status.textContent = 'Permissions saved for ' + identity.server + '.';
+      } catch (error) { status.textContent = error.message; }
+      finally { save.disabled = false; }
+    };
+  } catch (error) { panel.textContent = error.message; }
+}
+
+function addMcpServer(server = {}) {
+  const row = document.createElement('fieldset');
+  row.innerHTML = `<legend>MCP server</legend>
+    <label>Server name<input data-field="name" required pattern="[A-Za-z][A-Za-z0-9_-]*" autocomplete="off"></label>
+    <label>HTTP MCP endpoint<input data-field="url" type="url" required placeholder="http://127.0.0.1:8000/mcp"></label>
+    <label>Bearer token<input data-field="token" type="password" autocomplete="off" placeholder="Optional; blank keeps the saved token"></label>
+    <p data-field="token-status" class="hint"></p>
+    <label class="checkbox"><input data-field="clear" type="checkbox"> Remove saved token</label>
+    <button data-field="remove" type="button">Remove server</button>
+    <button data-field="review" type="button">Review tools</button>
+    <div data-field="permissions"></div>`;
+  row.querySelector('[data-field="name"]').value = server.name || '';
+  row.querySelector('[data-field="url"]').value = server.url || '';
+  row.querySelector('[data-field="token-status"]').textContent = server.token_set ? 'Token saved. Re-enter the token if the name or URL changes.' : 'No token saved.';
+  row.querySelector('[data-field="remove"]').onclick = () => row.remove();
+  row.querySelector('[data-field="review"]').onclick = () => reviewTools(row);
+  for (const input of row.querySelectorAll('input')) {
+    input.oninput = () => row.querySelector('[data-field="permissions"]').replaceChildren();
+  }
+  field('mcp-servers').append(row);
+}
+
+function renderInventory(servers) {
+  const grants = servers.flatMap(server => Object.entries(server.enabled).map(
+    ([tool, permission]) => server.name + ' / ' + tool + ' (' + permission + ')'));
+  field('inventory').textContent = grants.join(' · ') || 'No external tools enabled.';
+}
+
+async function loadMcpSettings() {
+  try {
+    const data = await readJson(await api('/mcp-settings'));
+    computerSwitch.checked = data.computer_enabled;
+    computerSwitch.disabled = false;
+    field('mcp-servers').replaceChildren();
+    renderInventory(data.servers);
+    data.servers.forEach(addMcpServer);
+  } catch (error) { field('mcp-status').textContent = error.message; }
+}
+
+field('add-mcp').onclick = () => addMcpServer();
+field('mcp-settings').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  if (button) button.disabled = true;
+  try {
+    const servers = [...field('mcp-servers').querySelectorAll('fieldset')].map(row => ({
+      name:row.querySelector('[data-field="name"]').value,
+      url:row.querySelector('[data-field="url"]').value,
+      token:row.querySelector('[data-field="token"]').value,
+      clear_token:row.querySelector('[data-field="clear"]').checked,
+    }));
+    await readJson(await api('/mcp-settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({servers})}));
+    await loadMcpSettings();
+    field('mcp-status').textContent = 'Saved. Review tools to enable access.';
+  } catch (error) { field('mcp-status').textContent = error.message; }
+  finally { if (button) button.disabled = false; }
+};
+
+field('retention').onsubmit = async event => {
+  event.preventDefault();
+  const values = Object.fromEntries(Object.keys(savedRetention).map(key =>
+    [key, field('keep-' + key).valueAsNumber]));
+  const removes = Object.entries(values).some(([key, value]) =>
+    key !== 'storage_mib' && value > 0 && (!savedRetention[key] || value < savedRetention[key]));
+  if (removes && !window.confirm('Permanently remove existing and future records when they exceed the selected ages?')) return;
+  field('save-retention').disabled = true;
+  try {
+    savedRetention = (await policyRequest('/security', values)).retention;
+    field('retention-status').textContent = 'Saved. Age limits apply on the next cleanup.';
+  } catch (error) { field('retention-status').textContent = error.message; }
+  finally { field('save-retention').disabled = false; }
+};
+
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+tabs.forEach((tab, index) => {
+  tab.onclick = () => selectTab(tab);
+  tab.onkeydown = event => {
+    let next;
+    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    selectTab(tabs[next]);
+    tabs[next].focus();
+  };
+});
+
+area.addEventListener('scroll', () => {
+  if (following && area.clientHeight && area.scrollHeight - area.scrollTop - area.clientHeight > 4) follow(false);
+});
+document.addEventListener('selectionchange', () => {
+  const selection = window.getSelection();
+  if (following && !selection.isCollapsed && area.contains(selection.anchorNode)) follow(false);
+});
+area.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+    event.preventDefault();
+    selectLog();
+  }
+});
+if (window.ResizeObserver) new ResizeObserver(fitLog).observe(area);
+else window.addEventListener('resize', fitLog);
+
+field('log-wrap').onchange = event => {
+  area.classList.toggle('no-wrap', !event.target.checked);
+  fitLog();
+};
+field('log-level').onchange = () => drawLog(true);
+field('log-search').oninput = () => drawLog(true);
+field('log-source').onchange = async event => {
+  if (event.target.value === 'security' && historyOffset) await loadDebugLog(0, true);
+  else drawLog(true);
+};
+field('follow').onclick = () => {
+  follow(!following);
+  if (following) loadDebugLog(0, true);
+};
+field('copy-log').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(area.textContent);
+    notice('Filtered log copied.');
+  } catch {
+    selectLog();
+    notice('Log selected. Press Ctrl+C to copy.');
+  }
+};
+field('older').onclick = () => {
+  if (nextOffset === null) return;
+  follow(false);
+  loadDebugLog(nextOffset, true);
+};
+field('newer').onclick = () => {
+  follow(false);
+  loadDebugLog(Math.max(0, historyOffset - 20), true);
+};
+field('retry').onclick = async () => {
+  const recording = latestRecording;
+  if (!window.confirm('Retry ' + recording + ' without tools? The provider may charge for this request.')) return;
+  field('retry').disabled = true;
+  try {
+    await policyRequest('/retry-recording', {recording});
+    notice('Retry queued without tool access.');
+  } catch (error) { notice(error.message); }
+};
+field('logout').onclick = async () => {
+  try { await policyRequest('/logout', {}); }
+  finally { lockPage(); }
+};
+field('login').onsubmit = async event => {
+  event.preventDefault();
+  const input = field('admin-key');
+  const body = JSON.stringify({key:input.value.trim()});
+  input.value = '';
+  try {
+    const response = await fetch('/login', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body, redirect:'error'
+    });
+    if (!response.ok) throw new Error(response.status === 429 ?
+      'Too many attempts. Wait one minute.' : 'Sign-in failed. Check the admin key.');
+    session = await readJson(response);
+    field('login').hidden = true;
+    field('console').hidden = false;
+    expiration = Date.now() + session.expires_in * 1000;
+    setTimeout(lockPage, session.expires_in * 1000);
+    refresh();
+    loadResponseSettings();
+    loadMcpSettings();
+    setInterval(refresh, 3000);
+  } catch (error) { field('login-status').textContent = error.message; }
+};
+window.addEventListener('pageshow', event => {
+  if (event.persisted || Date.now() >= expiration) lockPage();
+});

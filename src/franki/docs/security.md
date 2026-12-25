@@ -1,0 +1,55 @@
+# Security and spoken confirmation
+
+Treat the paired Echo as a controller for your Linux account. **Franki trusts the device. It cannot identify the person speaking.** Someone using the Echo can send requests, hear replies and approve actions. Place it where only trusted people can operate it.
+
+## Before the first request
+
+- Keep the Echo and host on a network you control. [Restrict the firewall and reserve both addresses](network.md) before opening the audio listener.
+- Run Franki as a regular account with access only to the files you want it to use. For a smaller workspace, use a dedicated Linux account.
+- Under **Franki configuration → Long-term memory and MCP tools**, clear **Enable computer tools** if you only need conversations. It starts enabled.
+- Review [provider sharing](providers.md) and [retention](operations.md). All three sharing options start enabled and retention defaults to indefinite.
+- Keep serial output, log exports, recordings, backups and the entire data directory private. Use a private terminal for keys.
+
+## Connections and credentials
+
+| Where | What it does | Who should reach it |
+| --- | --- | --- |
+| `127.0.0.1:8766` | Admin page and documentation | A browser on the host |
+| `wss://HOST:8765/audio` | Encrypted microphone, playback, button events and pairing credentials | One reserved Echo IP with the correct pairing key |
+| `http://192.168.4.1/` | Temporary device setup portal | A device joined to the password-protected Franki-Echo network |
+| Outbound requests | Model downloads, selected reply provider and optional MCP services | Only trusted endpoints you choose |
+
+The Echo authenticates the host against the private CA provisioned over USB. The certificate name is `franki.home.arpa` regardless of the configured destination IP. No DNS record for that name is required. The device checks the certificate chain, name and validity dates before sending the pairing key. The host checks the Echo IP and key. No plaintext fallback is available.
+
+The audio receiver requires **TLS 1.3**. The Echo checks the negotiated version before sending the WebSocket upgrade request with its pairing key. Older TLS 1.2 firmware needs a [USB upgrade](firmware.md). Check **ATOM Echo setup** for the active connection’s TLS version. See [Espressif’s mbedTLS configuration](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/protocols/mbedtls.html).
+
+Time checks rely on the host clock and the Echo’s NTP source. The default public time service requires internet access. For an isolated LAN choose a trustworthy local time source in the setup portal. Standard NTP does not authenticate the time. An incorrect clock can affect certificate acceptance.
+
+TLS covers the Echo audio connection. The setup portal still uses HTTP on its temporary Wi-Fi network, and the admin page uses HTTP on loopback. Prefer [USB key provisioning](firmware.md). Protect physical access to the device, USB cable and host. A person with the board can reset or reprogram it. The Echo stores its pairing key across reboots.
+
+The admin page checks the local peer, host and browser origin. The sign-in page, its assets and the bundled guides are readable locally before login. Status, recordings, settings, key reveal and changes require a session. Sessions are tab-local, last 30 minutes and end on reload, sign-out or restart. Changes require an additional request token.
+
+| Secret | Use and replacement |
+| --- | --- |
+| `.local/admin.key` | Signs into the host only. See [admin recovery](operations.md) if lost or exposed. |
+| Device pairing key | [Rotate it over USB](firmware.md). To revoke a lost device immediately, use **ATOM Echo setup → Generate new key → Save pairing key**. Saving disconnects the old session. |
+| Setup Wi-Fi password | Generated and stored on the Echo. Read it over USB. Protect physical access and serial output. |
+| Provider key and MCP tokens | Stored in `.local/settings.json` alongside the device key. Replace or revoke exposed credentials with the issuing service as well as updating Franki. |
+
+Franki uses owner-only files for sensitive settings. Anyone controlling that account can still read or alter them. The files are not encrypted by Franki.
+
+## Approve one action
+
+1. With [computer access](tools.md) enabled, try “Run the command date.” Listen to the proposed action. The host shows the pending action above the tabs, including the full command and working directory for a shell request.
+2. Wait until the Echo finishes the prompt. If the action and target are clear, hold the button again, say **“Yes, confirm”**, then release. Franki has to receive, transcribe and validate this second recording within 60 seconds of the prompt finishing.
+3. Say **“Cancel”** to decline. A bare “yes” or any other phrase cancels the proposal. Make a new request in a separate recording.
+
+If you are away from the host and the spoken preview is incomplete, cancel. Avoid approving actions based only on a model’s description of what a tool might do. Files and external tool results can contain misleading instructions.
+
+Franki keeps one proposal in memory. A local check consumes it once, verifies the current session, policy and available target information, then uses the stored arguments. Changes to a target can require a fresh request. A remote tool may provide limited information for these checks. A disconnect, interrupted prompt, settings change or restart can clear a pending action. UI retries and startup recovery have no tool session.
+
+## Stop access and investigate
+
+Disconnect or power down a misplaced Echo. Disable computer tools and revoke unneeded external grants. For immediate isolation, stop the receiver and [restart on loopback](install.md). Rotate the pairing key before returning to the LAN. Turning off a permission cannot undo a completed operation or reliably stop work already dispatched.
+
+Under **Debug log → Security**, review the last 50 authentication, confirmation and tool events. The audit database omits command lines, paths, credentials, file contents and replies. Session IDs identify connections. Target identifiers change on restart. If Franki cannot log the start of an action it blocks execution. The local audit database can be altered by the Linux account. The separate recording log may contain sensitive text.

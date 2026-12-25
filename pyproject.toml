@@ -1,0 +1,43 @@
+[project]
+name = "franki"
+version = "0.1.0"
+description = "Capture ATOM Echo audio and transcribe it locally on the host"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "aiohttp>=3.11,<4",
+    "httpx>=0.28,<1",
+    "faster-whisper>=1.2,<2",
+    # faster-whisper 1.2.1 uses av.open(metadata_errors=...), removed in PyAV 19.
+    "av>=11,<19",
+    "openai>=2.24,<3",
+    "piper-tts>=1.9,<2",
+    "mcp>=1.28,<2",
+    "markdown-it-py>=4,<5",
+    "cryptography>=46,<52",
+]
+
+[project.scripts]
+franki = "franki.receiver:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "pytest-asyncio>=0.24,<2", "ruff>=0.9,<1"]
+firmware = [
+    "platformio>=6.1,<7",
+    "pyserial>=3.5,<4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.uv]
+link-mode = "copy"

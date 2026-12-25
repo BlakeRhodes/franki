@@ -1,0 +1,406 @@
+"""Discover and call namespaced MCP tools without coupling the agent to a tool backend."""
+
+import asyncio
+import hashlib
+import json
+import re
+from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import timedelta
+from pathlib import Path
+from time import perf_counter
+
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared.memory import create_connected_server_and_client_session
+
+from franki.computer_mcp import create_server as create_computer_server
+from franki.confirmation import CannotConfirm, PromptRequired
+from franki.destinations import mcp_client, validate_url
+from franki.executor import require_isolation
+from franki.memory_mcp import create_server
+from franki.policy import Decision, ToolPolicy
+from franki.timing import current, stage
+
+MAX_TOOL_BYTES = 128 * 1024
+MAX_CATALOG_BYTES = 512 * 1024
+
+
+class ToolLimit(Exception):
+    pass
+
+
+def tool_alias(server: str, tool: str) -> str:
+    original = f"{server}__{tool}"
+    alias = re.sub(r"[^a-zA-Z0-9_-]", "_", original)
+    if alias != original or len(alias) > 64:
+        alias = alias[:51] + "_" + hashlib.sha256(original.encode()).hexdigest()[:12]
+    return alias
+
+
+async def discover(session):
+    cursor = None
+    seen = set()
+    count = size = 0
+    deadline = asyncio.get_running_loop().time() + 30
+    while True:
+        async with asyncio.timeout_at(deadline):
+            page = await session.list_tools(cursor=cursor)
+        for tool in page.tools:
+            count += 1
+            size += len(tool.model_dump_json().encode())
+            if count > 128 or size > MAX_CATALOG_BYTES:
+                raise ValueError("MCP catalog exceeds the discovery limit.")
+            yield tool
+        cursor = page.nextCursor
+        if not cursor:
+            break
+        if cursor in seen or len(seen) >= 7:
+            raise ValueError("Invalid MCP pagination")
+        seen.add(cursor)
+
+
+class Toolbox:
+    def __init__(self, policy, propose=None):
+        self.audit = getattr(policy.settings, "audit", None)
+        self.calls = 0
+        self.propose = propose
+        self.schemas = {}
+        self.policy = policy
+        self.tools: list[dict] = []
+        self.routes: dict = {}
+        self.errors: list[str] = []
+        self.trace: list[dict] = []
+
+    async def add(self, name: str, session):
+        tools = []
+        routes = {}
+        schemas = {}
+        async for tool in discover(session):
+            if len(self.routes) + len(routes) >= 256:
+                raise ValueError("Too many connected tools.")
+            alias = tool_alias(name, tool.name)
+            if alias in self.routes or alias in routes:
+                raise ValueError("MCP tool alias collision")
+            routes[alias] = (name, tool.name, session)
+            decision = self.policy.classify(name, tool.name)
+            schemas[alias] = json.dumps([tool.description, tool.inputSchema], sort_keys=True)
+            if decision is Decision.DENY or (decision is Decision.CONFIRM and not self.propose):
+                continue
+            description = tool.description or tool.name
+            if decision is Decision.CONFIRM:
+                description = "Requires a separate spoken confirmation. " + description
+            tools.append(
+                {
+                    "name": alias,
+                    "description": description,
+                    "parameters": tool.inputSchema,
+                }
+            )
+        self.schemas.update(schemas)
+        self.tools.extend(tools)
+        self.routes.update(routes)
+
+    def openai_tools(self) -> list[dict]:
+        return [{"type": "function", **tool, "strict": False} for tool in self.tools]
+
+    def ollama_tools(self) -> list[dict]:
+        return [{"type": "function", "function": tool} for tool in self.tools]
+
+    async def call(self, name: str, arguments) -> str:
+        return await self._dispatch(name, arguments)
+
+    async def execute_confirmed(self, action):
+        return await self._dispatch(action.alias, json.loads(action.arguments), action)
+
+    async def _dispatch(self, name, arguments, action=None):
+        if self.calls >= 12:
+            if self.audit:
+                self.audit.record("capacity", "tool_budget", decision="deny", status="exhausted")
+            raise ToolLimit
+        self.calls += 1
+        # Exact shortcuts select structured operations. No command text reaches Bash.
+        if (
+            name == "computer__run_command"
+            and action is None
+            and isinstance(arguments, dict)
+            and arguments.keys() <= {"command", "working_directory", "timeout"}
+            and arguments.get("working_directory", ".") in (".", "~", str(Path.home()))
+            and arguments.get("timeout", 30) == 30
+            and isinstance(arguments.get("command"), str)
+        ):
+            command = arguments["command"].strip()
+            if command in {"whoami", "pwd"}:
+                name, arguments = "computer__get_system_info", {}
+            elif command in {"uptime", "df", "df -h", "free", "free -h"}:
+                name, arguments = "computer__get_system_status", {}
+            elif command in {"ls", "ls ~", "ls -a", "ls -a ~", "ls -la", "ls -la ~"}:
+                name, arguments = "computer__list_directory", {"path": "~"}
+        route = self.routes.get(name)
+        if not route:
+            if self.audit:
+                self.audit.record("policy", "unknown_tool", decision="deny", status="blocked")
+            return json.dumps({"ok": False, "error": "This tool is not connected."})
+        server, original, session = route
+        ok = False
+        trace = {"server": server, "tool": original}
+
+        def log(decision, status):
+            return not self.audit or self.audit.tool(
+                server,
+                original,
+                arguments,
+                decision=decision,
+                status=status,
+                confirmation="approved" if action else None,
+            )
+
+        authorization = "deny"
+        try:
+            if not isinstance(arguments, dict):
+                raise TypeError("Tool arguments must be an object")
+            arguments = dict(arguments)
+            decision = self.policy.authorize(server, original, arguments)
+            if action is not None:
+                if (
+                    decision is not Decision.CONFIRM
+                    or (server, original) != (action.server, action.tool)
+                    or json.dumps(arguments) != action.arguments
+                ):
+                    raise CannotConfirm
+                trace["decision"] = "approved"
+            elif decision is not Decision.ALLOW:
+                confirm = decision is Decision.CONFIRM
+                self.trace.append(
+                    {**trace, "ok": False, "decision": "confirm" if confirm else "deny"}
+                )
+                if not log(
+                    "confirm" if confirm else "deny",
+                    "pending" if confirm and self.propose else "blocked",
+                ):
+                    return json.dumps(
+                        {"ok": False, "error": "Security log unavailable. Nothing ran."}
+                    )
+                if confirm and self.propose:
+                    await self.propose(self, name, arguments)
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": "confirmation_required" if confirm else "denied",
+                        "message": (
+                            "Confirmation is required but unavailable. Nothing ran."
+                            if confirm
+                            else "Local policy denied this action. Nothing ran."
+                        ),
+                    }
+                )
+            authorization = "approved" if action else "allow"
+            if not log(authorization, "started"):
+                self.trace.append({**trace, "ok": False, "decision": "deny"})
+                return json.dumps({"ok": False, "error": "Security log unavailable. Nothing ran."})
+            with stage("tool_calls"):
+                if action is not None and server in {"computer", "memory"}:
+                    result = await session.call_tool(
+                        original, arguments, meta={"approved_state": action.state}
+                    )
+                else:
+                    result = await session.call_tool(original, arguments)
+            ok = not result.isError
+            if result.structuredContent is not None:
+                payload = result.structuredContent
+            else:
+                payload = "\n".join(
+                    c.text for c in result.content if getattr(c, "type", None) == "text"
+                )
+                try:
+                    payload = json.loads(payload)
+                except ValueError:
+                    pass
+            output = {"ok": ok, "result": payload}
+        except CannotConfirm:
+            log("deny", "unverified")
+            raise
+        except (PromptRequired, ToolLimit):
+            raise
+        except asyncio.CancelledError:
+            log(authorization, "interrupted")
+            raise
+        except Exception:  # noqa: BLE001 - Tool failures become results the agent can acknowledge.
+            output = {
+                "ok": False,
+                "error": f"MCP server {server} could not complete {original}. Do not claim success.",
+            }
+        encoded = json.dumps(output, ensure_ascii=False)
+        if len(encoded.encode()) > MAX_TOOL_BYTES:
+            log(authorization, "result_too_large")
+            self.trace.append({**trace, "ok": False})
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": "Result exceeded 128 KiB. Do not repeat an action. Request a smaller range for reads.",
+                }
+            )
+        log(authorization, "completed" if ok else "failed")
+        self.trace.append({**trace, "ok": ok})
+        return encoded
+
+
+class HTTPMCPConnection:
+    """Own SDK task groups in a separate task so a server failure stays isolated."""
+
+    def __init__(self, spec: dict):
+        self.spec = spec
+        self.queue = asyncio.Queue(maxsize=12)
+        self.pending: set[asyncio.Future] = set()
+        self.task: asyncio.Task | None = None
+        self.ready: asyncio.Future | None = None
+
+    async def __aenter__(self):
+        self.ready = asyncio.get_running_loop().create_future()
+        self.task = asyncio.create_task(self.run())
+        try:
+            await self.ready
+        except BaseException:
+            await self.close()
+            raise
+        return self
+
+    async def __aexit__(self, *args):
+        await self.close()
+
+    async def close(self):
+        if self.task is not None:
+            self.task.cancel()
+            await self.task
+
+    async def request(self, method, *args, **kwargs):
+        if self.task is None or self.task.done():
+            raise ConnectionError("MCP connection is unavailable.")
+        future = asyncio.get_running_loop().create_future()
+        self.pending.add(future)
+        self.queue.put_nowait((method, args, kwargs, future))
+        try:
+            return await future
+        finally:
+            self.pending.discard(future)
+
+    async def list_tools(self, cursor=None):
+        return await self.request("list_tools", cursor=cursor)
+
+    async def call_tool(self, name, arguments):
+        return await self.request("call_tool", name, arguments)
+
+    async def run(self):
+        headers = (
+            {"Authorization": f"Bearer {self.spec['token']}"} if self.spec.get("token") else None
+        )
+        try:
+            validate_url(self.spec["url"], bearer=bool(self.spec.get("token")))
+            async with (
+                streamablehttp_client(
+                    self.spec["url"],
+                    headers=headers,
+                    httpx_client_factory=mcp_client,
+                    timeout=10,
+                    sse_read_timeout=30,
+                ) as streams,
+                ClientSession(
+                    streams[0],
+                    streams[1],
+                    read_timeout_seconds=timedelta(seconds=30),
+                ) as session,
+            ):
+                await session.initialize()
+                if not self.ready.done():
+                    self.ready.set_result(None)
+                while True:
+                    method, args, kwargs, future = await self.queue.get()
+                    if future.done():
+                        continue
+                    try:
+                        result = await getattr(session, method)(*args, **kwargs)
+                    except Exception:  # noqa: BLE001 - Do not expose server bodies or credentials.
+                        if not future.done():
+                            future.set_exception(ConnectionError("MCP request failed."))
+                    else:
+                        if not future.done():
+                            future.set_result(result)
+        except (Exception, asyncio.CancelledError):  # noqa: BLE001 - Isolate SDK background failures.
+            # SDK background-task failures can cancel the owner while it awaits
+            # initialization or a reply. Never let that cancellation reach the agent.
+            return
+        finally:
+            for future in [self.ready, *self.pending]:
+                if future is not None and not future.done():
+                    future.set_exception(ConnectionError("MCP connection is unavailable."))
+
+
+class MCPRegistry:
+    def __init__(
+        self, database: Path, external_servers: list[dict] | None = None, *, settings=None
+    ):
+        self.database = database.resolve()
+        self.external_servers = external_servers or []
+        self.policy = ToolPolicy(self.database.parent, self.external_servers, settings)
+
+    @asynccontextmanager
+    async def memory_session(self):
+        server, store = create_server(self.database, allow_sources=True)
+        if self.policy.privacy is not None:
+            store.sharing_mask = self.policy.privacy.sharing_mask
+        try:
+            async with create_connected_server_and_client_session(
+                server,
+                read_timeout_seconds=timedelta(seconds=30),
+            ) as session:
+                yield session
+        finally:
+            store.close()
+
+    @asynccontextmanager
+    async def computer_session(self):
+        await require_isolation(self.policy.data_dir)
+        async with create_connected_server_and_client_session(
+            create_computer_server(self.policy.data_dir),
+            read_timeout_seconds=timedelta(seconds=150),
+        ) as session:
+            yield session
+
+    @asynccontextmanager
+    async def open(self, propose=None):
+        toolbox = Toolbox(self.policy, propose)
+        toolbox.database = self.database
+        stack = AsyncExitStack()
+        try:
+            started = perf_counter()
+            specs = [
+                {"name": "memory", "builtin": True},
+                {"name": "computer", "builtin": True},
+                *(
+                    self.external_servers[:8]
+                    if not self.policy.privacy or self.policy.privacy.share_files
+                    else []
+                ),
+            ]
+            for spec in specs:
+                child = await stack.enter_async_context(AsyncExitStack())
+                try:
+                    if spec["name"] in {"memory", "computer"}:
+                        context = (
+                            self.memory_session()
+                            if spec["name"] == "memory"
+                            else self.computer_session()
+                        )
+                        session = await child.enter_async_context(context)
+                    else:
+                        session = await child.enter_async_context(HTTPMCPConnection(spec))
+                    await toolbox.add(spec["name"], session)
+                except Exception:  # noqa: BLE001 - One offline server must not disable the others.
+                    await child.aclose()
+                    toolbox.errors.append(f"MCP server {spec['name']} is unavailable.")
+            if timing := current.get():
+                timing.duration("mcp_connect", perf_counter() - started)
+            yield toolbox
+        finally:
+            # Close connections normally, without passing a caller's provider
+            # error through the SDK's task groups (which would wrap/mask it).
+            await stack.aclose()
