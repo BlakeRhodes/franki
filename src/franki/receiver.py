@@ -641,12 +641,14 @@ class Receiver:
                         "timing": TurnTiming.read(path),
                     }
                 )
-            return web.json_response(
-                {
-                    "recordings": records,
-                    "next_offset": offset + limit if offset + limit < len(paths) else None,
-                }
-            )
+            page = {
+                "recordings": records,
+                "next_offset": offset + limit if offset + limit < len(paths) else None,
+            }
+            # Full action details live only while the proposal is active.
+            if offset == 0 and (pending := self.confirmations.public()):
+                page["confirmation"] = pending
+            return web.json_response(page)
 
         app.router.add_get("/", page)
         for path in ("/docs", *documentation.PAGES):

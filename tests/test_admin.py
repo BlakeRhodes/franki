@@ -7,13 +7,15 @@ from aiohttp.test_utils import TestClient, TestServer
 from test_responses import config_body, transcript
 
 from franki import admin
+from franki.confirmation import PromptRequired
 from franki.conversation import Conversations
 from franki.destinations import direct_client, validate_url
-from franki.mcp_tools import MCPRegistry
+from franki.mcp_tools import LocalReply, MCPRegistry
 from franki.memory import MemoryStore
 from franki.receiver import Receiver
 from franki.responses import ResponseWorker
 from franki.settings import Settings
+from franki.timing import TurnTiming
 
 
 async def test_admin_session_guards_reads_changes_and_key_reveal(tmp_path, monkeypatch):
@@ -84,6 +86,64 @@ async def test_debug_pages_and_login_rate_limit(tmp_path):
         assert (await client.post("/login", json=login)).status == 429
 
 
+async def test_debug_log_shows_only_current_proposal_and_keeps_audit_redacted(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    data = tmp_path / ".data"
+    receiver = Receiver(data)
+    voice = receiver.confirmations
+    registry = MCPRegistry(data / "memory.sqlite3", settings=receiver.settings)
+    target = tmp_path / "draft.txt"
+    target.write_text("sensitive original")
+    timing = TurnTiming(tmp_path / "atom-1234.wav", "capture_end_received")
+    voice.begin(object())
+    voice.captured(timing)
+    voice.transcribed(timing, {"status": "completed", "text": "Replace my draft"})
+
+    async def submit(box, alias, params):
+        await voice.propose(box, alias, params, timing, "Replace my draft")
+
+    async with registry.open(propose=submit) as tools:
+        with pytest.raises(PromptRequired):
+            await tools.call(
+                "computer__write_file",
+                {
+                    "path": "draft.txt",
+                    "expected_content": "sensitive original",
+                    "content": "private update",
+                },
+            )
+    async with TestClient(TestServer(receiver.setup_app())) as client:
+        assert (await client.get("/debug-log")).status == 401
+        login = {"key": (data / "admin.key").read_text().strip()}
+        session = await (await client.post("/login", json=login)).json()
+        headers = {"X-Franki-Session": session["session"]}
+
+        async def read(offset=0):
+            response = await client.get(f"/debug-log?offset={offset}", headers=headers)
+            assert response.headers["Cache-Control"] == "no-store"
+            return (await response.json()).get("confirmation")
+
+        assert "pending-action" not in await (await client.get("/")).text()
+        request = await read()
+        assert request["seconds_left"] is None
+        assert request["tool"] == "computer.write_file"
+        assert "private update" in request["detail"]
+        assert "sensitive original" not in str(request)
+        assert (await read())["timestamp"] == request["timestamp"]
+        assert await read(offset=20) is None
+        voice.playback(timing, request["prompt"], True)
+        assert 0 < (await read())["seconds_left"] <= 60
+        voice.reset()
+        assert await read() is None
+        assert target.read_text() == "sensitive original"
+        events = (await (await client.get("/security", headers=headers)).json())["events"]
+        phases = [event["confirmation"] for event in reversed(events) if event["confirmation"]]
+        assert phases == ["requested", "waiting", "cancelled"]
+        assert "private update" not in str(events) and "draft.txt" not in str(events)
+
+
 async def test_credentials_never_follow_redirects_or_use_remote_http(tmp_path, monkeypatch):
     settings = Settings(tmp_path)
     spec = {"name": "notes", "url": "http://example.invalid/mcp", "token": "private"}
@@ -149,10 +209,10 @@ async def test_privacy_controls_cover_routes_context_search_and_lookup(tmp_path,
                 assert result["ok"] and "hidden" not in str(result)
             read = json.loads(await box.call("memory__read_memory", {"memory_id": hidden_id}))
             assert read["ok"] and not read["result"]["found"]
-            assert (
-                json.loads(await box.call("computer__read_file", {"path": "note"}))["error"]
-                == "confirmation_required"
-            )
+            with pytest.raises(LocalReply) as private:
+                await box.call("computer__read_file", {"path": "note"})
+            assert private.value.answer == "hidden file"
+            assert "hidden file" not in str(private.value)
             settings.save_response(config_body(share_memory=False))
             assert (
                 json.loads(await box.call("memory__search_memory", {"query": ""}))["error"]

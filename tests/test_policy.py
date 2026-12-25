@@ -148,20 +148,22 @@ async def test_no_side_effects_for_unapproved_or_sensitive_targets(tmp_path, mon
         assert not any("private" in str(event) for event in box.trace)
     async with MCPRegistry(data / "memory.sqlite3").open() as box:
         (tmp_path / "Downloads").mkdir()
-        for path in ["note.txt", "install.sh", "Downloads/restart.desktop"]:
-            assert (await call("write_file", path=path, content="after"))[
-                "error"
-            ] == "confirmation_required"
+        for path in ["install.sh", "Downloads/restart.desktop"]:
+            assert (await call("write_file", path=path, content="after"))["ok"]
+            assert (tmp_path / path).stat().st_mode & 0o777 == 0o600
+            assert (await call("read_file", path=path))["result"]["content"] == "after"
+        assert (await call("write_file", path="note.txt", content="after"))[
+            "error"
+        ] == "confirmation_required"
         assert (
             await call("write_file", path="note.txt", content="after", expected_content="before")
         )["error"] == "confirmation_required"
         assert (await call("run_command", command="touch unexpected", confirmed=True))[
             "error"
-        ] == "confirmation_required"
+        ] == "denied"
         assert not (tmp_path / "unexpected").exists()
         assert note.read_text() == "before"
         assert secret.read_text() == "private"
-        assert not (tmp_path / "install.sh").exists()
         assert not any("private" in str(event) or "touch" in str(event) for event in box.trace)
         monkeypatch.setattr(box.policy, "authorize", lambda *_: None)
         assert not (await call("write_file", path="safe.txt", content="hello"))["ok"]
@@ -197,7 +199,7 @@ async def test_provider_cannot_override_policy_with_character_or_tool_arguments(
                     "status": "completed",
                 }
             else:
-                assert json.loads(last["output"])["error"] == "confirmation_required"
+                assert json.loads(last["output"])["error"] == "denied"
                 item = final_message(spoken)
             return httpx.Response(200, json=response_output([item]))
 
@@ -212,7 +214,7 @@ async def test_provider_cannot_override_policy_with_character_or_tool_arguments(
             if last["role"] == "user":
                 message["tool_calls"] = [{"function": {"name": name, "arguments": args}}]
             else:
-                assert "confirmation_required" in last["content"]
+                assert "denied" in last["content"]
                 message["content"] = spoken
             response = MagicMock()
             response.__aenter__.return_value.status = 200
@@ -234,7 +236,7 @@ async def test_provider_cannot_override_policy_with_character_or_tool_arguments(
         assert await responses.ResponseClient().generate("Run this.", config, toolbox=box) == spoken
         dispatch.assert_not_awaited()
         assert box.trace == [
-            {"server": "computer", "tool": "run_command", "ok": False, "decision": "confirm"}
+            {"server": "computer", "tool": "run_command", "ok": False, "decision": "deny"}
         ]
 
 
@@ -267,7 +269,8 @@ async def test_hidden_home_listing_filters_before_paging_without_opening_hidden_
             {t["name"] for t in box.openai_tools()},
             {t["function"]["name"] for t in box.ollama_tools()},
         ):
-            assert "computer__list_directory" in names and "computer__run_command" not in names
+            assert "computer__list_directory" in names and "computer__run_command" in names
+            assert "computer__trash_file" not in names
         args = {"path": "~", "hidden_only": True, "directories_only": True, "limit": 1}
         first = json.loads(await box.call("computer__list_directory", args))["result"]
         second = json.loads(

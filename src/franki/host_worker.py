@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import pwd
+import shlex
 import shutil
 import signal
 import stat
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import uuid
 from contextlib import ExitStack, contextmanager
+from datetime import datetime
 from pathlib import Path
 
 OUTPUT_LIMIT = 32_768
@@ -32,6 +34,32 @@ TOOLS = {
     "trash_file",
     "run_command",
 }
+REMOVES_PATH = {"move_file", "trash_file"}
+
+
+def needs_approval(name, arguments):
+    """Only these operations can replace or remove an existing host entry."""
+    return name in REMOVES_PATH or (name == "write_file" and "expected_content" in arguments)
+
+
+def validate_command(command, timeout=30):
+    if not isinstance(command, str) or not command.strip() or "\0" in command:
+        raise ValueError("Use a nonempty command.")
+    if type(timeout) is not int or not 1 <= timeout <= 120:
+        raise ValueError("Use a timeout from 1 to 120 seconds.")
+    # Keep the privilege request guard. Filesystem isolation is enforced by
+    # the sandbox and exclusive publication, independent of shell syntax.
+    if any(Path(word).name in {"sudo", "su", "pkexec", "doas"} for word in shlex.split(command)):
+        raise ValueError("Privilege escalation is unavailable.")
+
+
+def host_clock():
+    now = datetime.now().astimezone()
+    return {
+        "local_datetime": now.isoformat(timespec="seconds"),
+        "day_of_week": now.strftime("%A"),
+        "timezone": now.tzname(),
+    }
 
 
 def sensitive(name):
@@ -154,14 +182,6 @@ class Workspace:
             except FileNotFoundError:
                 return None
 
-    def ordinary_document(self, target):
-        if self.root(target) != self.directory:
-            return False
-        parts = target.relative_to(self.directory).parts
-        return (
-            len(parts) == 1 or parts[0] in {"Documents", "Desktop", "Downloads"}
-        ) and target.suffix.lower() in {"", ".txt", ".md", ".csv", ".rst"}
-
     def file_state(self, target, destination=None):
         info = self.metadata(target)
         state = {"file": list(fingerprint(info)) if info else None}
@@ -172,8 +192,7 @@ class Workspace:
 
     @contextmanager
     def command_inputs(self, folder):
-        # Pin every eligible input, including files a glob might select. Repeat the
-        # same check at proposal, confirmation and inside the isolated service.
+        # Pin every eligible input, including files a glob might select.
         with self.folder(folder) as parent, ExitStack() as stack, os.scandir(parent) as items:
             inputs = {}
             state = {}
@@ -214,6 +233,7 @@ class HostComputer(Workspace):
 
     def get_system_info(self) -> dict:
         return {
+            **host_clock(),
             "hostname": platform.node(),
             "system": platform.system(),
             "release": platform.release(),
@@ -231,6 +251,7 @@ class HostComputer(Workspace):
             if key in {"MemTotal", "MemAvailable"}:
                 memory[key] = int(value.split()[0]) * 1024
         return {
+            **host_clock(),
             "home_disk_free_bytes": disk.free,
             "home_disk_total_bytes": disk.total,
             "memory_available_bytes": memory["MemAvailable"],
@@ -419,8 +440,7 @@ class HostComputer(Workspace):
     async def run_command(
         self, command: str, working_directory: str = ".", timeout: int = 30
     ) -> dict:
-        if not command.strip() or not 1 <= timeout <= 120:
-            raise ValueError("Use a nonempty command and a timeout from 1 to 120 seconds.")
+        validate_command(command, timeout)
         folder = self.path(working_directory)
         with (
             self.command_inputs(folder) as (parent, inputs, state),
@@ -518,6 +538,9 @@ async def sandbox(command, timeout, folder, home, tmp, mounts, inputs):
         "--ro-bind",
         str(passwd),
         "/etc/passwd",
+        "--ro-bind-try",
+        "/etc/localtime",
+        "/etc/localtime",
         *mounts,
         "--remount-ro",
         "/",
@@ -607,14 +630,7 @@ def main():
     if name not in TOOLS:
         raise ValueError("Unknown computer tool.")
     arguments = request["arguments"]
-    needs_approval = name in {"run_command", "move_file", "trash_file"} or (
-        name in {"read_file", "write_file"}
-        and (
-            "expected_content" in arguments
-            or not computer.ordinary_document(computer.path(arguments["path"]))
-        )
-    )
-    if needs_approval and computer.approved_state is None:
+    if needs_approval(name, arguments) and computer.approved_state is None:
         raise PermissionError("Missing approval state.")
     result = getattr(computer, name)(**arguments)
     return asyncio.run(result) if name == "run_command" else result

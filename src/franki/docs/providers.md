@@ -29,8 +29,8 @@ For local inference use a locally installed model on the host. A remote server o
 
 | Under Provider privacy | What clearing the box does |
 | --- | --- |
-| Share file contents and external tool results | Pauses external MCP tools. Local file reads need confirmation and can be spoken locally. |
-| Allow command output in later conversations | Keeps command results out of later provider history and retrieval. Sharing them requires both command and file sharing. |
+| Share file contents and external tool results | Pauses external MCP tools. File reads and command results go directly to local speech. |
+| Share command output with the reply provider | Keeps command results out of the model request, later history and retrieval. Command output can reach the model only when both file and command sharing are enabled. |
 | Share saved memories, topic titles and earlier conversation history | Starts fresh context and disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
 
 Franki can send text from the [bundled guides](tools.md) to the model even when all three options are off.

@@ -2,6 +2,8 @@ import asyncio
 import json
 import os
 import shlex
+from datetime import datetime
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -129,6 +131,7 @@ async def test_real_computer_tools_discovery_validation_dispatch_and_failure(tmp
         assert {t["name"] for t in tools.tools if t["name"].startswith("computer__")} == {
             "computer__get_system_info",
             "computer__get_system_status",
+            "computer__run_command",
             "computer__list_directory",
             "computer__search_files",
             "computer__read_file",
@@ -145,7 +148,7 @@ async def test_real_computer_tools_discovery_validation_dispatch_and_failure(tmp
         assert (await call("list_directory", path=str(tmp_path)))["ok"]
         assert not (await call("write_file", path=path, content="oops"))["ok"]
         failed = await call("run_command", command="printf failure >&2; exit 9")
-        assert not failed["ok"] and failed["error"] == "confirmation_required"
+        assert not failed["ok"] and failed["result"]["exit_code"] == 9
         for arguments in (
             {"command": "touch should-not-exist", "timeout": 0},
             {"command": "true", "unexpected": True},
@@ -203,7 +206,12 @@ async def test_unsafe_shell_outputs_and_failed_commands_are_discarded(tmp_path, 
     data = tmp_path / ".data"
     with HostComputer(tmp_path, data).command_inputs(tmp_path) as (_, _, state):
         pass
-    assert "error" in await execute("run_command", {"command": "touch missing"}, data)
+    for tool, arguments in [
+        ("write_file", {"path": "missing", "content": "test", "expected_content": ""}),
+        ("move_file", {"path": "missing", "destination": "new"}),
+        ("trash_file", {"path": "missing"}),
+    ]:
+        assert (await execute(tool, arguments, data))["error"] == "Missing approval state."
     for command in ("ln -s /etc/passwd bad", "mkfifo bad", "touch .profile", "touch a && ln a b"):
         result = await execute("run_command", {"command": command}, data, state)
         assert "error" in result, result
@@ -226,10 +234,62 @@ async def test_exact_status_shortcuts_never_dispatch_bash(tmp_path, monkeypatch)
             result = json.loads(await box.call("computer__run_command", {"command": command}))
             assert result["ok"]
             assert box.trace[-1]["tool"] == tool
-        for command in ("whoami; touch changed", "ls $(pwd)", "df | cat"):
+        for command in ("whoami; printf ok", "ls $(pwd)", "df | cat"):
             result = json.loads(await box.call("computer__run_command", {"command": command}))
-            assert result["error"] == "confirmation_required"
-        assert not (tmp_path / "changed").exists()
+            assert result["ok"]
+            assert box.trace[-1]["tool"] == "run_command"
+
+
+async def test_live_clock_and_routine_commands_need_no_approval(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    propose = AsyncMock()
+    async with MCPRegistry(tmp_path / ".data/memory.sqlite3").open(propose=propose) as box:
+        for tool in ("get_system_info", "get_system_status"):
+            start = datetime.now().astimezone().replace(microsecond=0)
+            result = json.loads(await box.call("computer__" + tool, {}))["result"]
+            clock = datetime.fromisoformat(result["local_datetime"])
+            assert start <= clock <= datetime.now().astimezone()
+            assert clock.utcoffset() == start.utcoffset()
+            assert result["day_of_week"] == clock.strftime("%A")
+            assert result["timezone"] == start.tzname()
+
+        async def run(command):
+            reply = await box.invoke("computer__run_command", {"command": command})
+            assert reply.status == "success", reply.content
+            return json.loads(reply.content)["result"]["stdout"].strip()
+
+        assert await run("date")
+        before = datetime.now().astimezone()
+        formatted = await run("date '+%A, %B %d, %Y %Z %z'")
+        after = datetime.now().astimezone()
+        assert formatted in {stamp.strftime("%A, %B %d, %Y %Z %z") for stamp in (before, after)}
+        assert await run("printf abc | tr a-z A-Z") == "ABC"
+        await run("mkdir notes && printf draft > notes/today.md")
+        assert (tmp_path / "notes/today.md").read_text() == "draft"
+        propose.assert_not_awaited()
+
+
+async def test_automatic_shell_cannot_modify_or_remove_host_entries(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    note = tmp_path / "note.txt"
+    note.write_text("original")
+    protected = tmp_path / "folder"
+    protected.mkdir()
+    (protected / "hidden.txt").write_text("protected")
+    async with MCPRegistry(tmp_path / ".data/memory.sqlite3").open() as box:
+        for command in (
+            "date && rm note.txt",
+            "printf changed > note.txt",
+            "mv note.txt moved.txt",
+            "sed -i 's/original/changed/g' note.txt",
+            "mkdir folder && printf new > folder/hidden.txt",
+            "sudo true",
+        ):
+            reply = await box.invoke("computer__run_command", {"command": command})
+            assert reply.status == "error", (command, reply.content)
+            assert note.read_text() == "original"
+            assert (protected / "hidden.txt").read_text() == "protected"
+            assert not (tmp_path / "moved.txt").exists()
 
 
 async def test_isolation_unavailable_no_fallback(tmp_path, monkeypatch):

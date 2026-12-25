@@ -54,22 +54,34 @@ def flow(tmp_path, monkeypatch):
     voice.reset()
 
 
-@pytest.mark.parametrize("text", ["Yes, confirm.", "Yes. Confirm.", "YES… confirm!", "Yes—confirm"])
-async def test_confirmed_command_runs_once_with_frozen_arguments(flow, tmp_path, text):
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Yes, confirm.",
+        "Yes. Confirm.",
+        "YES… confirm!",
+        "Yes—confirm",
+        "Yes. Confirmed.",
+        "yes confirmed",
+    ],
+)
+async def test_confirmed_overwrite_runs_once_with_frozen_arguments(flow, tmp_path, text):
     voice, registry, record, propose = flow
-    args = {"command": "printf one >> counter"}
-    await propose("computer__run_command", args)
-    assert "printf one >> counter" in voice.public()["detail"]
-    args["command"] = "touch changed"
-    assert not (tmp_path / "counter").exists()
+    target = tmp_path / "counter"
+    target.write_text("initial")
+    args = {"path": "counter", "expected_content": "initial", "content": "one"}
+    await propose("computer__write_file", args)
+    assert "counter" in voice.public()["detail"]
+    assert "initial" not in voice.public()["detail"]
+    args["content"] = "tampered"
+    assert target.read_text() == "initial"
     timing = record(text)
     result = {}
     answer = await voice.execute(registry, timing, text, result)
-    assert "completed" in answer and result["tools_used"][-1]["decision"] == "approved"
+    assert "saved" in answer and result["tools_used"][-1]["decision"] == "approved"
     assert not voice.public()
     assert await voice.execute(registry, timing, text, {}) == CANCELLED
-    assert (tmp_path / "counter").read_text() == "one"
-    assert not (tmp_path / "changed").exists()
+    assert target.read_text() == "one"
 
 
 @pytest.mark.parametrize(
@@ -77,6 +89,10 @@ async def test_confirmed_command_runs_once_with_frozen_arguments(flow, tmp_path,
     [
         "yes",
         "confirm",
+        "confirmed",
+        "Yes. Confirmed?",
+        "Yes, not confirmed.",
+        "Yes confirmed but wait",
         "yesconfirm",
         "Yes? Confirm.",
         "Yes. Don't confirm.",
@@ -89,9 +105,11 @@ async def test_confirmed_command_runs_once_with_frozen_arguments(flow, tmp_path,
 )
 async def test_non_approval_consumes_pending_action(flow, tmp_path, reply):
     voice, registry, record, propose = flow
-    await propose("computer__run_command", {"command": "touch unexpected"})
+    target = tmp_path / "keep"
+    target.write_text("safe")
+    await propose("computer__trash_file", {"path": "keep"})
     assert await voice.execute(registry, record(reply), reply, {}) == CANCELLED
-    assert not voice.public() and not (tmp_path / "unexpected").exists()
+    assert not voice.public() and target.read_text() == "safe"
 
 
 @pytest.mark.parametrize(
@@ -101,7 +119,9 @@ async def test_invalid_approval_cannot_dispatch(flow, tmp_path, case):
     voice, registry, record, propose = flow
     now = 0
     voice.clock = lambda: now
-    original = await propose("computer__run_command", {"command": "touch unexpected"}, played=None)
+    target = tmp_path / "keep"
+    target.write_text("safe")
+    original = await propose("computer__trash_file", {"path": "keep"}, played=None)
     now = 90
     assert voice.public()["seconds_left"] is None
     if case != "no_playback":
@@ -110,7 +130,7 @@ async def test_invalid_approval_cannot_dispatch(flow, tmp_path, case):
         now += 60
     if case == "disconnect":
         voice.reset()
-    text = "Yes confirm"
+    text = "Yes. Confirmed."
     timing = record("Cancel" if case == "tamper" else text)
     if case == "policy":
         voice.settings.save_tool_policy({"computer_enabled": False})
@@ -119,7 +139,7 @@ async def test_invalid_approval_cannot_dispatch(flow, tmp_path, case):
     if case == "late":
         now += 61
     assert await voice.execute(registry, timing, text, {}) == CANCELLED
-    assert not (tmp_path / "unexpected").exists()
+    assert target.read_text() == "safe"
 
 
 async def test_changed_file_and_explicit_overwrite(flow, tmp_path):
@@ -135,6 +155,38 @@ async def test_changed_file_and_explicit_overwrite(flow, tmp_path):
     await propose("computer__write_file", {**args, "expected_content": "edited"})
     assert "saved" in await voice.execute(registry, record("yes confirm"), "yes confirm", {})
     assert path.read_text() == "second"
+
+
+@pytest.mark.parametrize("interruption", ["disconnect", "new_capture"])
+async def test_stale_turn_cannot_start_automatic_actions(flow, tmp_path, interruption):
+    voice, registry, record, _ = flow
+    store = MemoryStore(registry.database)
+
+    async def generate(text, config, history, toolbox):
+        if interruption == "disconnect":
+            voice.reset()
+        else:
+            record("New request")
+        reply = await toolbox.invoke("computer__run_command", {"command": "mkdir stale"})
+        assert json.loads(reply.content)["error"] == "denied"
+        return "The request was interrupted."
+
+    client = SimpleNamespace(
+        choose_topic=AsyncMock(return_value={"topic_id": None, "title": "Folders"}),
+        generate=generate,
+    )
+    worker = ResponseWorker(
+        voice.settings.directory, voice.settings, client, conversations=Conversations(store)
+    )
+    worker.confirmations = voice
+    timing = record("Make a folder")
+    token = current.set(timing)
+    try:
+        await worker.answer("Make a folder", voice.settings.response, timing.recording, {})
+        assert not (tmp_path / "stale").exists()
+    finally:
+        current.reset(token)
+        store.close()
 
 
 async def test_confirmed_memory_delete(flow):
@@ -161,20 +213,25 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
     speaker = EchoSpeaker()
     synth = SilentSynthesizer()
     speech = SpeechWorker(data, speaker, synth)
+    note = tmp_path / "note.txt"
+    note.write_text("original")
 
     async def generate(text, config, history=None, toolbox=None):
-        assert text == "Make my folder"
-        await toolbox.call("computer__run_command", {"command": "mkdir myfolder"})
-        pytest.fail("The model continued after proposing the command")
+        assert text == "Replace my note"
+        await toolbox.call(
+            "computer__write_file",
+            {"path": "note.txt", "content": "replacement", "expected_content": "original"},
+        )
+        pytest.fail("The model continued after proposing the overwrite")
 
     client = SimpleNamespace(
-        choose_topic=AsyncMock(return_value={"topic_id": None, "title": "Folders"}),
+        choose_topic=AsyncMock(return_value={"topic_id": None, "title": "Notes"}),
         generate=AsyncMock(side_effect=generate),
     )
     responses = ResponseWorker(
         data, settings, client, on_response=speech.enqueue, conversations=Conversations(memory)
     )
-    texts = iter(["Make my folder", "Yes, confirm.", "Yes confirm"])
+    texts = iter(["Replace my note", "Yes. Confirmed.", "Yes. Confirmed."])
     transcriber = SimpleNamespace(
         transcribe=lambda path: {"status": "completed", "text": next(texts)}
     )
@@ -202,9 +259,9 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
                     await drain_queue(worker.queue)
                 path = receiver.recordings / receiver.last_recording
                 if not i:
-                    assert not (tmp_path / "myfolder").exists()
+                    assert note.read_text() == "original"
                     assert "yes, confirm" in synth.calls[-1]
-                    assert "mkdir myfolder" not in responses.sidecar(path).read_text()
+                    assert "replacement" not in responses.sidecar(path).read_text()
                     assert receiver.confirmations.public()["seconds_left"] is not None
                     retry = TurnTiming(path, "response_enqueued")
                     token = current.set(retry)
@@ -215,10 +272,10 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
                         )
                     finally:
                         current.reset(token)
-                    assert not (tmp_path / "myfolder").exists()
+                    assert note.read_text() == "original"
                 elif i == 1:
-                    assert (tmp_path / "myfolder").is_dir()
-                    assert "completed" in synth.calls[-1]
+                    assert note.read_text() == "replacement"
+                    assert "saved" in synth.calls[-1]
                 else:
                     assert synth.calls[-1] == NO_PENDING
 
@@ -239,14 +296,15 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
         memory.close()
 
 
-async def test_changed_command_target_and_changed_session(flow, tmp_path):
+async def test_changed_move_target_and_changed_session(flow, tmp_path):
     voice, registry, record, propose = flow
     path = tmp_path / "note"
     path.write_text("first")
-    await propose("computer__run_command", {"command": "mv note moved"})
+    move = {"path": "note", "destination": "moved"}
+    await propose("computer__move_file", move)
     path.write_text("changed")
     assert await voice.execute(registry, record("yes confirm"), "yes confirm", {}) == CHANGED
-    await propose("computer__run_command", {"command": "mv note moved"})
+    await propose("computer__move_file", move)
     assert (
         await voice.execute(registry, record("yes confirm", object()), "yes confirm", {})
         == CANCELLED
@@ -377,14 +435,15 @@ async def test_confirmed_forgetting_can_remove_bound_sources(flow):
         store.close()
 
 
-async def test_expiry_is_audited_without_command_text(flow, monkeypatch):
+async def test_expiry_is_audited_without_file_name(flow, monkeypatch, tmp_path):
     import asyncio
 
     from franki import confirmation
 
     voice, _, _, propose = flow
     monkeypatch.setattr(confirmation, "WINDOW", 0.01)
-    await propose("computer__run_command", {"command": "echo never-log-this"})
+    (tmp_path / "never-log-this").write_text("keep")
+    await propose("computer__trash_file", {"path": "never-log-this"})
     await asyncio.sleep(0.05)
     assert not voice.action
     events = voice.settings.audit.recent()

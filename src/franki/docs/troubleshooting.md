@@ -4,10 +4,11 @@ Start at **Debug log** on the signed-in host. Follow a single recording by typin
 
 ## Read the console
 
-The newest lines are at the bottom. **Live** checks every three seconds. Scroll up, select text or press **Live** to pause. Press **Paused** to resume at the latest page. **Wrap** switches line wrapping. **Copy** includes all matching lines on the page, including any private transcripts and replies.
+The newest lines are at the bottom. **Live** checks every three seconds. Scroll up, select text or press **Live** to pause. Press **Paused** to resume at the latest page. **Wrap** switches line wrapping. **Copy** includes matching lines, including private transcripts and replies. It omits the temporary line with live approval details.
 
 - **INFO+** shows the normal flow, warnings and errors. Choose **WARN+** or **ERROR** to narrow it down. **DEBUG+** adds stage times.
 - **Older** and **Newer** page through 20 recordings at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
+- Choose **Confirmations** to follow requests, playback, approvals, cancellations, expiries and outcomes. The highlighted `franki.confirm` line shows details while a decision is pending. When the action ends, the history keeps its status without the private arguments.
 - Times use the browser’s time zone. The console reconstructs events from saved data. Missing stage times fall back to an earlier milestone or capture time. Tool summaries use the response time. IDs abbreviate recording or session identifiers.
 
 ## Find the stopping point
@@ -27,7 +28,7 @@ The newest lines are at the bottom. **Live** checks every three seconds. Scroll 
 | `not_configured` or a provider error | Check [model selection](providers.md), key, account access or Ollama availability. Refresh installed models. Check that the model supports the required tools and structured output. |
 | `franki.response` completed but no sound | Check `franki.speech`. Verify Piper assets, Echo connection and [firmware](firmware.md). A newer recording can supersede a pending reply. |
 | A tool is missing or denied | Check computer access, provider sharing, external grants and [the isolation probe](tools.md). Check audit availability and disk space. Try a fresh button recording. |
-| A confirmation fails | Wait for playback to finish and say “Yes, confirm” within 60 seconds. A changed target, disconnect, new settings or timeout can invalidate the proposal. [Review the rules](security.md). |
+| A confirmation fails | Check **Debug log → Confirmations**. Wait for playback to finish and say “Yes, confirm” or “Yes, confirmed” within 60 seconds. A changed target, disconnect, new settings or timeout can invalidate the proposal. [Review the rules](security.md). |
 
 **Retry latest** is available while live for a completed transcript when the latest response is idle and no confirmation is pending. It can incur provider charges and has no tool access. Check actual file or external state before repeating an action. Playback does not automatically resume on reconnect.
 

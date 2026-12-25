@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Franki · Host</title>
-  <link rel="stylesheet" href="/static/style.css?v=memory1">
+  <link rel="stylesheet" href="/static/style.css?v=events2">
 </head>
 <body>
 <main>
@@ -24,12 +24,6 @@
     <a class="docs-link" href="/docs/" target="_blank" rel="noopener noreferrer">Documentation ↗</a>
     <button id="logout" type="button">Sign out</button>
   </div>
-  <aside id="pending-action" class="log-entry" role="status" hidden>
-    <h3>Spoken confirmation</h3>
-    <p id="pending-prompt"></p>
-    <pre id="pending-detail"></pre>
-    <p id="pending-time" class="hint"></p>
-  </aside>
   <nav class="tabs" role="tablist" aria-label="Franki sections">
     <button id="tab-debug" type="button" role="tab" aria-controls="panel-debug" aria-selected="true">Debug log</button>
     <button id="tab-memory" type="button" role="tab" aria-controls="panel-memory" aria-selected="false" tabindex="-1">Memory</button>
@@ -43,6 +37,7 @@
         <select id="log-source" aria-label="Log source">
           <option value="all">All sources</option>
           <option value="recording">Recordings</option>
+          <option value="confirmation">Confirmations</option>
           <option value="security">Security</option>
         </select>
         <select id="log-level" aria-label="Minimum log level">
@@ -53,7 +48,7 @@
         </select>
         <input type="search" id="log-search" autocomplete="off" spellcheck="false" aria-label="Filter log lines" placeholder="Filter by text, component or ID">
         <label class="checkbox"><input type="checkbox" id="log-wrap" checked>Wrap</label>
-        <button id="copy-log" type="button" title="Copy the visible log lines">Copy</button>
+        <button id="copy-log" type="button" title="Copy matching lines without live confirmation details">Copy</button>
       </div>
       <pre id="debug-log" tabindex="0" role="textbox" aria-multiline="true" aria-readonly="true"
         aria-label="Franki debug log in chronological order" aria-describedby="debug-log-status"
@@ -65,7 +60,6 @@
         <button type="button" id="retry" disabled title="Retry the latest transcript without tools. Provider charges may apply.">Retry latest</button>
       </div>
     </div>
-    <p id="log-notice" role="status" hidden></p>
     <div class="runtime-status">
       <span id="security-status" role="status">Checking service status…</span>
       <span id="queue-status"></span>
@@ -125,9 +119,9 @@
         <legend>Provider privacy</legend>
         <p class="hint">Applies to both providers. The current transcript and character prompt always go to the selected model. Franki can also share text from the bundled guides even when file sharing is off.</p>
         <label class="checkbox"><input type="checkbox" id="share-files"> Share file contents and external tool results</label>
-        <label class="checkbox"><input type="checkbox" id="share-commands"> Allow command output in later conversations</label>
+        <label class="checkbox"><input type="checkbox" id="share-commands"> Share command output with the reply provider</label>
         <label class="checkbox"><input type="checkbox" id="share-memory"> Share saved memories, topic titles and earlier conversation history</label>
-        <p class="hint">Disabling a category also hides older entries that may contain it. Disabling file sharing pauses external tools. Commands and confirmed reads can still be spoken locally.</p>
+        <p class="hint">Disabling a category also hides older entries that may contain it. File sharing is required for external tools. Command output reaches the provider only if both file and command sharing are on. Franki can speak private results locally.</p>
       </fieldset>
       <button type="submit" id="save-response" disabled>Save settings</button>
       <p id="response-settings-status" role="status"></p>
@@ -154,7 +148,7 @@
       <h3>Computer access</h3>
       <label class="checkbox"><input type="checkbox" id="computer-enabled" disabled> Enable computer tools</label>
       <p id="computer-status" role="status" class="hint"></p>
-      <p class="hint">Changes apply immediately to new tool calls. Franki can check your username and system status, search filenames and work with text documents. Isolated commands can read files in one folder and create new outputs. They have no network access. For commands, overwrites, moves and recoverable trash, wait for the Echo to finish speaking. Hold the button and say “Yes, confirm” within 60 seconds or say “Cancel.” Provider privacy settings govern what the model can receive.</p>
+      <p class="hint">Franki can check the clock, read eligible files, create new documents and run sandboxed commands immediately. Commands have no network access and cannot change existing host files. Overwrites, moves and trash require approval. See Debug log → Confirmations, wait for the Echo to finish speaking, then say “Yes, confirm” or “Yes, confirmed” within 60 seconds, or say “Cancel.”</p>
       <h3>Enabled external tools</h3>
       <p id="inventory" class="hint"></p>
       <h3>External servers</h3>
@@ -191,6 +185,6 @@
   </section>
   </div>
 </main>
-<script src="/static/app.js?v=memory1"></script>
+<script src="/static/app.js?v=events2"></script>
 </body>
 </html>

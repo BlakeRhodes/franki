@@ -9,7 +9,6 @@ fieldset{border:1px solid #35404a;border-radius:6px;padding:18px;margin:18px 0}f
 [data-field="permissions"] small{grid-column:1/-1;color:#bac2c9}
 [data-field="permissions"] select{padding:6px}
 
-#pending-action{border-color:#a5cbb6}#pending-detail{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}
 #login{max-width:460px;margin:36px auto}#inventory{overflow-wrap:anywhere}#login-status{color:#f1b5a8}#login code{color:#d5ebdc}#login h3{font-size:22px}#login input{font-size:16px}
 
 .periods{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px 18px}
@@ -73,12 +72,12 @@ main:has(#console:not([hidden]) #panel-debug:not([hidden])){
 #debug-log .INFO{color:#77d69c}
 #debug-log .WARN{color:#ffcd72}
 #debug-log .ERROR{color:#ff838b}
+#debug-log .waiting{color:#ffdc90;background:#44331c;font-weight:600}
 .log-footer{padding-block:8px;font-size:13px;color:#acbac2}
 .log-footer button{height:30px;padding:4px 9px;background:transparent}
 #debug-log-status{margin-left:4px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #retry{margin-left:auto}
 .runtime-status{justify-content:space-between;flex-wrap:wrap;gap:4px 16px;margin-top:10px;font-size:12px;color:#9eacb7}
-#log-notice{margin:8px 0 0;font-size:14px;color:#aad9c0}
 @media(max-width:760px){
   main,main:has(#console:not([hidden]) #panel-debug:not([hidden])){padding:12px;margin:0 auto}
   .brand{font-size:20px}

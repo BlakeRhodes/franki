@@ -40,9 +40,11 @@ Franki uses owner-only files for sensitive settings. Anyone controlling that acc
 
 ## Approve one action
 
-1. With [computer access](tools.md) enabled, try “Run the command date.” Listen to the proposed action. The host shows the pending action above the tabs, including the full command and working directory for a shell request.
+With [computer access](tools.md) enabled, reading the clock, running sandboxed commands, reading eligible files and creating new files or folders can happen immediately. Replacing a file, moving it away from its current path, sending it to Trash or forgetting a memory needs approval. External tools keep their configured permissions.
+
+1. To test a prompt, ask Franki to replace a test note you created earlier. Listen to the proposed action. In **Debug log**, choose **All sources** or **Confirmations** and resume **Live**. A highlighted `franki.confirm` line shows the pending action and the time left.
 2. Wait until the Echo finishes the prompt. If the action and target are clear, hold the button again, say **“Yes, confirm”**, then release. Franki has to receive, transcribe and validate this second recording within 60 seconds of the prompt finishing.
-3. Say **“Cancel”** to decline. Franki accepts both “Yes, confirm” and “Yes. Confirm.” A bare “yes”, a question mark or extra words cancel the proposal. Make a new request in a separate recording.
+3. Say **“Cancel”** to decline. Franki also accepts **“Yes, confirmed”**, including when the transcript puts a period between the two words. A bare “yes”, a question mark or extra words cancel the proposal. Make a new request in a separate recording.
 
 If you are away from the host and the spoken preview is incomplete, cancel. Avoid approving actions based only on a model’s description of what a tool might do. Files and external tool results can contain misleading instructions.
 

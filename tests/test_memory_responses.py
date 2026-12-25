@@ -1,6 +1,6 @@
 import json
 from datetime import datetime
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -11,7 +11,7 @@ from franki.mcp_tools import MCPRegistry
 from franki.memory import TOPIC_TIMEOUT, MemoryStore
 from franki.responses import ResponseClient, ResponseError, ResponseWorker, instructions
 from franki.settings import ResponseSettings, Settings
-from franki.timing import TurnTiming
+from franki.timing import TurnTiming, current
 
 
 def response_output(output):
@@ -159,7 +159,7 @@ async def test_openai_tool_roundtrip_executes_real_mcp_and_preserves_only_final_
         *history,
         {"role": "user", "content": "Remember I prefer green tea."},
     ]
-    assert len(requests[0]["tools"]) == 10
+    assert len(requests[0]["tools"]) == 11
     assert "docs__lookup" in {tool["name"] for tool in requests[0]["tools"]}
     assert "docs__lookup" in requests[0]["instructions"]
     assert all(request["store"] is False for request in requests)
@@ -275,7 +275,7 @@ async def test_ollama_tool_roundtrip_uses_real_mcp_and_returns_final_only(tmp_pa
             toolbox=tools,
         )
     assert answer == "Your notebook is blue."
-    assert len(requests) == 2 and len(requests[0]["tools"]) == 10
+    assert len(requests) == 2 and len(requests[0]["tools"]) == 11
     assert "docs__lookup" in {tool["function"]["name"] for tool in requests[0]["tools"]}
     assert "docs__lookup" in requests[0]["messages"][0]["content"]
     assert all(request["think"] is False for request in requests)
@@ -389,6 +389,98 @@ async def test_revoking_memory_during_lookup_blocks_next_model_request(tmp_path,
         with pytest.raises(ResponseError, match="Privacy settings changed"):
             await ResponseClient().generate("Which tea?", settings.response, toolbox=tools)
     assert count == 1
+
+
+@pytest.mark.parametrize("provider", ["openai", "ollama"])
+@pytest.mark.parametrize(
+    ("tool", "share_files", "share_commands"),
+    [
+        ("read_file", False, True),
+        ("run_command", True, False),
+        ("run_command", False, True),
+    ],
+)
+async def test_automatic_private_result_is_spoken_locally_and_excluded_from_history(
+    tmp_path, monkeypatch, provider, tool, share_files, share_commands
+):
+    from test_responses import config_body
+
+    from franki import responses
+    from franki.confirmation import VoiceConfirmations
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    data = tmp_path / ".data"
+    settings = Settings(data)
+    settings.save_response(
+        config_body(provider=provider, share_files=share_files, share_commands=share_commands)
+    )
+    (tmp_path / "note.txt").write_text("hidden sentence")
+    name = "computer__" + tool
+    args = {"path": "note.txt"} if tool == "read_file" else {"command": "cat note.txt"}
+    requests = []
+    if provider == "openai":
+
+        def handle(request):
+            requests.append(json.loads(request.content))
+            assert len(requests) == 1
+            call = {
+                "type": "function_call",
+                "id": "fc_test",
+                "call_id": "call_test",
+                "name": name,
+                "status": "completed",
+                "arguments": json.dumps(args),
+            }
+            return httpx.Response(200, json=response_output([call]))
+
+        mock_openai(monkeypatch, handle)
+    else:
+
+        def respond(url, json, **options):
+            requests.append(json)
+            assert len(requests) == 1
+            result = MagicMock()
+            result.__aenter__.return_value.status = 200
+            result.__aenter__.return_value.json = AsyncMock(
+                return_value={
+                    "done": True,
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [{"function": {"name": name, "arguments": args}}],
+                    },
+                }
+            )
+            return result
+
+        client = MagicMock()
+        client.return_value.__aenter__.return_value.post = respond
+        monkeypatch.setattr(responses, "ClientSession", client)
+
+    store = MemoryStore(data / "memory.sqlite3")
+    model = ResponseClient()
+    model.choose_topic = AsyncMock(return_value={"topic_id": None, "title": "Reading"})
+    worker = ResponseWorker(data, settings, model, conversations=Conversations(store))
+    voice = worker.confirmations = VoiceConfirmations(settings)
+    voice.begin(object())
+    timing = TurnTiming(tmp_path / "question.wav", "capture_end_received")
+    voice.captured(timing)
+    voice.transcribed(timing, {"status": "completed", "text": "Read the note"})
+    token = current.set(timing)
+    try:
+        result = {}
+        answer = await worker.answer("Read the note", settings.response, timing.recording, result)
+        assert answer == "hidden sentence" and not voice.public()
+        assert len(requests) == 1 and answer not in str(requests)
+        assert result["tools_used"] == [{"server": "computer", "tool": tool, "ok": True}]
+        assert store.search("hidden")["matches"]
+        store.sharing_mask = settings.response.sharing_mask
+        assert not store.search("hidden")["matches"]
+        assert not store.context(result["topic"]["id"], mask=store.sharing_mask)
+        assert answer not in str(settings.audit.recent())
+    finally:
+        current.reset(token)
+        store.close()
 
 
 async def test_retry_updates_archive_once_without_reopening_topic_or_getting_tools(tmp_path):

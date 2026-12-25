@@ -69,10 +69,14 @@ async def test_audit_excludes_arguments_results_and_model_invented_names(tmp_pat
                     {"topic": "sensitive topic", "content": "private content"},
                 )
             )["ok"]
+            assert json.loads(
+                await box.call("computer__run_command", {"command": "echo private-command"})
+            )["ok"]
+            (tmp_path / "private-document").write_text("private")
             assert (
-                json.loads(
-                    await box.call("computer__run_command", {"command": "echo private-command"})
-                )["error"]
+                json.loads(await box.call("computer__trash_file", {"path": "private-document"}))[
+                    "error"
+                ]
                 == "confirmation_required"
             )
             await box.call("computer__read_file", {"path": ".private-name"})

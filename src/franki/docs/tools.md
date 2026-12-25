@@ -34,19 +34,20 @@ If the probe fails, check the user manager, installed versions and distribution 
 | Request | Usual behavior |
 | --- | --- |
 | “Who am I?” or “How much disk space is free?” | System information and status need no approval. Exact shortcuts such as `whoami`, `pwd`, `uptime`, `df -h`, `free` and `ls ~` use structured operations in the default directory with the default timeout. |
+| “What day is it?” or “Run date.” | Franki can check the host’s current local date, weekday, time and timezone. Plain and formatted `date` commands can run immediately. |
 | “Find files with invoice in the name.” | Lists or searches eligible names. Search examines up to 10,000 entries and returns up to 100 matches. Narrow the folder if truncated. |
 | “Create a file called groceries in my home folder.” | Creating an ordinary document at an unused path needs no approval. Extensionless names work. |
-| “Read groceries.” | Ordinary reads can run immediately when file sharing is enabled. Otherwise a confirmed read can be spoken locally. |
+| “Read groceries.” | Eligible reads run immediately. If file sharing is off, Franki speaks the result locally. |
 | “Rename groceries to shopping.” | Moving, trashing or overwriting an existing file requires [spoken confirmation](security.md). |
-| “Run date in my Documents folder.” | A shell request requires confirmation. Check the exact command and working folder before agreeing. |
+| “Create a folder called Recipes in Documents.” | A sandboxed command can create the folder automatically if it doesn’t already exist. |
 
-These examples describe permissions. The model chooses the tool and arguments. Compound commands, other working directories or nondefault timeouts can require confirmation even when a shortcut would be available.
+Franki runs routine actions immediately with computer tools enabled. A change that removes a file from its original path or replaces its contents needs a separate approval. Use the dedicated move, trash and write tools for those changes. The command sandbox cannot change existing host files, even with an approval.
 
 ## File boundaries
 
 Relative paths start at home. A `~/src` symlink to the recognized parent of Franki’s checkout can also expose projects there. Franki excludes its own checkout and data, hidden paths, common credential names and browser profiles. Listing hidden directory names does not grant access to their contents. Name filters cannot detect secrets in an ordinary document.
 
-- Ordinary documents live directly in home or under Documents, Desktop or Downloads. They may have no extension or end in `.txt`, `.md`, `.csv` or `.rst`. Other eligible locations and types need approval.
+- Franki can read eligible files and create new text files anywhere in the permitted workspace. The parent folder must already exist. A filename or extension alone never grants access to a protected path.
 - Reads default to 32 KiB and can request up to 1 MiB. Writes are limited to 1 MiB. Text is UTF-8. New files use mode 0600. Replacements require the exact prior content and preserve ordinary permission bits.
 - File operations require regular, singly linked files. Symlinks and nested mounts are refused. Moves need an existing destination folder and unused name on the same filesystem.
 - Trash moves a file into a private `.franki-trash/<id>/` at the workspace root. For recovery read `original`, check that the old path is free and move `file` back. This trash has no automatic expiry.
@@ -55,7 +56,7 @@ Relative paths start at home. A `~/src` symlink to the recognized parent of Fran
 
 Each request starts a resource-limited user service. Bash runs without host network, desktop session, agent sockets or privilege escalation. It gets up to 256 eligible read-only input files directly in the working folder. Existing subdirectories are omitted. Choose a folder containing only inputs you are willing to expose to the command.
 
-After success, only newly created regular files and directories are copied back, up to 256 entries and 64 MiB. A copy failure can leave partial output. Check the folder before retrying. Jobs have one CPU’s worth of time, 512 MiB of memory and 48 tasks. The command timeout defaults to 30 seconds and allows 1–120 seconds. The service has five extra seconds for setup and cleanup. Each output stream retains up to 32 KiB. Confirmed reads and command output can be spoken and archived in truncated form.
+After success, only newly created regular files and directories are copied back, up to 256 entries and 64 MiB. A copy failure can leave partial output. Check the folder before retrying. Jobs have one CPU’s worth of time, 512 MiB of memory and 48 tasks. The command timeout defaults to 30 seconds and allows 1–120 seconds. The service has five extra seconds for setup and cleanup. Each output stream retains up to 32 KiB. [Provider privacy](providers.md) controls whether the model can see the output. Local speech can include up to 500 characters of private results.
 
 ## Connect an external MCP server
 

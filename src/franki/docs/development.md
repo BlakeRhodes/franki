@@ -25,6 +25,8 @@ SQLite remains the source of truth for [memory](memory.md). Franki selects eligi
 
 The OpenAI Responses and Ollama adapters keep their native protocols. Each turn exposes permitted MCP tools as LangChain `BaseTool` instances. A `ToolCall` goes through Franki’s policy, budget, [spoken confirmation](security.md) and audit checks. A `ToolMessage` carries the result back with the corresponding call ID. Only the transcript and final answer enter conversation history. Franki disables LangSmith tracing for retrieval and tool invocation to keep private data local.
 
+LangChain’s [conditional interrupts](https://docs.langchain.com/oss/python/langchain/human-in-the-loop#conditional-interrupts) support approval decisions based on tool arguments in a checkpointed agent. Franki uses LangChain Core with its own voice loop. `ToolPolicy.authorize` checks the actual target before each dispatch. An overwrite, move, trash operation or memory deletion needs a fresh reply from the paired Echo. The sandbox enforces read-only inputs and exclusive creation for command outputs. When sharing is off, `LocalReply` stops the model loop before returning private content to the speech worker.
+
 ## Run checks
 
 ```sh

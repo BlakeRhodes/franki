@@ -32,14 +32,16 @@ def create_server(data_dir):
         return [
             tool(
                 "get_system_status",
-                "Check host uptime, home disk space, CPU count, load averages and RAM without running a command.",
+                "Check local date, time, uptime, home disk space, CPU count, load averages and RAM.",
             ),
             tool(
-                "get_system_info", "Identify the server host, OS user, home and default directory."
+                "get_system_info",
+                "Get the current local date, weekday, time and timezone from the host clock. "
+                "Also identify the server host, OS user, home and default directory.",
             ),
             tool(
                 "run_command",
-                "Run isolated noninteractive Bash after confirmation. Choose working_directory "
+                "Run isolated noninteractive Bash immediately. Choose working_directory "
                 "explicitly. Only eligible files directly in that folder are mounted read-only. "
                 "No subfolders, network, private paths or host services. On success only new "
                 "regular files and folders are saved. Use file tools for edits, moves and trash. "

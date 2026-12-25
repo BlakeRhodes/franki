@@ -77,15 +77,27 @@ function logTime(ms) {
   return new Date(ms - date.getTimezoneOffset() * 60000).toISOString().slice(0, 23).replace('T', ' ');
 }
 
-function logEntries(records, events) {
+function confirmationOutcome(event) {
+  if (event.confirmation === 'approved') return 'approved · ' + event.status;
+  return ({
+    requested:'confirmation requested · waiting for playback',
+    waiting:'prompt finished · approval window opened',
+    cancelled:'cancelled · nothing ran',
+    expired:'expired · nothing ran',
+    changed:'target or permissions changed · nothing ran',
+    playback_failed:'prompt playback failed · nothing ran',
+  })[event.confirmation] || event.confirmation;
+}
+
+function logEntries(records, events, pending = null, notices = []) {
   const entries = [];
-  function add(time, level, source, id, logger, message) {
+  function add(time, level, source, id, logger, message, live = false) {
     const stamp = logTime(time);
     const context = ' --- [' + singleLine(id || 'host').slice(0, 8).padEnd(8) + '] ';
     const component = ('franki.' + logger).padEnd(15);
     const body = singleLine(message);
     const parts = [stamp, ' ' + level.padStart(5), context, component, ' : ' + body];
-    entries.push({time, level, source, parts, line:parts.join('')});
+    entries.push({time, level, source, logger, live, parts, line:parts.join('')});
   }
   for (const record of records) {
     const {recording, transcription:stt, response:reply, speech, timing} = record;
@@ -116,7 +128,7 @@ function logEntries(records, events) {
       log(answered, level, 'tools', tool.server + '.' + tool.tool + '  ' + toolOutcome(tool));
     }
     for (const error of reply?.tool_errors || []) log(answered, 'ERROR', 'mcp', error);
-    if (reply?.status && reply.status !== 'no_speech' &&
+    if (reply?.status && reply.status !== 'no_speech' && reply.confirmation !== 'requested' &&
         (reply.status !== 'not_configured' || stt?.status === 'completed')) {
       const level = reply.status === 'error' ? 'ERROR' : reply.status === 'not_configured' ? 'WARN' : 'INFO';
       log(answered, level, 'response', [reply.status, reply.model, reply.text, reply.error].filter(Boolean).join('  '));
@@ -134,25 +146,46 @@ function logEntries(records, events) {
     }
   }
   for (const event of events) {
-    const level = event.decision === 'deny' || ['expired','cancelled','changed'].includes(event.confirmation) ? 'WARN'
+    const level = event.decision === 'deny' || ['expired','cancelled','changed','playback_failed'].includes(event.confirmation) ? 'WARN'
       : ['failed','interrupted','full','result_too_large'].includes(event.status) ? 'ERROR' : 'INFO';
+    if (event.confirmation) {
+      const target = event.target ? '  target=' + event.target : '';
+      add(Date.parse(event.timestamp), level, 'security', event.session, 'confirm',
+        event.category + '.' + event.operation + '  ' + confirmationOutcome(event) + target);
+      continue;
+    }
     const fields = ['decision','confirmation','status','target'].filter(k => event[k]).map(k => k + '=' + event[k]);
-    add(Date.parse(event.timestamp), level, 'security', event.session, 'audit',
+    const detailOnly = event.decision === 'confirm' && event.status === 'pending';
+    add(Date.parse(event.timestamp), detailOnly ? 'DEBUG' : level, 'security', event.session, 'audit',
       [event.category + '.' + event.operation, ...fields].join(' '));
   }
-  return entries.sort((a,b) => (a.time || 0) - (b.time || 0));
+  for (const note of notices) add(note.time, note.level, 'recording', note.id, 'ui', note.text);
+  entries.sort((a,b) => (a.time || 0) - (b.time || 0));
+  // Only the active proposal contains details. Replace this last line on each poll.
+  if (pending) {
+    const id = pending.recording.replace(/^atom-/, '').replace(/\.wav$/, '');
+    const state = pending.seconds_left === null
+      ? 'Wait for the Echo to finish speaking'
+      : 'Awaiting confirmation · ' + pending.seconds_left + ' seconds left · Reply on the Echo';
+    add(Date.parse(pending.timestamp), 'INFO', 'recording', id, 'confirm',
+      [state, pending.tool, pending.prompt, pending.detail].filter(Boolean).join('  '), true);
+  }
+  return entries;
 }
 
 function filterEntries(entries, source, level, search) {
   const query = search.trim().toLowerCase();
   return entries.filter(entry =>
-    (source === 'all' || entry.source === source) &&
+    (source === 'all' || entry.source === source || (source === 'confirmation' && entry.logger === 'confirm')) &&
     levels.indexOf(entry.level) >= levels.indexOf(level) &&
     (!query || entry.line.toLowerCase().includes(query)));
 }
 
 function selectTab(selected) {
-  if (selected.id === 'tab-debug') requestAnimationFrame(fitLog);
+  if (selected.id === 'tab-debug') {
+    if (following) loadDebugLog(0);
+    requestAnimationFrame(fitLog);
+  } else clearLiveProposal();
   if (selected.id === 'tab-memory') loadMemory();
   else if (!field('panel-memory').hidden) {
     ++memoryVersion;
@@ -199,17 +232,30 @@ let following = true;
 let retryAvailable = false;
 let logVersion = 0;
 let loadingPage = false;
-let noticeTimer;
+let copyText = '';
+const notices = [];
 
-function notice(message) {
-  clearTimeout(noticeTimer);
-  field('log-notice').textContent = message;
-  field('log-notice').hidden = false;
-  noticeTimer = setTimeout(() => { field('log-notice').hidden = true; }, 6000);
+function notice(message, level = 'INFO') {
+  const id = latestRecording?.replace(/^atom-/, '').slice(0, 8);
+  notices.push({time:Date.now(), level, text:message, id});
+  if (notices.length > 20) notices.shift();
+  loadDebugLog(0, true);
 }
 
 function fitLog() {
   if (following) area.scrollTop = area.scrollHeight;
+}
+
+function clearLiveProposal() {
+  if (!entries.at(-1)?.live) return;
+  const top = area.scrollTop;
+  entries.pop();
+  drawLog();
+  if (!following) area.scrollTop = top;
+}
+
+function recentEventsOnly(source) {
+  return source === 'security' || source === 'confirmation';
 }
 
 function selectLog() {
@@ -219,12 +265,13 @@ function selectLog() {
 
 function drawLog(reposition = false) {
   const visible = filterEntries(entries, field('log-source').value, field('log-level').value, field('log-search').value);
+  copyText = visible.filter(item => !item.live).map(item => item.line).join('\n');
   const text = visible.map(item => item.line).join('\n');
   if (text !== area.textContent) {
     const spans = document.createDocumentFragment();
     for (const [index, item] of visible.entries()) {
       if (index) spans.append('\n');
-      const names = ['stamp', item.level, 'context', 'component', 'message'];
+      const names = ['stamp', item.level, 'context', 'component', item.live ? 'message waiting' : 'message'];
       item.parts.forEach((part, column) => {
         const span = document.createElement('span');
         span.className = names[column];
@@ -237,11 +284,12 @@ function drawLog(reposition = false) {
     reposition = true;
   }
   area.dataset.placeholder = entries.length ? 'No lines match these filters.' : 'No events on this page.';
-  field('copy-log').disabled = !text;
-  const securityOnly = field('log-source').value === 'security';
-  field('older').disabled = securityOnly || nextOffset === null;
-  field('newer').disabled = securityOnly || !historyOffset;
-  const page = securityOnly ? 'Recent security events' : 'Page ' + (historyOffset / 20 + 1);
+  field('copy-log').disabled = !copyText;
+  const source = field('log-source').value;
+  field('older').disabled = recentEventsOnly(source) || nextOffset === null;
+  field('newer').disabled = recentEventsOnly(source) || !historyOffset;
+  const page = source === 'security' ? 'Recent security events' :
+    source === 'confirmation' ? 'Recent confirmations' : 'Page ' + (historyOffset / 20 + 1);
   field('debug-log-status').textContent = page + ' · ' + visible.length + (visible.length === 1 ? ' line' : ' lines');
   if (reposition) {
     area.scrollTop = following ? area.scrollHeight : 0;
@@ -397,10 +445,14 @@ async function loadDebugLog(offset, manual = false) {
     if (!page || (!manual && !following)) return;
     historyOffset = offset;
     nextOffset = page.next_offset;
-    entries = logEntries(page.recordings, offset ? [] : security.events);
+    const pending = !offset && !field('panel-debug').hidden ? page.confirmation : null;
+    entries = logEntries(page.recordings, offset ? [] : security.events, pending, offset ? [] : notices);
     drawLog(manual);
   } catch (error) {
-    if (version === logVersion) field('debug-log-status').textContent = 'Refresh failed. ' + error.message;
+    if (version === logVersion) {
+      clearLiveProposal();
+      field('debug-log-status').textContent = 'Refresh failed. ' + error.message;
+    }
   } finally {
     if (version === logVersion) loadingPage = false;
   }
@@ -413,18 +465,13 @@ async function refresh() {
     retryAvailable = latestRecording && !data.confirmation && data.transcription?.status === 'completed' &&
       !['pending','generating'].includes(data.response?.status);
     field('retry').disabled = !following || !retryAvailable;
-    const pending = data.confirmation;
-    field('pending-action').hidden = !pending;
-    field('pending-prompt').textContent = pending?.prompt || '';
-    field('pending-detail').textContent = pending?.detail || '';
-    field('pending-time').textContent = !pending ? '' : pending.seconds_left === null
-      ? 'Wait for the Echo to finish speaking.'
-      : pending.seconds_left + ' seconds left. Reply using the Echo button.';
+    if (!data.confirmation) clearLiveProposal();
     status.classList.toggle('connected', data.connected);
     status.textContent = data.connected ? 'ATOM Echo connected' : 'Waiting for ATOM Echo';
     if (!field('panel-debug').hidden || !savedRetention) await loadDebugLog(historyOffset);
     else if (!field('panel-echo').hidden) renderSecurity(await readJson(await api('/security')));
   } catch (error) {
+    clearLiveProposal();
     status.classList.remove('connected');
     status.textContent = 'Receiver unavailable';
     field('debug-log-status').textContent = error.message;
@@ -759,21 +806,25 @@ field('log-wrap').onchange = event => {
 field('log-level').onchange = () => drawLog(true);
 field('log-search').oninput = () => drawLog(true);
 field('log-source').onchange = async event => {
-  if (event.target.value === 'security' && historyOffset) await loadDebugLog(0, true);
+  if (recentEventsOnly(event.target.value) && historyOffset) await loadDebugLog(0, true);
   else drawLog(true);
 };
 field('follow').onclick = () => {
   follow(!following);
   if (following) loadDebugLog(0, true);
 };
+let copyTimer;
 field('copy-log').onclick = async () => {
+  const button = field('copy-log');
+  clearTimeout(copyTimer);
   try {
-    await navigator.clipboard.writeText(area.textContent);
-    notice('Filtered log copied.');
+    await navigator.clipboard.writeText(copyText);
+    button.textContent = 'Copied';
   } catch {
-    selectLog();
-    notice('Log selected. Press Ctrl+C to copy.');
+    if (!entries.at(-1)?.live) selectLog();
+    button.textContent = 'Copy manually';
   }
+  copyTimer = setTimeout(() => { button.textContent = 'Copy'; }, 1800);
 };
 field('older').onclick = () => {
   if (nextOffset === null) return;
@@ -791,7 +842,7 @@ field('retry').onclick = async () => {
   try {
     await policyRequest('/retry-recording', {recording});
     notice('Retry queued without tool access.');
-  } catch (error) { notice(error.message); }
+  } catch (error) { notice(error.message, 'ERROR'); }
 };
 field('logout').onclick = async () => {
   try { await policyRequest('/logout', {}); }

@@ -3,7 +3,7 @@
 from enum import StrEnum
 from pathlib import Path
 
-from franki.host_worker import Workspace
+from franki.host_worker import REMOVES_PATH, TOOLS, Workspace, needs_approval, validate_command
 
 
 class Decision(StrEnum):
@@ -67,20 +67,11 @@ class ToolPolicy:
                 return Decision.ALLOW
             return Decision.DENY
         if server == "computer":
-            if self.settings is not None and not self.settings.computer_enabled:
+            if tool not in TOOLS or (
+                self.settings is not None and not self.settings.computer_enabled
+            ):
                 return Decision.DENY
-            if tool in {"run_command", "move_file", "trash_file"}:
-                return Decision.CONFIRM
-            if tool in {
-                "get_system_info",
-                "get_system_status",
-                "list_directory",
-                "search_files",
-                "read_file",
-                "write_file",
-            }:
-                return Decision.ALLOW
-            return Decision.DENY
+            return Decision.CONFIRM if tool in REMOVES_PATH else Decision.ALLOW
 
         spec = self.servers.get(server)
         if spec is None:
@@ -108,6 +99,10 @@ class ToolPolicy:
         try:
             workspace = Workspace(data_dir=self.data_dir)
             if tool in {"list_directory", "search_files", "run_command"}:
+                if tool == "run_command":
+                    if arguments.keys() - {"command", "working_directory", "timeout"}:
+                        return Decision.DENY
+                    validate_command(arguments.get("command"), arguments.get("timeout", 30))
                 key = "working_directory" if tool == "run_command" else "path"
                 folder = workspace.path(arguments.get(key, "."))
                 with workspace.folder(folder):
@@ -121,17 +116,21 @@ class ToolPolicy:
                 if workspace.metadata(destination) is not None:
                     return Decision.DENY
                 arguments["destination"] = str(destination)
-            if tool in {"move_file", "trash_file"}:
+            if tool in REMOVES_PATH:
                 return decision if info else Decision.DENY
         except FileNotFoundError:
             # A missing parent can never be created implicitly by the file service.
             return Decision.DENY
         except (ValueError, OSError, RuntimeError):
             return Decision.DENY
-        if tool == "read_file" and self.privacy is not None and not self.privacy.share_files:
-            return Decision.CONFIRM
-        if not workspace.ordinary_document(target):
-            return Decision.CONFIRM
-        if tool == "write_file" and ("expected_content" in arguments or info is not None):
+        if needs_approval(tool, arguments) or (tool == "write_file" and info is not None):
             return Decision.CONFIRM
         return Decision.ALLOW
+
+    def local_only(self, server, tool):
+        """A read can be allowed even when its result must never reach the provider."""
+        if server != "computer" or self.privacy is None:
+            return False
+        if tool == "run_command":
+            return not (self.privacy.share_files and self.privacy.share_commands)
+        return tool == "read_file" and not self.privacy.share_files

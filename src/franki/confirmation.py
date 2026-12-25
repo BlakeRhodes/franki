@@ -3,8 +3,8 @@
 import asyncio
 import json
 import re
-import shlex
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
 
@@ -19,8 +19,9 @@ NO_PENDING = "There's no current request to confirm."
 
 
 def affirmative(text):
-    # Whisper may transcribe a pause as "Yes. Confirm." Still reject question marks.
-    return bool(re.fullmatch(r"yes[\s,.!…:;–—-]+confirm[.!…]*", text.strip(), re.IGNORECASE))
+    # Whisper can hear "Yes, confirm" as "Yes. Confirmed." Keep both words
+    # mandatory and reject questions, negations and additional instructions.
+    return bool(re.fullmatch(r"yes[\s,.!…:;–—-]+confirm(?:ed)?[.!…]*", text.strip(), re.IGNORECASE))
 
 
 class PromptRequired(Exception):
@@ -31,33 +32,8 @@ class CannotConfirm(Exception):
     """A trustworthy target could not be established."""
 
 
-def command_details(args, data_dir):
-    command = args["command"]
-    workspace = Workspace(data_dir=data_dir)
-    folder = workspace.path(args.get("working_directory", "."))
-    if not command.strip() or not folder.is_dir():
-        raise CannotConfirm
-    args["working_directory"] = str(folder)
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        raise CannotConfirm from None
-    if not words or any(Path(word).name in {"sudo", "su", "pkexec", "doas"} for word in words):
-        raise CannotConfirm
-    try:
-        with workspace.command_inputs(folder) as (_, _, state):
-            return (
-                state,
-                f"Run in {folder} with read-only inputs and save new files and folders: {command}",
-            )
-    except (ValueError, OSError):
-        raise CannotConfirm from None
-
-
 async def details(box, server, tool, args):
     if server == "computer":
-        if tool == "run_command":
-            return await asyncio.to_thread(command_details, args, box.policy.data_dir)
         path = Path(args["path"])
         workspace = Workspace(data_dir=box.policy.data_dir)
         destination = (
@@ -77,14 +53,9 @@ async def details(box, server, tool, args):
             if workspace.metadata(destination) is not None:
                 raise CannotConfirm
             return state, f"Move {path} to {destination}"
-        if tool == "read_file":
-            if not exists:
-                raise CannotConfirm
-            return state, f"Read {path} aloud, up to 500 characters"
-        if tool != "write_file" or exists != ("expected_content" in args):
+        if tool != "write_file" or not exists or not isinstance(args.get("expected_content"), str):
             raise CannotConfirm
-        verb = "Replace" if exists else "Create"
-        return state, f"{verb} {path} with {len(args['content'])} characters"
+        return state, f"Replace {path} with {len(args['content'])} characters"
 
     if server == "memory":
         if box.policy.classify(server, "read_memory") is not Decision.ALLOW:
@@ -168,6 +139,7 @@ class VoiceConfirmations:
             self.timer.cancel()
         self.timer = None
         self.session = self.live = self.original = self.action = self.deadline = None
+        self.phase_started = None
         self.config = self.text = None
         self.reply = False
 
@@ -215,18 +187,14 @@ class VoiceConfirmations:
         if not self.valid():
             return None
         args = json.loads(self.action.arguments)
-        command = args.get("command") if self.action.server == "computer" else None
-        detail = (
-            f"Working directory: {args['working_directory']}\n{command}"
-            if command
-            else json.dumps(
-                {k: v for k, v in args.items() if k not in {"expected_content", "expectedContent"}},
-                ensure_ascii=False,
-                indent=2,
-            )
+        detail = json.dumps(
+            {k: v for k, v in args.items() if k not in {"expected_content", "expectedContent"}},
+            ensure_ascii=False,
         )
         return {
             "recording": self.original.recording.name,
+            "timestamp": self.phase_started,
+            "tool": f"{self.action.server}.{self.action.tool}",
             "prompt": self.action.prompt,
             "detail": detail,
             "seconds_left": None
@@ -241,6 +209,8 @@ class VoiceConfirmations:
             self.reset("playback_failed")
             return
         self.deadline = self.clock() + WINDOW
+        self.phase_started = datetime.now(UTC).isoformat()
+        self.audit(self.action, "waiting", "awaiting_reply")
         self.timer = asyncio.get_running_loop().call_later(WINDOW, self.reset, "expired")
 
     async def propose(self, box, alias, args, timing, text):
@@ -264,6 +234,7 @@ class VoiceConfirmations:
             f"{summary}. To proceed, say yes, confirm within sixty seconds. Otherwise say cancel."
         )
         self.original = timing
+        self.phase_started = datetime.now(UTC).isoformat()
         self.action = Action(
             alias, server, tool, json.dumps(args), box.schemas[alias], state, prompt
         )
@@ -345,7 +316,4 @@ def outcome(action, output):
             return "I moved the file to Franki's trash."
         if action.tool == "write_file":
             return "I saved the file."
-        if action.tool == "run_command":
-            return "The command completed. " + data.get("stdout", "").strip()[:500]
-        return data["content"][:500] or "The file is empty."
     return f"{action.server} completed {action.tool.replace('_', ' ')}."

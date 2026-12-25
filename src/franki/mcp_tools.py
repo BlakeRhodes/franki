@@ -35,6 +35,21 @@ class ToolLimit(Exception):
     pass
 
 
+class LocalReply(Exception):
+    """End the model loop without sending private output to the provider."""
+
+    def __init__(self, tool, output):
+        super().__init__("Private tool result for local playback.")
+        self.exposure = 3 if tool == "run_command" else 1
+        data = output.get("result")
+        if not output["ok"] or not isinstance(data, dict):
+            self.answer = "The local action failed. Check for partial changes before retrying."
+        elif tool == "read_file":
+            self.answer = data["content"][:500] or "The file is empty."
+        else:
+            self.answer = data.get("stdout", "").strip()[:500] or "The command completed."
+
+
 class MCPTool(BaseTool):
     """A turn-local LangChain tool. Franki remains the only authority for dispatch."""
 
@@ -82,11 +97,12 @@ async def discover(session):
 
 
 class Toolbox:
-    def __init__(self, policy, propose=None):
+    def __init__(self, policy, propose=None, *, is_current: Callable[[], bool] | None = None):
         self.audit = getattr(policy.settings, "audit", None)
         self.calls = 0
         self._provider_calls: set[str] = set()
         self.propose = propose
+        self.is_current = is_current
         self.schemas = {}
         self.policy = policy
         self._tools: dict[str, MCPTool] = {}
@@ -230,7 +246,13 @@ class Toolbox:
             if not isinstance(arguments, dict):
                 raise TypeError("Tool arguments must be an object")
             arguments = dict(arguments)
-            decision = self.policy.authorize(server, original, arguments)
+            # A later capture or a disconnect can supersede the request while
+            # the model is choosing tools. Do not start new work for a stale turn.
+            decision = (
+                Decision.DENY
+                if self.is_current is not None and not self.is_current()
+                else self.policy.authorize(server, original, arguments)
+            )
             if action is not None:
                 if (
                     decision is not Decision.CONFIRM
@@ -300,6 +322,10 @@ class Toolbox:
                 "ok": False,
                 "error": f"MCP server {server} could not complete {original}. Do not claim success.",
             }
+        if self.policy.local_only(server, original):
+            log(authorization, "completed" if ok else "failed")
+            self.trace.append({**trace, "ok": ok})
+            raise LocalReply(original, output)
         encoded = json.dumps(output, ensure_ascii=False)
         if len(encoded.encode()) > MAX_TOOL_BYTES:
             log(authorization, "result_too_large")
@@ -451,8 +477,8 @@ class MCPRegistry:
         )
 
     @asynccontextmanager
-    async def open(self, propose=None):
-        toolbox = Toolbox(self.policy, propose)
+    async def open(self, propose=None, *, is_current=None):
+        toolbox = Toolbox(self.policy, propose, is_current=is_current)
         toolbox.database = self.database
         if self.docs_conflict:
             toolbox.errors.append("External MCP server docs is disabled. Rename it in settings.")

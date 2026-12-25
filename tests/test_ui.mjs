@@ -94,6 +94,40 @@ test('a pending confirmation is distinct from a policy denial and an execution f
   assert.match(tools[2].line, /failed$/);
 });
 
+test('the log shows the live prompt, countdown and the redacted confirmation outcome', () => {
+  const pending = {
+    recording:'atom-000001234567.wav', timestamp:'2026-12-25T11:56:46Z',
+    tool:'computer.write_file', prompt:'Replace the note. Say yes, confirm.',
+    detail:'private preview\n<script>injected</script>', seconds_left:null
+  };
+  const event = {
+    category:'computer', operation:'write_file', decision:'confirm', target:'a1b2c3',
+    confirmation:'requested', status:'awaiting_playback', timestamp:pending.timestamp
+  };
+  const prompt = context.logEntries([], [event], pending);
+  assert.match(prompt.at(-1).line, /00000123.*franki\.confirm.*finish speaking.*Replace the note/);
+  assert.equal(prompt.at(-1).line.includes('\n'), false);
+  const waiting = {...event, confirmation:'waiting', status:'awaiting_reply', timestamp:'2026-12-25T11:57:01Z'};
+  const ready = context.logEntries([], [waiting, event], {...pending, seconds_left:53});
+  assert.equal(ready.filter(e => e.live).length, 1);
+  assert.match(ready.at(-1).line, /Awaiting confirmation.*53 seconds left.*computer\.write_file/);
+  assert.match(ready.at(-1).line, /private preview/);
+  assert.equal(context.filterEntries(ready, 'confirmation', 'INFO', '53 seconds').length, 1);
+  assert.equal(context.filterEntries(ready, 'security', 'INFO', 'private preview').length, 0);
+  for (const [confirmation, status, level] of [
+    ['cancelled', 'blocked', 'WARN'], ['approved', 'completed', 'INFO'], ['expired', 'blocked', 'WARN'],
+    ['changed', 'blocked', 'WARN'], ['playback_failed', 'blocked', 'WARN'], ['approved', 'failed', 'ERROR']
+  ]) {
+    const decision = {...event, confirmation, status, timestamp:'2026-12-25T11:57:04Z'};
+    const done = context.logEntries([], [decision, waiting, event]);
+    const lines = context.filterEntries(done, 'confirmation', 'INFO', '');
+    assert.equal(lines.length, 3);
+    assert.equal(lines.at(-1).level, level);
+    assert.match(lines.at(-1).line, new RegExp(confirmation.replace('_',' ')));
+    assert.equal(lines.some(e => e.live || e.line.includes('private preview')), false);
+  }
+});
+
 function memoryPage() {
   const fields = new Map();
   const element = () => ({
