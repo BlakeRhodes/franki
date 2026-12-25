@@ -19,8 +19,8 @@ from uuid import uuid4
 
 from aiohttp import WSMsgType, web
 
-from franki import documentation, echo_tls, retention, working
-from franki.admin import Administration
+from franki import browser_voice, documentation, echo_tls, retention, working
+from franki.admin import VOICE_SESSION, Administration
 from franki.confirmation import VoiceConfirmations
 from franki.conversation import Conversations
 from franki.jobs import TaskManager
@@ -138,15 +138,18 @@ class Receiver:
             # Local archive access includes web exchanges. Model tools open a separate store.
             responses.conversations.store.sharing_mask = 7
         self.speaker = speaker or EchoSpeaker()
+        self.browser = EchoSpeaker()
         self.speech = speech
         self.confirmations = VoiceConfirmations(self.settings)
         self.sounds = working.WorkingSounds(self.speaker, self.settings, self.confirmations)
+        self.browser_sounds = working.WorkingSounds(self.browser, self.settings, self.confirmations)
         for worker in (speech, transcriptions, responses):
             if worker is not None:
                 worker.confirmations = self.confirmations
         self.jobs = None
         if speech and responses and responses.conversations:
             self.jobs = responses.jobs = TaskManager(self.settings, speech, self.confirmations)
+            self.jobs.speakers.append(self.browser)
             self.jobs.forget_removed(responses.conversations.store)
         self.echo_ip = echo_ip
         self.connections = MinuteLimit(12)
@@ -156,7 +159,8 @@ class Receiver:
         previous = sorted(self.recordings.glob("*.wav"), key=lambda path: path.stat().st_mtime)
         if previous:
             self.last_recording = previous[-1].name
-            self.speaker.latest_recording = self.last_recording
+            if not self.last_recording.startswith("browser-"):
+                self.speaker.latest_recording = self.last_recording
 
     def reset_work(self):
         if self.jobs:
@@ -177,6 +181,7 @@ class Receiver:
         if (
             self.cleaning
             or self.speaker.capturing
+            or self.browser.capturing
             or self.confirmations.valid()
             or (self.jobs and self.jobs.running)
             or any(w.busy or not w.queue.empty() for w in self.workers.values())
@@ -221,17 +226,72 @@ class Receiver:
             self.connected = True
             if self.tls_info:
                 self.tls_version = request.transport.get_extra_info("ssl_object").version()
+            await self.voice_loop(
+                ws,
+                self.speaker,
+                lambda: hmac.compare_digest(actual, f"Bearer {self.settings.token}".encode()),
+            )
+        finally:
+            self.connected = False
+            self.tap_to_talk = False
+            self.tls_version = None
+            self.connection = None
+        return ws
+
+    async def browser_audio(self, request, admin):
+        if self.browser.connection is not None:
+            raise web.HTTPConflict(text="Another browser tab is using voice.")
+        token = request[VOICE_SESSION]
+        deadline, _ = admin.sessions[token]
+        ws = web.WebSocketResponse(protocols=("franki-voice",), heartbeat=20, max_msg_size=4096)
+        self.browser.connect(ws)
+        admin.voice_sockets[token] = ws
+        try:
+            await ws.prepare(request)
+            async with asyncio.timeout(deadline - admin.clock()):
+                await self.voice_loop(
+                    ws, self.browser, lambda: token in admin.sessions and admin.clock() < deadline
+                )
+        except TimeoutError:
+            await ws.close(code=1008, message=b"Session expired")
+        finally:
+            if admin.voice_sockets.get(token) is ws:
+                admin.voice_sockets.pop(token)
+            self.browser.disconnect(ws)
+        return ws
+
+    async def voice_loop(self, ws, speaker, authorized):
+        browser = speaker is self.browser
+        other = self.speaker if browser else self.browser
+        tap_to_talk = False
+        browser_client = (
+            browser_voice.BrowserVoice(ws, self.transcriptions, wav_bytes)
+            if browser and self.transcriptions
+            else None
+        )
+
+        def reset_capture():
+            if browser_client:
+                browser_client.stop()
+            if self.confirmations.session is ws:
+                self.confirmations.reset()
+            speaker.finish_capture()
+
+        try:
             session = uuid4().hex[:16]
             self.audit.record(
-                "authentication", "echo", session=session, decision="allow", status="connected"
+                "authentication",
+                "browser" if browser else "echo",
+                session=session,
+                decision="allow",
+                status="connected",
             )
             pcm: bytearray | None = None
             endpoint = None
             started = 0.0
             async for message in ws:
-                # Rotating the key also revokes an existing device connection.
-                if not hmac.compare_digest(actual, f"Bearer {self.settings.token}".encode()):
-                    await ws.close(code=1008, message=b"Pairing key changed")
+                if not authorized():
+                    await ws.close(code=1008, message=b"Voice session ended")
                     break
                 if message.type == WSMsgType.TEXT:
                     try:
@@ -239,14 +299,32 @@ class Receiver:
                         if not isinstance(event, dict):
                             raise TypeError("Expected a JSON object")
                         action = event.get("type")
-                        if self.speaker.receive(event):
+                        if speaker.receive(event):
                             if action == "hello":
-                                self.tap_to_talk = (
+                                tap_to_talk = (
                                     event.get("protocol") == 2 and event.get("tap_to_talk") is True
                                 )
+                                if not browser:
+                                    self.tap_to_talk = tap_to_talk
                             continue
                         if action == "start" and pcm is None:
-                            if self.speaker.playing and not self.speaker.working:
+                            if (
+                                other.capturing
+                                or other.playing
+                                or other.feedback.active
+                                or (
+                                    self.confirmations.valid()
+                                    and self.confirmations.session is not ws
+                                )
+                            ):
+                                await ws.send_json(
+                                    {
+                                        "type": "error",
+                                        "message": "Finish the turn on the other device first.",
+                                    }
+                                )
+                                continue
+                            if speaker.playing and not speaker.working:
                                 await ws.send_json(
                                     {
                                         "type": "error",
@@ -274,29 +352,29 @@ class Receiver:
                                 )
                                 continue
                             pcm = bytearray()
+                            if browser_client:
+                                browser_client.begin()
                             endpoint = None
                             if self.jobs:
                                 self.jobs.new_capture()
                             self.confirmations.begin(ws)
-                            self.speaker.begin_capture()
+                            speaker.begin_capture()
                             started = asyncio.get_running_loop().time()
                             ready = {"type": "ready"}
-                            if self.tap_to_talk:
+                            if tap_to_talk:
                                 ready["tap_to_talk"] = True
                             await ws.send_json(ready)
                         elif (
-                            action == "tap"
-                            and self.tap_to_talk
-                            and pcm is not None
-                            and endpoint is None
+                            action == "tap" and tap_to_talk and pcm is not None and endpoint is None
                         ):
                             endpoint = TapEndpoint()
                         elif action == "end" and pcm is not None:
                             end_received = perf_counter()
+                            if browser_client:
+                                browser_client.stop()
                             if reason := self.capacity():
                                 pcm = None
-                                self.confirmations.reset()
-                                self.speaker.finish_capture()
+                                reset_capture()
                                 self.audit.record(
                                     "capacity",
                                     reason,
@@ -309,10 +387,15 @@ class Receiver:
                                 )
                                 continue
                             data = wav_bytes(bytes(pcm))
-                            filename = f"atom-{uuid4().hex}.wav"
+                            source = "browser" if browser else "atom"
+                            filename = f"{source}-{uuid4().hex}.wav"
                             destination = self.recordings / filename
                             timing = TurnTiming(destination, "capture_end_received", end_received)
                             timing.device_session = session
+                            timing.speaker = speaker
+                            if browser_client:
+                                timing.on_result = browser_client.report
+                            timing.data["metadata"]["source"] = source
                             timing.data["metadata"]["recording_seconds"] = len(pcm) / (RATE * 2)
                             if endpoint:
                                 if endpoint.failed:
@@ -322,9 +405,9 @@ class Receiver:
                                         "WARN",
                                     )
                                 else:
+                                    manual = "Stopped in browser" if browser else "Stopped on Echo"
                                     timing.event(
-                                        "receiver",
-                                        "Tap to talk · " + (endpoint.reason or "Stopped on Echo"),
+                                        "receiver", "Tap to talk · " + (endpoint.reason or manual)
                                     )
                             # Unique names and exclusive creation never replace a recording.
                             with destination.open("xb") as stream:
@@ -332,7 +415,7 @@ class Receiver:
                                 stream.write(data)
                             self.last_recording = filename
                             self.confirmations.captured(timing)
-                            self.speaker.finish_capture(filename)
+                            speaker.finish_capture(filename)
                             await ws.send_json(
                                 {
                                     "type": "captured",
@@ -346,25 +429,22 @@ class Receiver:
                                 context = current.set(timing)
                                 try:
                                     if self.transcriptions.enqueue(destination) and self.responses:
-                                        self.sounds.start(timing)
+                                        speaker.feedback.start(timing)
                                 finally:
                                     current.reset(context)
-                        elif action == "cancel":
+                        elif action == "cancel" and pcm is not None:
                             pcm = None
-                            self.confirmations.reset()
-                            self.speaker.finish_capture()
+                            reset_capture()
                         else:
                             raise ValueError("Unexpected recording event")
                     except OSError:
                         pcm = None
-                        self.confirmations.reset()
-                        self.speaker.finish_capture()
+                        reset_capture()
                         self.audit.record("capacity", "storage", session=session, status="failed")
                         await ws.send_json({"type": "error", "message": "Could not save recording"})
                     except (ValueError, TypeError):
                         pcm = None
-                        self.confirmations.reset()
-                        self.speaker.finish_capture()
+                        reset_capture()
                         await ws.send_json({"type": "error", "message": "Invalid recording event"})
                 elif message.type == WSMsgType.BINARY:
                     if (
@@ -377,6 +457,8 @@ class Receiver:
                         await ws.close(code=1008, message=b"Invalid audio or recording too long")
                         break
                     pcm.extend(message.data)
+                    if browser_client:
+                        browser_client.update(pcm)
                     if endpoint and await endpoint.should_finish(pcm):
                         # The Echo closes its microphone and sends the normal end event.
                         # Keep accepting any frames already in transit until then.
@@ -384,15 +466,14 @@ class Receiver:
                 elif message.type == WSMsgType.ERROR:
                     break
         finally:
-            # An interrupted capture is discarded, never saved as a complete recording.
-            self.connected = False
-            self.tap_to_talk = False
-            self.tls_version = None
-            self.connection = None
-            self.reset_work()
-            self.sounds.stop()
-            self.speaker.disconnect(ws)
-        return ws
+            reset_capture()
+            if self.jobs:
+                self.jobs.disconnect(ws)
+            speaker.feedback.stop()
+            if browser:
+                # A later tab must not inherit a reply still being generated for this one.
+                speaker.latest_recording = None
+            speaker.disconnect(ws)
 
     def device_app(self) -> web.Application:
         app = web.Application(client_max_size=4096)
@@ -418,15 +499,26 @@ class Receiver:
             if origin and origin != f"{request.scheme}://{request.host}":
                 raise web.HTTPForbidden()
             admin.authorize(request)
-            response = await handler(request)
+            return await handler(request)
+
+        async def protect_response(request, response):
             response.headers["Cache-Control"] = "no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'"
             )
-            return response
 
         app = web.Application(middlewares=[local_only], client_max_size=512 * 1024)
+        app.on_response_prepare.append(protect_response)
+
+        async def talk(request):
+            return await self.browser_audio(request, admin)
+
+        async def close_browser(app):
+            if self.browser.connection is not None:
+                await self.browser.connection.close(code=1001)
+
+        app.on_shutdown.append(close_browser)
 
         async def page(request):
             return web.FileResponse(ROOT / "static" / "index.html")
@@ -494,6 +586,7 @@ class Receiver:
                         )
                     self.settings.save_working_sounds(body)
                     self.sounds.refresh()
+                    self.browser_sounds.refresh()
                 return web.json_response(
                     {
                         **self.settings.working_sounds,
@@ -780,6 +873,8 @@ class Receiver:
             app.router.add_get(path, documentation.guide)
         app.router.add_post("/login", admin.login)
         app.router.add_post("/logout", admin.logout)
+        app.router.add_post("/talk-ticket", admin.voice_ticket)
+        app.router.add_get("/talk", talk)
         app.router.add_post("/reveal-key", reveal)
         app.router.add_post("/retry-recording", retry)
         app.router.add_static("/static/", ROOT / "static")

@@ -391,3 +391,59 @@ test('configuration navigation keeps both menus in sync and reveals invalid mode
   assert.equal(buttons[1]['aria-current'], undefined);
   assert.deepEqual(ids.filter(id => !panels[id].hidden), ['config-model']);
 });
+
+test('browser microphone converts native input to bounded 16 kHz mono PCM frames', () => {
+  const worklet = readFileSync(new URL('../src/franki/static/microphone.js', import.meta.url), 'utf8');
+  for (const sampleRate of [16000, 44100, 48000]) {
+    const frames = [];
+    const page = vm.createContext({
+      sampleRate,
+      AudioWorkletProcessor:class {
+        port = {postMessage:frame => frames.push(frame.slice(0))};
+      },
+      registerProcessor(name, Processor) { page.mic = new Processor(); }
+    });
+    vm.runInContext(worklet, page);
+    const samples = new Float32Array(sampleRate).fill(1);
+    samples.fill(-1, sampleRate / 2);
+    for (let i = 0; i < samples.length; i += 128) {
+      page.mic.process([[samples.subarray(i, i+128)]]);
+    }
+    assert.equal(frames.length, 50);
+    assert.ok(frames.every(frame => frame.byteLength === 640));
+    assert.equal(new DataView(frames[0]).getInt16(0,true), 32767);
+    assert.equal(new DataView(frames.at(-1)).getInt16(0,true), -32768);
+  }
+});
+
+test('browser acknowledges only finished playback and drops cancelled audio', () => {
+  const script = readFileSync(new URL('../src/franki/static/talk.js', import.meta.url), 'utf8');
+  const page = vm.createContext({setTimeout,clearTimeout});
+  vm.runInContext(script, page);
+  const events = [];
+  const sources = [];
+  const audio = {
+    state:'running', currentTime:1,
+    createBuffer:() => ({duration:0.02, getChannelData:() => new Float32Array(2)}),
+    createBufferSource() {
+      const source = {connect(){}, start(){}, stop(){this.stopped = true;}};
+      sources.push(source);
+      return source;
+    }
+  };
+  const speaker = page.browserSpeaker(audio, event => events.push(event), () => {});
+  const start = {type:'speaker_start', id:'one', bytes:4, sample_rate:16000};
+  speaker.receive(start);
+  speaker.play(new ArrayBuffer(4));
+  speaker.receive({type:'speaker_end',id:'one'});
+  assert.deepEqual(events.map(event => event.type), ['speaker_ready','speaker_ack']);
+  sources[0].onended();
+  assert.equal(events.at(-1).type,'speaker_finished');
+  assert.equal(events.at(-1).bytes,4);
+  speaker.receive({...start,id:'two'});
+  speaker.play(new ArrayBuffer(4));
+  speaker.receive({type:'speaker_cancel',id:'two'});
+  sources[1].onended();
+  assert.ok(sources[1].stopped);
+  assert.equal(events.filter(event => event.type === 'speaker_finished').length,1);
+});

@@ -79,7 +79,7 @@ function eventTime(value) {
 }
 
 function recordingId(name) {
-  return name.replace(/^atom-/, '').replace(/\.wav$/, '');
+  return name.replace(/^(atom|browser)-/, '').replace(/\.wav$/, '');
 }
 
 function logTime(ms) {
@@ -193,7 +193,7 @@ function logEntries(records, events, pending = null, notices = []) {
       log(answered, level, 'response', [reply.status, reply.model, reply.text, reply.error].filter(Boolean).join('  '));
     }
     if (has('speech') && Number.isFinite(marks.first_audio_ack)) {
-      log(at('first_audio_ack'), 'INFO', 'speech', 'Echo acknowledged first audio');
+      log(at('first_audio_ack'), 'INFO', 'speech', (recording.startsWith('browser-') ? 'Browser' : 'Echo') + ' acknowledged first audio');
     }
     const speaking = has('speech') && ['synthesizing','speaking'].includes(speech?.status);
     // A retry reuses the recording. Its old speech file may still be on disk.
@@ -229,9 +229,10 @@ function logEntries(records, events, pending = null, notices = []) {
   // Keep the active proposal at its actual phase time, even while later work runs.
   if (pending) {
     const id = recordingId(pending.recording);
+    const device = pending.recording.startsWith('browser-') ? 'the Talk tab' : 'the Echo';
     const state = pending.seconds_left === null
-      ? 'Wait for the Echo to finish speaking'
-      : 'Awaiting confirmation · ' + pending.seconds_left + ' seconds left · Reply on the Echo';
+      ? 'Wait for ' + device + ' to finish speaking'
+      : 'Awaiting confirmation · ' + pending.seconds_left + ' seconds left · Reply on ' + device;
     add(eventTime(pending.timestamp), 'INFO', 'recording', id, 'confirm',
       [state, pending.tool, pending.prompt, pending.detail].filter(Boolean).join('  '), true);
   }
@@ -282,6 +283,7 @@ function setupConfigNavigation() {
 }
 
 function selectTab(selected) {
+  if (selected.id !== 'tab-talk') talk.cancel();
   if (selected.id === 'tab-debug') {
     if (following) loadDebugLog(0);
     requestAnimationFrame(fitLog);
@@ -322,6 +324,7 @@ async function api(path, options = {}) {
   return response;
 }
 function lockPage() {
+  talk.close();
   field('console').hidden = true;
   window.location.reload();
 }
@@ -591,6 +594,7 @@ function buttonHint(data) {
 async function refresh() {
   try {
     const data = await readJson(await api('/settings'));
+    talk.update(data);
     latestRecording = data.last_recording;
     retryAvailable = latestRecording && !data.confirmation && data.transcription?.status === 'completed' &&
       !['pending','generating'].includes(data.response?.status);
@@ -830,7 +834,7 @@ async function reviewTools(row) {
     const data = await policyRequest('/tool-catalog', identity);
     const status = document.createElement('p');
     status.setAttribute('role', 'status');
-    status.textContent = 'Confirm requires a separate spoken approval on the paired Echo for each action.';
+    status.textContent = 'Confirm requires a separate spoken approval on the device that requested the action.';
     const save = document.createElement('button');
     save.type = 'button';
     save.textContent = 'Save permissions';
@@ -947,6 +951,7 @@ field('memory-search').onsubmit = event => {
 field('memory-kind').onchange = () => loadMemory();
 
 setupConfigNavigation();
+const talk = setupTalk(field, policyRequest);
 
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 tabs.forEach((tab, index) => {
@@ -1048,7 +1053,7 @@ field('login').onsubmit = async event => {
     setTimeout(lockPage, session.expires_in * 1000);
     async function poll() {
       await refresh();
-      const live = following && !field('panel-debug').hidden && !document.hidden;
+      const live = !document.hidden && (!field('panel-talk').hidden || following && !field('panel-debug').hidden);
       setTimeout(poll, live ? 1000 : 3000);
     }
     poll();

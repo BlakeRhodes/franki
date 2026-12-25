@@ -141,6 +141,8 @@ class TranscriptionWorker:
                 write_private(path.with_suffix(".json"), json.dumps(result, ensure_ascii=False))
                 timing.mark("transcription_ready")
                 status = "transcription_" + result["status"]
+                if timing.on_result:
+                    await timing.on_result(path.name, "transcript", result)
                 print(f"Transcription {result['status']}: {path.name}", flush=True)
                 if self.confirmations:
                     self.confirmations.transcribed(timing, result)

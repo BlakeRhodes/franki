@@ -111,7 +111,8 @@ class Job:
         self.pausing = False
         self.timing = timing
         timing.job = self
-        self.session = self.manager.speaker.connection
+        self.speaker = timing.speaker or self.manager.speaker
+        self.session = self.speaker.connection
         self.revision = self.manager.settings.data
         self.state = "running"
         if self.number:
@@ -121,7 +122,7 @@ class Job:
         return (
             self.state == "running"
             and self.session is not None
-            and self.session is self.manager.speaker.connection
+            and self.session is self.speaker.connection
             and self.revision is self.manager.settings.data
         )
 
@@ -210,7 +211,7 @@ class Job:
         # A background job may propose only when the Echo is free. Capture wins every race.
         while self.valid() and not self.manager.idle():
             await asyncio.sleep(0.1)
-        if not self.valid() or not self.manager.speaker.supported:
+        if not self.valid() or not self.speaker.supported:
             raise CannotConfirm
         voice = self.manager.voice
         voice.begin(self.session)
@@ -320,6 +321,7 @@ class TaskManager:
     def __init__(self, settings, speech, voice):
         self.settings, self.speech, self.voice = settings, speech, voice
         self.speaker = speech.speaker
+        self.speakers = [self.speaker]
         self.store = JobStore(settings.directory / "tasks.sqlite3")
         self.jobs = {n: Job(self, cp, n) for n, cp in self.store.load()}
         self.locks = WeakValueDictionary()
@@ -344,13 +346,14 @@ class TaskManager:
 
     def idle(self, *, prompt=False):
         return (
-            self.speaker.connection is not None
-            and not self.speaker.capturing
-            and not self.speaker.playing
+            any(s.connection is not None for s in self.speakers)
+            and not any(
+                s.capturing or s.playing or (s.feedback and s.feedback.active)
+                for s in self.speakers
+            )
             and not self.speech.busy
             and self.speech.queue.empty()
             and not self.foreground
-            and (not self.speaker.feedback or not self.speaker.feedback.active)
             and (prompt or not self.voice.valid())
         )
 
@@ -385,7 +388,7 @@ class TaskManager:
             if not self.idle(prompt=prompt):
                 continue
             self.notices.pop(job.number, None)
-            if job.session is not self.speaker.connection or job.revision is not self.settings.data:
+            if job.session is not job.speaker.connection or job.revision is not self.settings.data:
                 continue
             if prompt and self.voice.prompt_for(job.timing) != text:
                 continue
@@ -395,10 +398,11 @@ class TaskManager:
                     lambda job=job, prompt=prompt, text=text, kind=kind: (
                         self.idle(prompt=prompt)
                         and (kind != "progress" or (job.valid() and job.timing.background))
-                        and job.session is self.speaker.connection
+                        and job.session is job.speaker.connection
                         and job.revision is self.settings.data
                         and (not prompt or self.voice.prompt_for(job.timing) == text)
                     ),
+                    job.speaker,
                 )
             except SpeechError as error:
                 if (
@@ -437,10 +441,12 @@ class TaskManager:
             return
         job.stop("paused" if job.number else "superseded")
 
-    def disconnect(self):
-        self.notices.clear()
+    def disconnect(self, session=None):
+        for number, (job, _, _) in list(self.notices.items()):
+            if session is None or job.session is session:
+                del self.notices[number]
         for job in list(self.jobs.values()):
-            if job.state != "paused":
+            if job.state != "paused" and (session is None or job.session is session):
                 job.stop("paused")
 
     async def close(self):

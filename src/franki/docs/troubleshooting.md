@@ -35,6 +35,10 @@ The newest lines are at the bottom. **Live** checks about once a second while th
 | A shell command fails to write a file | Ask Franki to run `whoami`, `pwd` and `ls -ld` on the relevant folder. Check the account’s permissions, mount options and free space. Check the target before retrying in case a command partially succeeded. |
 | Franki misses a follow-up | Check **Debug log → Context** for the earlier recording, the history budget and any search warning. Review memory and file sharing. If a target is unclear, cancel and give the exact file path. |
 
+## Browser voice
+
+Open [Franki](http://127.0.0.1:8766/) on the host. Use a browser with microphone permission and Web Audio support. If the level meter stays empty, check the selected input in the browser and operating system. If another tab owns voice, close it before trying again. For missing sound, check tab muting and the browser output device. A first request may take longer while Whisper and Piper load.
+
 ## Why did the Echo stop listening?
 
 If recording ends as soon as you let go, check **ATOM Echo setup** for [tap to talk](firmware.md) support. Release in less than 0.8 seconds for a tap. Older firmware and receivers require holding the button. For a tapped recording, look under **Debug log → Recordings** for a `franki.receiver` line.
@@ -50,7 +54,7 @@ If background voices keep the light red, tap again to send. The separate `franki
 
 ## Why didn’t Franki accept my confirmation?
 
-Open **Debug log → Confirmations**. Clear the text filter, choose **INFO+** and return to **Live**. The highlighted line appears while an action is pending. Reply by voice on the Echo and check the outcome in the log.
+Open **Debug log → Confirmations**. Clear the text filter, choose **INFO+** and return to **Live**. The highlighted line appears while an action is pending. Reply by voice on the same Echo or Talk tab and check the outcome in the log.
 
 - **Wait for the Echo to finish speaking** means the prompt is still playing or awaiting playback. Once you see **Awaiting confirmation**, make a fresh recording saying “Yes” or “Cancel”.
 - If Franki asks again, listen to the prompt and reply within the original 60 seconds. Tap again after speaking to send sooner. The time includes transcription and validation.
@@ -80,7 +84,7 @@ The latest attempt’s `.timing.json` stores elapsed seconds, stage counts, mile
 
 ## Limits that can delay work
 
-- Per rolling minute the configured Echo can make 12 connection attempts, five failed authentications and 12 recording starts. Reconnecting does not reset these limits.
+- Per rolling minute the configured Echo can make 12 connection attempts and five failed authentications. It shares 12 recording starts with the browser. Reconnecting does not reset these limits.
 - Transcription, response and speech each queue up to eight jobs. Check the storage and queue line below the console.
 - Foreground turns have up to eight provider requests, twelve tool attempts and a 180-second response deadline. [Background tasks](tools.md) can use up to 32 provider requests, 48 tool attempts and an hour per run. A command has its own timeout. Malformed or truncated model replies can cause errors.
 - Up to eight external servers are supported. Discovery allows eight pages, 128 tools and 512 KiB of catalog data per server, with 256 tools total. MCP streams are limited to 1 MiB and provider tool results to 128 KiB. Request smaller pages.

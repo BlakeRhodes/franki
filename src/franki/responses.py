@@ -75,7 +75,7 @@ COMPUTER_INSTRUCTIONS = (
 
 
 SPOKEN_CONVERSATION_INSTRUCTIONS = (
-    "You are talking with the user through the ATOM Echo, in an ongoing spoken conversation. "
+    "You are talking with the user in an ongoing spoken conversation. "
     "Write the words you would actually say aloud to them. Respond to what they just said, "
     "using the shared conversation without recapping it or restating their question. Use "
     "natural phrasing, contractions, and a rhythm that is easy to follow by ear. Match the "
@@ -635,6 +635,8 @@ class ResponseWorker:
         voice = self.confirmations
         timing = current.get()
         live = voice is not None and voice.fresh(timing, text)
+        if timing and timing.device_session and path.name.startswith("browser-") and not live:
+            raise ResponseError("Browser voice turn ended. Record a new request to try again.")
         if live and timing.control_reply:
             self.conversations.store.archive_unrouted(
                 path, text, timing.control_reply, exposure=config.sharing_mask
@@ -871,3 +873,5 @@ class ResponseWorker:
             timing.save("response_" + result["status"])
             current.reset(timing_context)
             self.queued.discard(path)
+            if timing.on_result:
+                await timing.on_result(path.name, "reply", result)

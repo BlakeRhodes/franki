@@ -17,6 +17,8 @@ current: ContextVar["TurnTiming | None"] = ContextVar("turn_timing", default=Non
 class TurnTiming:
     def __init__(self, recording: Path, origin: str, started: float | None = None):
         self.device_session = None
+        self.speaker = None
+        self.on_result = None
         self.model_requests = 0
         self.tool_requests = 0
         self.recording = recording

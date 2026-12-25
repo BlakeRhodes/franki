@@ -13,7 +13,7 @@ MIB = 1024**2
 QUEUE_SIZE = 8
 SPEECH_LIMIT = 8 * MIB
 DEFAULTS = {"audio": 0, "transcripts": 0, "responses": 0, "audit": 0, "storage_mib": 2048}
-CAPTURE = re.compile(r"atom-[0-9a-f]{32}")
+CAPTURE = re.compile(r"(?:atom|browser)-[0-9a-f]{32}")
 TRANSCRIPTS = (".txt", ".json")
 RESPONSES = (".response.txt", ".response.json", ".speech.json", ".timing.json")
 

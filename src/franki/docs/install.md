@@ -53,6 +53,8 @@ cat .local/admin.key
 
 Enter it under **Sign in**. Keep this tab open. A reload or restart ends the session, and it expires after 30 minutes. The admin key belongs only in the host sign-in form.
 
+For browser voice, review the permissions below and [choose a model](providers.md). Then use [Talk](index.md) on the host. The Echo and firmware steps are optional for browser use.
+
 ## Check permissions before pairing
 
 1. Open **Franki configuration → Long-term memory and MCP tools**. **Enable computer tools** starts checked. Clear it for a voice-only setup and wait for the disabled status. This switch saves immediately.

@@ -86,7 +86,7 @@ class TopicContext:
             "actions": sum(self.window.actions),
             "summarized_changes": len(self.earlier_changes),
             "recordings": [
-                name.removeprefix("atom-").removesuffix(".wav")[:8]
+                name.removeprefix("atom-").removeprefix("browser-").removesuffix(".wav")[:8]
                 for name in self.window.recordings[:12]
             ],
             "memories": [item["id"][:8] for item in self.memories],

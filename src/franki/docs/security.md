@@ -1,6 +1,6 @@
 # Security and spoken confirmation
 
-Treat the paired Echo as a controller for your Linux account. **Franki trusts the device. It cannot identify the person speaking.** Someone using the Echo can send requests, hear replies and approve actions. Place it where only trusted people can operate it.
+Treat both a signed-in browser and the paired Echo as controllers for your Linux account. **Franki trusts the device. It cannot identify the person speaking.** Someone using the Echo can send requests, hear replies and approve actions. Place it where only trusted people can operate it.
 
 ## Before the first request
 
@@ -14,7 +14,7 @@ Treat the paired Echo as a controller for your Linux account. **Franki trusts th
 
 | Where | What it does | Who should reach it |
 | --- | --- | --- |
-| `127.0.0.1:8766` | Admin page and documentation | A browser on the host |
+| `127.0.0.1:8766` | Admin page, browser voice and documentation | A browser on the host |
 | `wss://HOST:8765/audio` | Encrypted microphone, playback, button events and pairing credentials | One reserved Echo IP with the correct pairing key |
 | `http://192.168.4.1/` | Temporary device setup portal | A device joined to the password-protected Franki-Echo network |
 | Outbound requests | Model downloads, reply provider, MCP services, [web research](web.md) and any network activity of shell commands | Review the commands and services you trust |
@@ -28,6 +28,8 @@ Time checks rely on the host clock and the Echo’s NTP source. The default publ
 TLS covers the Echo audio connection. The setup portal still uses HTTP on its temporary Wi-Fi network, and the admin page uses HTTP on loopback. Prefer [USB key provisioning](firmware.md). Protect physical access to the device, USB cable and host. A person with the board can reset or reprogram it. The Echo stores its pairing key across reboots.
 
 The admin page checks the local peer, host and browser origin. The sign-in page, its assets and the bundled guides are readable locally before login. Status, recordings, settings, key reveal and changes require a session. Sessions are tab-local, last 30 minutes and end on reload, sign-out or restart. Changes require an additional request token.
+
+**Talk has the same tool permissions as the paired Echo.** Sign out before leaving the computer unattended. Microphone permission allows audio capture. It does not identify the speaker. The browser opens a loopback audio connection with a short-lived, single-use ticket from the signed-in tab. Sign-out or session expiry closes it. Browser recordings use the same retention and sharing controls as Echo recordings.
 
 | Secret | Use and replacement |
 | --- | --- |
@@ -47,7 +49,7 @@ With [shell access](tools.md) enabled, routine commands such as `date`, listings
 ## What to say to confirm or cancel an action
 
 1. Listen to the proposed action. To review it on the host, open **Debug log → Confirmations**, choose **INFO+** and make sure the log is **Live**. The highlighted `franki.confirm` line shows the pending action and countdown. For shell commands, check the full command and working directory, including any operations combined in that command.
-2. Wait for the Echo to finish speaking. If you want the proposed action, tap and release the button, wait for red, say **“Yes”**, then pause or tap again to send. “Yes, please”, “Yep”, “Go ahead”, “Yes, confirm” and “Yes, confirmed” also work.
+2. Wait for the prompt to finish. Use the same browser tab or Echo that requested the action. Tap and release the button, wait for **Listening…** or the red light, say **“Yes”**, then pause or tap again to send. “Yes, please”, “Yep”, “Go ahead”, “Yes, confirm” and “Yes, confirmed” also work.
 3. Say **“No”** or **“Cancel”** to decline. Words like “stop” and “wait” cancel the action even if you also said “yes”. To change the target, cancel and make a fresh request.
 
 Franki checks the whole reply locally. If you ask a question or the reply is unclear, she repeats the proposed action and asks again. A silent tap leaves the request waiting. The original **60 seconds** start when the first prompt finishes and include transcription and validation. A repeated prompt does not restart the clock. Check **Debug log → Confirmations** for the remaining time. Without a pending request, an ordinary “yes” is part of your conversation.

@@ -1,8 +1,19 @@
 # Get started with Franki
 
-The ATOM Echo streams your voice to your Linux computer. Franki transcribes it locally, sends text to your chosen reply model and speaks the answer through the Echo.
+Speak through the browser on your Linux computer or a paired ATOM Echo. Franki transcribes it locally, sends text to your chosen reply model and speaks the answer on the device you used.
 
 > **Before you pair**, read [what the Echo can access](security.md). Anyone who can use it can issue requests. The encrypted receiver needs [firmware built with this installation’s CA](firmware.md).
+
+## Talk in the browser
+
+1. [Install and start the host](install.md), sign in at [Franki](http://127.0.0.1:8766/) and [choose a model](providers.md). You can skip Echo setup. Review [tool access](security.md) before speaking.
+2. Open **Talk** and tap **Talk**. Allow microphone access and wait for **Listening…**. The level meter shows microphone input. Whisper updates a draft every few seconds when available. Only the final transcript can start a request.
+3. Pause for about 2½ seconds or tap **Send**. For longer pauses, hold the button while speaking and release to send. You can also focus the button and use Space or Enter. **Cancel** or Escape discards the recording. Recordings stop at 29 seconds.
+4. Listen in the browser. Tap during a working sound to interrupt and start again. For [spoken approval](security.md), wait for playback to finish and make a fresh recording in the same tab. See **Debug log → Confirmations** to review a pending action.
+
+The browser shares the Echo’s [memory](memory.md), [tools and background tasks](tools.md), [provider settings](providers.md) and [storage rules](operations.md). The Talk tab shows the last 20 turns in this page. Closing it clears that view and pauses its background tasks. It does not delete saved recordings or conversations.
+
+One browser voice connection and one Echo can stay connected. Finish the current foreground exchange on one before using the other. Leaving Talk during a recording cancels the microphone. After you send a request, keep the browser tab open to hear replies and task announcements.
 
 ## Set up a new Echo
 
@@ -15,7 +26,7 @@ The ATOM Echo streams your voice to your Linux computer. Franki transcribes it l
 
 You can verify recording and transcription before choosing a model. You need a configured reply provider for answers, memory requests and voice tools.
 
-## Talk to Franki
+## Talk through the Echo
 
 When the light is **green**, press and release the front button once. Wait for **red** before you speak. Pause for about 2½ seconds or tap again to send. If you need longer pauses, hold the button down while you speak and release it to send. See [button controls](firmware.md) and [light colors](network.md).
 

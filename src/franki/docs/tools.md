@@ -1,6 +1,6 @@
 # Computer and MCP tools
 
-The host runs local tools under the Linux user running Franki. You can speak a request from another room through the paired Echo. The administration page stays on the host.
+The host runs local tools under the Linux user running Franki. Speak through the paired Echo or use **Talk** in a signed-in browser on the host. The administration page stays on the host.
 
 ## Ask Franki about the guides
 
@@ -22,11 +22,11 @@ Include the goal and **“in the background”** in one request. Try “Count th
 
 Franki can also move an unfinished live request into the background about **15 seconds after recording ends** if no approval is pending. Up to **two** tasks can be active, including tasks waiting for approval. If both slots are busy, an ordinary request stays in the foreground. For an explicit background request, Franki asks you to pause a task or try later.
 
-Background tasks use spoken progress updates instead of grumbles. Franki checks progress about once a minute and announces changes when the Echo is free. A result can replace a queued update. Short tasks may finish before you hear a task number. Look under **Debug log → Agent and working sounds** for task numbers, plan counts and checks.
+Background tasks use spoken progress updates instead of grumbles. Franki checks progress about once a minute and announces changes on the device that started the task when voice is idle. A result can replace a queued update. Short tasks may finish before you hear a task number. Look under **Debug log → Agent and working sounds** for task numbers, plan counts and checks.
 
 ## Check progress, pause, resume or cancel a task
 
-Use the paired Echo with a reply provider configured. Franki handles these controls locally. Replace “one” with the number Franki gave you.
+Use the paired Echo or the browser Talk tab with a reply provider configured. Franki handles these controls locally. Replace “one” with the number Franki gave you.
 
 | Say | What happens |
 | --- | --- |
@@ -40,9 +40,9 @@ With one task, “Pause it” or “Cancel that” works. With several, give the
 
 ## Resume a background task after a restart
 
-Franki pauses background work and clears pending approvals when the Echo disconnects or the host restarts. Saving provider, pairing, tool or retention settings has the same effect. Changing **Working sounds** alone leaves both intact.
+When a browser voice session or Echo disconnects, Franki pauses its background work and clears its pending approvals. A host restart affects both devices. Saving provider, pairing, tool or retention settings has the same effect. Changing **Working sounds** alone leaves both intact.
 
-1. Reconnect the Echo and ask “List my tasks.” A paused task stays paused until you explicitly resume it.
+1. Reconnect and ask “List my tasks.” A paused task stays paused until you explicitly resume it.
 2. Say “Resume task one.” Franki needs [memory sharing](providers.md), the original archived request and the same file, command and web sharing settings. She checks the saved progress before continuing. Any remaining destructive action needs fresh approval.
 3. If a step was interrupted and may have run, Franki will refuse to resume it. Check the affected files or service, cancel the old task and give a new request for any remaining work.
 
@@ -52,7 +52,7 @@ Franki pauses background work and clears pending approvals when the Echo disconn
 
 Open **Franki configuration → Long-term memory and MCP tools → Enable computer tools**. This switch is on by default and saves immediately. It affects subsequent dispatches. Built-in memory and separately configured MCP services have their own permissions.
 
-**The shell has the full permissions of the account running Franki.** It can use the network, files, programs, desktop services and credentials available to that account. Anyone who can use the paired Echo can request commands. Enable this only with a trusted device, users and reply provider. [Review the risks and approval rules](security.md).
+**The shell has the full permissions of the account running Franki.** It can use the network, files, programs, desktop services and credentials available to that account. Anyone with access to the paired Echo or signed-in Talk tab can request commands. Enable this only with a trusted device, users and reply provider. [Review the risks and approval rules](security.md).
 
 ## What you can ask
 
@@ -69,7 +69,7 @@ Franki has one built-in computer tool. The model calls `computer__run_command` a
 | “Rename groceries to shopping.” | `mv -- groceries shopping` | After approval |
 | “Delete shopping.” | `rm -- shopping` | After approval. Franki keeps no recovery copy. |
 
-For a destructive command, listen to the proposed action. The live **Debug log → Confirmations** line shows the full command and working directory. [Approve or cancel](security.md) using the paired Echo. Approval covers that exact command once, including any operations combined in it. A change to a checked file, directory or setting can invalidate the request.
+For a destructive command, listen to the proposed action. The live **Debug log → Confirmations** line shows the full command and working directory. [Approve or cancel](security.md) using the same browser tab or Echo that requested the action. Approval covers that exact command once, including any operations combined in it. A change to a checked file, directory or setting can invalidate the request.
 
 ## How the shell runs
 

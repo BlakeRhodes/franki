@@ -135,7 +135,7 @@ class EchoSpeaker:
 
     def check(self, path: Path, token: object):
         if self.connection is None:
-            raise SpeechError("offline", "The Echo is offline. This reply was not played.")
+            raise SpeechError("offline", "The device is offline. This reply was not played.")
         if token is not self.token or self.capturing or path.name != self.latest_recording:
             raise SpeechError(
                 "superseded", "A newer recording replaced this reply; it was not played."
@@ -152,7 +152,7 @@ class EchoSpeaker:
             await send()
             event = await asyncio.wait_for(self.waiter, timeout=10)
             if event.get("type") == "speaker_error":
-                raise SpeechError("error", "The Echo could not finish playback or disconnected.")
+                raise SpeechError("error", "Playback failed or the device disconnected.")
         finally:
             self.waiter = None
             self.expected = None
@@ -244,7 +244,7 @@ class EchoSpeaker:
                     raise
                 raise SpeechError(
                     "error",
-                    "The Echo did not acknowledge playback. Check its connection and firmware.",
+                    "The device did not acknowledge playback. Check its connection.",
                 ) from None
             finally:
                 self.speech_id = None
@@ -297,11 +297,17 @@ class SpeechWorker:
             )
             return False
         timing.save("speech_queued")
-        self.queue.put_nowait((path, text, self.speaker.token, timing, perf_counter()))
+        speaker = timing.speaker or self.speaker
+        if path.name.startswith("browser-") and timing.speaker is None:
+            # A retry or recovered recording has no authenticated browser destination.
+            timing.quiet()
+            write_private(self.sidecar(path), json.dumps({"status": "offline"}))
+            return False
+        self.queue.put_nowait((path, text, speaker.token, timing, perf_counter()))
 
-    async def announce(self, text, ready):
+    async def announce(self, text, ready, speaker):
         # Notifications have no recording, transcript, voice approval or latency side effects.
-        token = self.speaker.token
+        token = speaker.token
         try:
             with tempfile.TemporaryDirectory(dir=self.output) as tmp:
                 path = Path(tmp) / "notice.wav"
@@ -313,7 +319,7 @@ class SpeechWorker:
                     pcm = audio.readframes(audio.getnframes())
             if not ready():
                 raise SpeechError("superseded", "Foreground speech took priority.")
-            await self.speaker.send_pcm(None, token, rate, pcm, announcement=True)
+            await speaker.send_pcm(None, token, rate, pcm, announcement=True)
         except SpeechError:
             raise
         except Exception as error:
@@ -336,12 +342,13 @@ class SpeechWorker:
     async def run(self):
         while True:
             path, text, token, timing, queued = await self.queue.get()
+            speaker = timing.speaker or self.speaker
             self.busy = True
             timing_context = current.set(timing)
             timing.duration("speech_queue", perf_counter() - queued)
             result = {"recording": path.name, "status": "synthesizing", "voice": VOICE}
             try:
-                self.speaker.check(path, token)
+                speaker.check(path, token)
                 write_private(self.sidecar(path), json.dumps(result))
                 timing.event("speech", "Speech synthesis started")
                 output = self.output / path.name
@@ -351,12 +358,17 @@ class SpeechWorker:
                     )
                 timing.mark("speech_ready")
                 timing.quiet()
-                self.speaker.check(path, token)
+                speaker.check(path, token)
                 result.update(status="speaking", audio=output.name)
                 write_private(self.sidecar(path), json.dumps(result))
-                timing.event("speech", "Sending audio to Echo")
+                timing.event(
+                    "speech",
+                    "Sending audio to browser"
+                    if path.name.startswith("browser-")
+                    else "Sending audio to Echo",
+                )
                 with stage("playback"):
-                    await self.speaker.play(path, token, output)
+                    await speaker.play(path, token, output)
                 if self.confirmations:
                     self.confirmations.playback(timing, text, True)
                 timing.mark("playback_finished")
