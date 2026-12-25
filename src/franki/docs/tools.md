@@ -53,9 +53,22 @@ After success, only newly created regular files and directories are copied back,
 
 ## Connect an external MCP server
 
+Franki includes the `memory` and `computer` servers. To add another service, set up its MCP server separately and get its Streamable HTTP endpoint.
+
 1. Under **Long-term memory and MCP tools**, choose **Add MCP server**. Enter a unique name, final Streamable HTTP endpoint and optional bearer token. The names `computer` and `memory` are reserved.
 2. Use HTTPS for remote services. Bearer tokens require HTTPS outside loopback. Credentials in URLs, query strings and redirects are unsupported. Select **Save MCP servers**.
 3. Choose **Review tools**. Read the descriptions and set each permission. **Deny** is the default. **Confirm** requires a separate spoken approval. **Allow** permits immediate calls. Choose **Save permissions** and check **Enabled external tools**.
-4. For example, with an existing Obsidian MCP service, name it `obsidian` and grant only the search and read tools you need. Ask “Search my Obsidian vault for garden notes.” Check `franki.tools` in the log. The vault stays separate from [Franki memory](memory.md).
 
-Known vault mutations and URL fetches require at least confirmation. Tool activation, Obsidian command execution and template execution are blocked. Grants depend on the server and tool name. Only trust services whose behavior you understand. Changing a server’s name or URL clears its grants and requires re-entering the token. For an unchanged endpoint a blank token field preserves the saved token unless explicitly removed. Turning off [file sharing](providers.md) pauses external tools.
+Permissions apply to each server and tool name. On every external server, Franki blocks `activate_tool` and `activate_tools`. It requires at least **Confirm** for `fetch`, `run_command`, `write_file`, `move_file`, `trash_file` and `forget_memory`. Other tools can change or delete data immediately if you choose **Allow**. Review what each tool does before granting access.
+
+Changing a server’s name or URL clears its grants and requires re-entering the token. For an unchanged endpoint a blank token field preserves the saved token unless explicitly removed. Turning off [file sharing](providers.md) pauses external tools.
+
+### Example with an external Obsidian MCP server
+
+This example assumes you already run a separate MCP server for your Obsidian vault. That server supplies the vault tools. Franki uses the same connection and permissions as it does for any other external server.
+
+1. Follow the steps above using your server’s endpoint. You can choose any available name, such as `obsidian`.
+2. Set the search and read tools you need to **Allow**. Leave the rest on **Deny** and save the permissions.
+3. Ask “Search my Obsidian vault for garden notes.” Check `franki.tools` in the log to see which tool ran.
+
+The vault stays separate from [Franki memory](memory.md).

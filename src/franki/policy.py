@@ -12,52 +12,10 @@ class Decision(StrEnum):
     DENY = "deny"
 
 
-# These operations can change the tool surface or invoke arbitrary plugin code.
-BLOCKED = frozenset(
-    {
-        "activate_tool",
-        "activate_tools",
-        "execute_obsidian_command",
-        "execute_template",
-    }
-)
-# Minimum restrictions even if the local operator selects Allow.
+# Apply these limits to every external server, regardless of its name.
+BLOCKED = frozenset({"activate_tool", "activate_tools"})
 RESTRICTED = frozenset(
-    [
-        "update_active_file",
-        "append_to_active_file",
-        "patch_active_file",
-        "delete_active_file",
-        "set_task_status",
-        "update_note_properties",
-        "rename_tag",
-        "ensure_block_id",
-        "create_vault_file",
-        "create_vault_binary_file",
-        "append_to_vault_file",
-        "patch_vault_file",
-        "delete_vault_file",
-        "rename_vault_file",
-        "rename_heading",
-        "create_vault_directory",
-        "delete_vault_directory",
-        "set_note_property",
-        "delete_note_property",
-        "search_and_replace",
-        "add_canvas_node",
-        "connect_canvas_nodes",
-        "update_canvas_node",
-        "delete_canvas_node",
-        "get_or_create_daily_note",
-        "get_or_create_periodic_note",
-        "append_to_periodic_note",
-        "fetch",
-        "run_command",
-        "write_file",
-        "move_file",
-        "trash_file",
-        "forget_memory",
-    ]
+    {"fetch", "run_command", "write_file", "move_file", "trash_file", "forget_memory"}
 )
 
 

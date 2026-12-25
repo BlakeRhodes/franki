@@ -5,7 +5,6 @@ import json
 import re
 import shlex
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 from time import monotonic
 
@@ -86,23 +85,13 @@ async def details(box, server, tool, args):
         verb = "Replace" if exists else "Create"
         return state, f"{verb} {path} with {len(args['content'])} characters"
 
-    async def inspect(name, parameters, *, missing_ok=False):
-        if box.policy.classify(server, name) is not Decision.ALLOW:
-            raise CannotConfirm
-        value = json.loads(await box.call(f"{server}__{name}", parameters))
-        if not value.get("ok"):
-            error = value.get("result")
-            if (
-                missing_ok
-                and isinstance(error, dict)
-                and error.get("errorCode") == "file_not_found"
-            ):
-                return None
-            raise CannotConfirm
-        return value["result"]
-
     if server == "memory":
-        entry = await inspect("read_memory", {"memory_id": args["memory_id"]})
+        if box.policy.classify(server, "read_memory") is not Decision.ALLOW:
+            raise CannotConfirm
+        result = json.loads(await box.call("memory__read_memory", {"memory_id": args["memory_id"]}))
+        if not result.get("ok"):
+            raise CannotConfirm
+        entry = result["result"]
         if not entry.get("found"):
             raise CannotConfirm
         if args.get("remove_sources"):
@@ -127,48 +116,6 @@ async def details(box, server, tool, args):
             f"Forget one whole {kind} about {entry['topic'][:80]}, ending in ID {entry['id'][-6:]}",
         )
 
-    state = None
-    target = ""
-    if server == "obsidian":
-        if tool.endswith("_active_file"):
-            state = await inspect("get_active_file", {"format": "json"})
-            if not isinstance(state, dict) or not state.get("path"):
-                raise CannotConfirm
-            target = str(state["path"])
-        elif tool in {"rename_tag", "search_and_replace", "delete_vault_directory"}:
-            directory = args["path"] if tool == "delete_vault_directory" else ""
-            listing = await inspect("list_vault_files", {"directory": directory, "limit": 10000})
-            if isinstance(listing, dict) and listing.get("truncated"):
-                raise CannotConfirm
-            state = listing
-            target = (
-                "in the specified scope" if directory or args.get("scope") else "across the vault"
-            )
-        elif tool in {
-            "get_or_create_daily_note",
-            "get_or_create_periodic_note",
-            "append_to_periodic_note",
-        }:
-            args.setdefault("date", date.today().isoformat())
-        elif "path" in args or tool == "rename_vault_file":
-            path = args.get("path", args.get("from"))
-            if tool in {
-                "create_vault_file",
-                "create_vault_directory",
-                "create_vault_binary_file",
-                "append_to_vault_file",
-                "add_canvas_node",
-            }:
-                state = await inspect("get_file_info", {"path": path}, missing_ok=True)
-                target = "existing file" if state else "new path"
-            else:
-                state = await inspect("get_file_info", {"path": path})
-                if tool == "rename_vault_file":
-                    destination = await inspect(
-                        "get_file_info", {"path": args["to"]}, missing_ok=True
-                    )
-                    if destination is not None:
-                        raise CannotConfirm
     fields = []
     for key, value in args.items():
         if key in {"expectedContent", "expected_content"}:
@@ -176,7 +123,10 @@ async def details(box, server, tool, args):
         if key in {"content", "text", "data"}:
             value = f"{len(str(value))} characters"
         fields.append(f"{key} {value}")
-    return state, f"{server}, {tool.replace('_', ' ')} {target}. " + ", ".join(fields)
+    summary = f"{server}, {tool.replace('_', ' ')}"
+    if fields:
+        summary += ". " + ", ".join(fields)
+    return None, summary
 
 
 @dataclass(frozen=True)

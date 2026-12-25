@@ -250,48 +250,34 @@ async def test_changed_command_target_and_changed_session(flow, tmp_path):
     assert path.read_text() == "changed"
 
 
-async def test_external_approval_rechecks_target_and_binds_server(tmp_path, monkeypatch):
+@pytest.mark.parametrize("server", ["obsidian", "notes"])
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [("delete_vault_file", {"path": "example.md"}), ("get_or_create_daily_note", {})],
+)
+async def test_external_approval_binds_schema_and_original_arguments(
+    tmp_path, monkeypatch, server, tool, args
+):
     from contextlib import asynccontextmanager
 
     from mcp.types import CallToolResult, ListToolsResult, Tool
 
     from franki import mcp_tools
 
-    class Vault:
-        version = 1
-        deleted = False
-
-        async def list_tools(self, cursor=None):
-            return ListToolsResult(
-                tools=[
-                    Tool(name=name, inputSchema={"type": "object", "required": ["path"]})
-                    for name in ("delete_vault_file", "get_file_info")
-                ]
-            )
-
-        async def call_tool(self, name, arguments):
-            assert arguments == {"path": "example.md"}
-            if name == "delete_vault_file":
-                self.deleted = True
-            return CallToolResult(content=[], structuredContent={"mtime": self.version})
-
-    vault = Vault()
+    session = AsyncMock()
+    schema = {"type": "object", "required": list(args)}
+    session.list_tools.return_value = ListToolsResult(tools=[Tool(name=tool, inputSchema=schema)])
+    session.call_tool.return_value = CallToolResult(content=[])
 
     @asynccontextmanager
     async def connect(spec):
-        yield vault
+        yield session
 
     monkeypatch.setattr(mcp_tools, "HTTPMCPConnection", connect)
     settings = Settings(tmp_path)
     url = "http://example.invalid/mcp"
-    settings.save_mcp_servers([{"name": "obsidian", "url": url}])
-    settings.save_tool_policy(
-        {
-            "server": "obsidian",
-            "url": url,
-            "permissions": {"delete_vault_file": "confirm", "get_file_info": "allow"},
-        }
-    )
+    settings.save_mcp_servers([{"name": server, "url": url}])
+    settings.save_tool_policy({"server": server, "url": url, "permissions": {tool: "confirm"}})
     registry = MCPRegistry(tmp_path / "memory.sqlite3", settings.mcp_servers, settings=settings)
     voice = VoiceConfirmations(settings)
     device = object()
@@ -300,15 +286,16 @@ async def test_external_approval_rechecks_target_and_binds_server(tmp_path, monk
         original = TurnTiming(tmp_path / "original.wav", "capture_end_received")
         voice.begin(device)
         voice.captured(original)
-        voice.transcribed(original, {"status": "completed", "text": "delete example"})
+        voice.transcribed(original, {"status": "completed", "text": "request"})
 
         async def submit(box, alias, params):
-            await voice.propose(box, alias, params, original, "delete example")
+            await voice.propose(box, alias, params, original, "request")
 
         async with registry.open(propose=submit) as box:
             with pytest.raises(PromptRequired):
-                await box.call("obsidian__delete_vault_file", {"path": "example.md"})
-        assert "example.md" in voice.action.prompt
+                await box.call(f"{server}__{tool}", args)
+        assert f"{server}, {tool.replace('_', ' ')}" in voice.action.prompt
+        assert json.loads(voice.action.arguments) == args
         voice.playback(original, voice.action.prompt, True)
         voice.begin(device)
         reply = TurnTiming(tmp_path / "reply.wav", "capture_end_received")
@@ -317,13 +304,12 @@ async def test_external_approval_rechecks_target_and_binds_server(tmp_path, monk
         return reply
 
     reply = await ask()
-    vault.version += 1
+    session.list_tools.return_value.tools[0].inputSchema["additionalProperties"] = True
     assert await voice.execute(registry, reply, "yes confirm", {}) == CHANGED
-    assert not vault.deleted
     reply = await ask()
-    assert not vault.deleted
+    session.call_tool.assert_not_awaited()
     assert "completed" in await voice.execute(registry, reply, "yes confirm", {})
-    assert vault.deleted
+    session.call_tool.assert_awaited_once_with(tool, args)
 
 
 async def test_move_and_recoverable_trash_need_separate_confirmations(flow, tmp_path):

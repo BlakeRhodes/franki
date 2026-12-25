@@ -46,7 +46,9 @@ Franki uses owner-only files for sensitive settings. Anyone controlling that acc
 
 If you are away from the host and the spoken preview is incomplete, cancel. Avoid approving actions based only on a model’s description of what a tool might do. Files and external tool results can contain misleading instructions.
 
-Franki keeps one proposal in memory. A local check consumes it once, verifies the current session, policy and available target information, then uses the stored arguments. Changes to a target can require a fresh request. A remote tool may provide limited information for these checks. A disconnect, interrupted prompt, settings change or restart can clear a pending action. UI retries and startup recovery have no tool session.
+Franki keeps one proposal in memory and uses it only once. Before running the action, Franki checks the session, permissions and tool definition and uses the stored arguments. Built-in tools also check the target for changes. For external MCP tools, Franki does not check whether the remote data changed while you were deciding.
+
+A disconnect, interrupted prompt, settings change or restart can clear a pending action. UI retries and startup recovery have no tool session.
 
 ## Stop access and investigate
 

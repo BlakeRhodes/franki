@@ -42,14 +42,7 @@ async def test_external_tools_need_local_grants_and_revocation_is_live(tmp_path)
     def save(permissions):
         settings.save_tool_policy({"server": "notes", "url": URL, "permissions": permissions})
 
-    for name in (
-        "activate_tools",
-        "activate_tool",
-        "execute_obsidian_command",
-        "execute_template",
-        "delete_vault_file",
-        "fetch",
-    ):
+    for name in ("activate_tools", "activate_tool", "fetch", "run_command"):
         with pytest.raises(ValueError):
             save({name: "allow"})
     save({"lookup": "allow", "delete_vault_file": "confirm"})
@@ -74,6 +67,20 @@ async def test_external_tools_need_local_grants_and_revocation_is_live(tmp_path)
     assert not settings.mcp_servers[0]["token"]
     with pytest.raises(ValueError):
         save({"lookup": "allow"})
+
+
+@pytest.mark.parametrize("server", ["obsidian", "notes"])
+def test_external_tool_grants_apply_equally_to_note_servers(tmp_path, server):
+    settings = Settings(tmp_path)
+    settings.save_mcp_servers([{"name": server, "url": URL}])
+    policy = ToolPolicy(tmp_path, settings.mcp_servers, settings)
+    tools = ["delete_vault_file", "execute_obsidian_command", "execute_template", "rename_tag"]
+    for choice in ("allow", "confirm", "deny"):
+        settings.save_tool_policy(
+            {"server": server, "url": URL, "permissions": dict.fromkeys(tools, choice)}
+        )
+        for tool in tools:
+            assert policy.classify(server, tool) == choice
 
 
 async def test_local_ui_catalog_and_master_switch(tmp_path, monkeypatch):
