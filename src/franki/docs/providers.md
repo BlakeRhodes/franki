@@ -1,6 +1,8 @@
 # Models and privacy
 
-Open **Franki configuration → Reasoning model & character**. Choose one provider. Whisper handles English transcription on the host and Piper turns the answer into speech. The selected model handles topic selection and answers.
+Open **Franki configuration → Model & character**. Choose one provider. Whisper handles English transcription on the host and Piper turns the answer into speech. The selected model handles topic selection and answers.
+
+Use the sidebar or the menu at the top on smaller screens to switch to **Provider privacy**. You can move between sections without losing edits. **Save settings** in either section saves the model, character and privacy choices together.
 
 ## OpenAI
 

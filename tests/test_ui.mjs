@@ -352,3 +352,42 @@ test('retry progress excludes playback from a previous attempt and orders a fail
   assert.deepEqual(Array.from(lines, e => e.logger), ['receiver','worker','tools','response']);
   assert.match(lines.at(-1).line, /Unable to answer/);
 });
+
+test('configuration navigation keeps both menus in sync and reveals invalid model fields', () => {
+  const menu = {
+    options: [],
+    add(option) { this.options.push(option); },
+    closest() { return {getBoundingClientRect: () => ({top:0})}; }
+  };
+  const ids = ['config-model', 'config-privacy', 'working-sounds'];
+  const buttons = ids.map(id => ({
+    textContent:id,
+    'aria-controls':id,
+    getAttribute(name) { return this[name]; },
+    setAttribute(name, value) { this[name] = value; },
+    removeAttribute(name) { delete this[name]; }
+  }));
+  const panels = Object.fromEntries(ids.map(id => [id, {id}]));
+  panels['config-model'].addEventListener = (name, handler) => { panels['config-model'][name] = handler; };
+  const form = {};
+  const fields = {...panels, 'config-section':menu, 'response-settings':form};
+  const page = vm.createContext({
+    document: {querySelector:() => ({}), querySelectorAll:() => buttons, getElementById:id => fields[id]},
+    Option: class { constructor(label, value) { this.value = value; } }
+  });
+  vm.runInContext(source.slice(0, source.indexOf('async function refresh')), page);
+  page.setupConfigNavigation();
+  assert.deepEqual(menu.options.map(option => option.value), ids);
+  buttons[2].onclick();
+  assert.equal(menu.value, 'working-sounds');
+  assert.equal(form.hidden, true);
+  menu.value = 'config-privacy';
+  menu.onchange();
+  assert.equal(form.hidden, false);
+  assert.equal(buttons[1]['aria-current'], 'true');
+  assert.equal(panels['config-model'].hidden, true);
+  panels['config-model'].invalid();
+  assert.equal(menu.value, 'config-model');
+  assert.equal(buttons[1]['aria-current'], undefined);
+  assert.deepEqual(ids.filter(id => !panels[id].hidden), ['config-model']);
+});

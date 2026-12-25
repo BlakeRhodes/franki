@@ -253,6 +253,34 @@ function filterEntries(entries, source, level, search, request = '') {
     (!query || entry.line.toLowerCase().includes(query)));
 }
 
+function setupConfigNavigation() {
+  const configMenu = field('config-section');
+  const configLinks = document.querySelectorAll('.config-links button');
+  function showConfigSection(id) {
+    configMenu.value = id;
+    for (const button of configLinks) {
+      const panel = field(button.getAttribute('aria-controls'));
+      panel.hidden = panel.id !== id;
+      if (panel.hidden) button.removeAttribute('aria-current');
+      else button.setAttribute('aria-current', 'true');
+    }
+    // Model and privacy share a single save action. Keep both drafts in place.
+    field('response-settings').hidden = field('config-model').hidden && field('config-privacy').hidden;
+    const layout = configMenu.closest('.config-layout');
+    if (layout.getBoundingClientRect().top < 0) layout.scrollIntoView();
+  }
+  for (const button of configLinks) {
+    const id = button.getAttribute('aria-controls');
+    configMenu.add(new Option(button.textContent, id));
+    button.onclick = () => showConfigSection(id);
+  }
+  configMenu.onchange = () => showConfigSection(configMenu.value);
+  field('config-model').addEventListener('invalid', () => {
+    // Reveal required fields before the browser focuses them on a privacy save.
+    if (field('config-model').hidden) showConfigSection('config-model');
+  }, true);
+}
+
 function selectTab(selected) {
   if (selected.id === 'tab-debug') {
     if (following) loadDebugLog(0);
@@ -662,11 +690,8 @@ document.querySelector('#settings').onsubmit = async event => {
 function showProvider() {
   const local = field('provider').value === 'ollama';
   field('ollama-fields').hidden = !local;
+  field('ollama-url').disabled = !local;
   field('openai-fields').hidden = local;
-  field('load-models').hidden = !local;
-  field('model-note').textContent = local
-    ? 'Choose an installed model with JSON-schema and tool-call support. Use Load installed models to refresh the dropdown from your Ollama server.'
-    : 'Choose Astra for complex reasoning, Sol for everyday agent tasks, Terra for fast responses, or Luna for efficient focused tasks.';
   field('privacy-note').textContent = local
     ? 'Ollama receives the transcript and permitted context. Ollama cloud models may send these off-device.'
     : 'OpenAI receives the transcript and permitted context. Audio transcription stays local. API use is billed separately from ChatGPT.';
@@ -762,7 +787,8 @@ field('response-settings').onsubmit = async event => {
     const response = await api('/response-settings', {
       method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({provider:field('provider').value, model:field('model').value,
-        ollama_url:field('ollama-url').value, api_key:field('api-key').value,
+        ollama_url:field('ollama-url').disabled ? undefined : field('ollama-url').value,
+        api_key:field('api-key').value,
         share_files:field('share-files').checked, share_commands:field('share-commands').checked,
         share_memory:field('share-memory').checked, clear_api_key:field('clear-api-key').checked, character_prompt:field('character-prompt').value})
     });
@@ -919,6 +945,8 @@ field('memory-search').onsubmit = event => {
   loadMemory();
 };
 field('memory-kind').onchange = () => loadMemory();
+
+setupConfigNavigation();
 
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 tabs.forEach((tab, index) => {

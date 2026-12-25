@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Franki · Host</title>
-  <link rel="stylesheet" href="/static/style.css?v=timeline1">
+  <link rel="stylesheet" href="/static/style.css?v=config1">
 </head>
 <body>
 <main>
@@ -94,150 +94,175 @@
   </section>
   <section id="panel-franki" class="tab-panel" role="tabpanel" aria-labelledby="tab-franki" hidden>
     <h2>Franki configuration</h2>
-    <p class="hint">Read about <a href="/docs/providers.md" target="_blank" rel="noopener noreferrer">provider privacy</a> and <a href="/docs/security.md" target="_blank" rel="noopener noreferrer">security and confirmations</a> before enabling tools.</p>
-    <h3>Reasoning model &amp; character</h3>
-    <form id="response-settings">
-      <label for="provider">Model provider</label>
-      <select id="provider"><option value="openai">OpenAI · cloud</option><option value="ollama">Ollama · local server</option></select>
-      <div id="ollama-fields" hidden>
-        <label for="ollama-url">Ollama server URL</label>
-        <input id="ollama-url" type="url" value="http://127.0.0.1:11434" maxlength="500">
-      </div>
-      <label for="model">Reasoning model</label>
-      <select id="model" required>
-        <option value="gpt-6.3-astra">GPT-6.3 Astra · complex reasoning</option>
-        <option value="gpt-6.2-sol">GPT-6.2 Sol · everyday agent tasks</option>
-        <option value="gpt-6.1-terra">GPT-6.1 Terra · fast responses</option>
-        <option value="gpt-6-luna">GPT-6 Luna · efficient focused tasks</option>
-      </select>
-      <button type="button" id="load-models" hidden>Load installed models</button>
-      <p id="model-note" class="hint">Choose Astra for complex reasoning, Sol for everyday agent tasks, Terra for fast responses, or Luna for efficient focused tasks.</p>
-      <div id="openai-fields">
-        <label for="api-key">OpenAI API key</label>
-        <input id="api-key" type="password" maxlength="1024" autocomplete="off" placeholder="Enter a key, or leave blank to keep the saved key">
-        <p id="key-status" class="hint"></p>
-        <label class="checkbox"><input id="clear-api-key" type="checkbox"> Remove saved API key</label>
-      </div>
-      <label for="character-prompt">Franki’s character prompt</label>
-      <textarea id="character-prompt" rows="8"></textarea>
-      <p class="hint">Controls how Franki speaks. The model handles the request and uses this prompt for tone and delivery.</p>
-      <p id="privacy-note" class="hint">OpenAI receives the transcript and permitted context. Audio transcription stays local. API use is billed separately from ChatGPT.</p>
-      <fieldset>
-        <legend>Provider privacy</legend>
-        <p class="hint">When generating an answer, Franki sends the current request and character prompt to the selected model. Spoken approvals and task controls are interpreted locally. Franki can share text from the bundled guides even when file sharing is off.</p>
-        <label class="checkbox"><input type="checkbox" id="share-files"> Share file contents and external tool results</label>
-        <label class="checkbox"><input type="checkbox" id="share-commands"> Share command output with the reply provider</label>
-        <label class="checkbox"><input type="checkbox" id="share-memory"> Share saved memories, topic titles and earlier conversation history</label>
-        <p class="hint">While memory sharing is on, Franki can use recent exchanges across topics, earlier turns from the selected topic and relevant archive excerpts. The history limit is about 300,000 tokens. Larger requests can increase model charges. See <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">how memory works</a>.</p>
-        <p class="hint">Disabling a category also hides older entries that may contain it. External tools require file sharing. Unless both file and command sharing are on, a shell call ends the task with a local reply. Saving these settings pauses background tasks and clears pending approvals.</p>
-      </fieldset>
-      <button type="submit" id="save-response" disabled>Save settings</button>
-      <p id="response-settings-status" role="status"></p>
-    </form>
-    <form id="working-sounds">
-      <fieldset id="sound-controls" disabled>
-        <legend>Working sounds</legend>
-        <label class="checkbox"><input type="checkbox" id="sound-enabled"> Let Franki grumble while she works</label>
-        <p class="hint">The delay starts when recording ends. Pressing the Echo button during a grumble starts a new recording and can interrupt the current request. Wait for red before speaking. <a href="/docs/tools.md" target="_blank" rel="noopener noreferrer">Background tasks</a> use spoken progress updates.</p>
-        <div class="periods">
-          <label>Volume · <output id="sound-percent" for="sound-volume">40%</output>
-            <input id="sound-volume" type="range" min="0" max="100" value="40"></label>
-          <label>Initial delay in seconds<input id="sound-delay" type="number" min="1" max="30" required value="3"></label>
-          <label>Frequency<select id="sound-frequency">
-            <option value="occasionally">Occasionally · 12–22 s</option>
-            <option value="normal" selected>Normal · 6–12 s</option>
-            <option value="often">Often · 4–7 s</option>
-          </select></label>
+    <div class="config-layout">
+      <nav class="config-nav" aria-label="Configuration sections">
+        <div class="config-links">
+          <button type="button" aria-controls="config-model" aria-current="true">Model &amp; character</button>
+          <button type="button" aria-controls="config-privacy">Provider privacy</button>
+          <button type="button" aria-controls="working-sounds">Working sounds</button>
+          <button type="button" aria-controls="retention">Storage and retention</button>
+          <button type="button" aria-controls="web-settings">Web research</button>
+          <button type="button" aria-controls="config-tools">Memory &amp; MCP tools</button>
         </div>
-        <button type="button" id="preview-sound">Preview on Echo</button>
-        <p class="hint" id="sound-status" role="status">Changes save automatically.</p>
-      </fieldset>
-    </form>
-    <details>
-      <summary>Storage and retention</summary>
-      <form id="retention">
-        <p class="hint">Enter days to keep each category. Zero keeps it indefinitely. At startup and hourly when idle, Franki permanently removes expired files, including older captures. This leaves long-term memory intact.</p>
-        <div class="periods">
-          <label>Input and reply audio<input id="keep-audio" type="number" min="0" max="3650" required></label>
-          <label>Transcripts<input id="keep-transcripts" type="number" min="0" max="3650" required></label>
-          <label>Replies and timings<input id="keep-responses" type="number" min="0" max="3650" required></label>
-          <label>Security events<input id="keep-audit" type="number" min="0" max="3650" required></label>
-        </div>
-        <label>Recording storage limit in MiB<input id="keep-storage_mib" type="number" min="64" max="65536" required></label>
-        <p class="hint">Franki reserves space for work in progress and stops accepting recordings near the limit. Lowering the limit alone never removes a recording.</p>
-        <button id="save-retention" type="submit" disabled>Save retention settings</button>
-        <p role="status" id="retention-status"></p>
-      </form>
-    </details>
-    <details>
-      <summary>Web research</summary>
-      <form id="web-settings">
-        <fieldset id="web-controls" disabled>
-          <legend>Access and privacy</legend>
-          <label class="checkbox"><input type="checkbox" id="web-enabled"> Enable web research</label>
-          <label class="checkbox"><input type="checkbox" id="web-share"> Share web results with the reply model</label>
-          <p class="hint">Both switches are required. Sources receive queries or page requests. Sharing also affects which saved conversations Franki can recall. <a href="/docs/web.md" target="_blank" rel="noopener noreferrer">Review web privacy and setup</a></p>
-          <label>Research mode<select id="web-mode">
-            <option value="first">Direct sources first</option>
-            <option value="direct">Direct sources only</option>
-            <option value="general">General search only</option>
-          </select></label>
-          <p class="hint" id="web-mode-note"></p>
-          <label>General search provider<select id="web-provider"></select></label>
-          <div class="periods">
-            <label>Maximum results<input type="number" id="web-limit" required min="1" max="10"></label>
-            <label>Search timeout (seconds)<input type="number" id="web-search_timeout" required min="1" max="30"></label>
-            <label>Reading timeout (seconds)<input type="number" id="web-read_timeout" required min="1" max="30"></label>
-            <label>Rendering timeout (seconds)<input type="number" id="web-browser_timeout" required min="1" max="60"></label>
+        <select id="config-section" aria-label="Configuration section"></select>
+      </nav>
+      <div class="config-content">
+        <form id="response-settings">
+          <div id="config-model">
+            <h3>Reasoning model &amp; character</h3>
+            <div class="model-fields">
+              <div>
+                <label for="provider">Model provider</label>
+                <select id="provider"><option value="openai">OpenAI · cloud</option><option value="ollama">Ollama · local server</option></select>
+              </div>
+              <div>
+                <label for="model">Reasoning model</label>
+                <select id="model" required>
+                  <option value="gpt-6.3-astra">GPT-6.3 Astra · complex reasoning</option>
+                  <option value="gpt-6.2-sol">GPT-6.2 Sol · everyday agent tasks</option>
+                  <option value="gpt-6.1-terra">GPT-6.1 Terra · fast responses</option>
+                  <option value="gpt-6-luna">GPT-6 Luna · efficient focused tasks</option>
+                </select>
+              </div>
+            </div>
+            <div id="ollama-fields" hidden>
+              <label for="ollama-url">Ollama server URL</label>
+              <input id="ollama-url" type="url" value="http://127.0.0.1:11434" maxlength="500">
+              <button type="button" id="load-models">Load installed models</button>
+              <p class="hint">Choose an installed model with JSON-schema and tool-call support. Use Load installed models to refresh the dropdown from your Ollama server.</p>
+            </div>
+            <div id="openai-fields">
+              <label for="api-key">OpenAI API key</label>
+              <input id="api-key" type="password" maxlength="1024" autocomplete="off" placeholder="Enter an API key">
+              <p id="key-status" class="hint"></p>
+              <label class="checkbox"><input id="clear-api-key" type="checkbox"> Remove saved API key</label>
+            </div>
+            <label for="character-prompt">Franki’s character prompt</label>
+            <textarea id="character-prompt" rows="6"></textarea>
+            <p class="hint">Use this prompt to set Franki’s tone and delivery.</p>
+            <p id="privacy-note" class="hint">OpenAI receives the transcript and permitted context. Audio transcription stays local. API use is billed separately from ChatGPT.</p>
           </div>
-          <h3>Sources and services</h3>
-          <p class="hint">Enable only resources you trust. Add your own services separately. Franki never installs or starts them. Tests contact the saved resource even when voice research is off.</p>
-          <div id="web-resources"></div>
-          <div class="web-add"><label>Resource type<select id="web-kind">
-            <optgroup label="Direct knowledge">
-              <option value="wikipedia">Wikipedia</option>
-              <option value="wikidata">Wikidata</option>
-              <option value="weather">US National Weather Service</option>
-              <option value="crossref">Crossref literature</option>
-              <option value="openalex">OpenAlex</option>
-              <option value="arxiv">arXiv</option>
-              <option value="feed">RSS or Atom feed</option>
-              <option value="docs">Documentation page</option>
-            </optgroup>
-            <optgroup label="General search">
-              <option value="searxng">SearXNG</option>
-              <option value="http">HTTP search</option>
-            </optgroup>
-            <optgroup label="Page services">
-              <option value="browserless">Browserless Chromium</option>
-              <option value="renderer">HTTP renderer</option>
-              <option value="extractor">HTTP extractor</option>
-            </optgroup>
-          </select></label><button type="button" id="web-add">Add resource</button></div>
-          <button type="submit">Save web settings</button>
-        </fieldset>
-        <p role="status" id="web-status"></p>
-      </form>
-    </details>
-    <details>
-      <summary>Long-term memory and MCP tools</summary>
-      <p class="hint">Franki’s local memory MCP is built in. Past conversations stay searchable, while each topic’s working context expires after 30 minutes of inactivity. Older details are retrieved only when needed.</p>
-      <h3>Computer access</h3>
-      <label class="checkbox"><input type="checkbox" id="computer-enabled" disabled> Enable computer tools</label>
-      <p id="computer-status" role="status" class="hint"></p>
-      <p class="hint">Franki runs commands with your Linux account’s permissions, including access to files, credentials and the network. Anyone using the paired Echo can request commands. Routine commands and new files can run immediately. Franki asks before recognized destructive changes. Scripts can make changes without a prompt. <a href="/docs/tools.md" target="_blank" rel="noopener noreferrer">How the shell works</a></p>
-      <p class="hint">Check Debug log → Confirmations. After the Echo finishes speaking, say “Yes” or “Go ahead” to approve, or “No” or “Cancel” to stop. If Franki asks again, the original 60-second countdown continues.</p>
-      <h3>Enabled external tools</h3>
-      <p id="inventory" class="hint"></p>
-      <h3>External servers</h3>
-      <form id="mcp-settings">
-        <p class="hint">Save the server, then review its tools. Remote servers with a bearer token require HTTPS. New tools start disabled. Only allow operations you trust to run without confirmation. Changing the server name or URL resets its permissions and saved token.</p>
-        <div id="mcp-servers"></div>
-        <button id="add-mcp" type="button">Add MCP server</button>
-        <button type="submit">Save MCP servers</button>
-        <p id="mcp-status" role="status"></p>
-      </form>
-    </details>
+          <fieldset id="config-privacy" hidden>
+            <legend>Provider privacy</legend>
+            <p class="hint">When generating an answer, Franki sends the current request and character prompt to the selected model. Spoken approvals and task controls are interpreted locally. Franki can share text from the bundled guides even when file sharing is off.</p>
+            <label class="checkbox"><input type="checkbox" id="share-files"> Share file contents and external tool results</label>
+            <label class="checkbox"><input type="checkbox" id="share-commands"> Share command output with the reply provider</label>
+            <label class="checkbox"><input type="checkbox" id="share-memory"> Share saved memories, topic titles and earlier conversation history</label>
+            <p class="hint">While memory sharing is on, Franki can use recent exchanges across topics, earlier turns from the selected topic and relevant archive excerpts. The history limit is about 300,000 tokens. Larger requests can increase model charges. See <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">how memory works</a>.</p>
+            <p class="hint">Disabling a category also hides older entries that may contain it. External tools require file sharing. Unless both file and command sharing are on, a shell call ends the task with a local reply.</p>
+          </fieldset>
+          <div class="config-save">
+            <button type="submit" id="save-response" disabled>Save settings</button>
+            <p class="hint">Saves model, character and privacy settings together. Pauses background tasks and clears pending approvals.</p>
+          </div>
+          <p id="response-settings-status" role="status"></p>
+        </form>
+        <form id="working-sounds" hidden>
+          <fieldset id="sound-controls" disabled>
+            <legend>Working sounds</legend>
+            <label class="checkbox"><input type="checkbox" id="sound-enabled"> Let Franki grumble while she works</label>
+            <p class="hint">The delay starts when recording ends. Pressing the Echo button during a grumble starts a new recording and can interrupt the current request. Wait for red before speaking. <a href="/docs/tools.md" target="_blank" rel="noopener noreferrer">Background tasks</a> use spoken progress updates.</p>
+            <div class="periods">
+              <label>Volume · <output id="sound-percent" for="sound-volume">40%</output>
+                <input id="sound-volume" type="range" min="0" max="100" value="40"></label>
+              <label>Initial delay in seconds<input id="sound-delay" type="number" min="1" max="30" required value="3"></label>
+              <label>Frequency<select id="sound-frequency">
+                <option value="occasionally">Occasionally · 12–22 s</option>
+                <option value="normal" selected>Normal · 6–12 s</option>
+                <option value="often">Often · 4–7 s</option>
+              </select></label>
+            </div>
+            <button type="button" id="preview-sound">Preview on Echo</button>
+            <p class="hint" id="sound-status" role="status">Changes save automatically.</p>
+          </fieldset>
+        </form>
+        <form id="retention" hidden>
+          <h3>Storage and retention</h3>
+          <p class="hint">Enter days to keep each category. Zero keeps it indefinitely. At startup and hourly when idle, Franki permanently removes expired files, including older captures. This leaves long-term memory intact.</p>
+          <div class="periods">
+            <label>Input and reply audio<input id="keep-audio" type="number" min="0" max="3650" required></label>
+            <label>Transcripts<input id="keep-transcripts" type="number" min="0" max="3650" required></label>
+            <label>Replies and timings<input id="keep-responses" type="number" min="0" max="3650" required></label>
+            <label>Security events<input id="keep-audit" type="number" min="0" max="3650" required></label>
+          </div>
+          <label>Recording storage limit in MiB<input id="keep-storage_mib" type="number" min="64" max="65536" required></label>
+          <p class="hint">Franki reserves space for work in progress and stops accepting recordings near the limit. Lowering the limit alone never removes a recording.</p>
+          <button id="save-retention" type="submit" disabled>Save retention settings</button>
+          <p role="status" id="retention-status"></p>
+        </form>
+        <form id="web-settings" hidden>
+          <h3>Web research</h3>
+          <fieldset id="web-controls" disabled>
+            <legend>Access and privacy</legend>
+            <label class="checkbox"><input type="checkbox" id="web-enabled"> Enable web research</label>
+            <label class="checkbox"><input type="checkbox" id="web-share"> Share web results with the reply model</label>
+            <p class="hint">Both switches are required. Sources receive queries or page requests. Sharing also affects which saved conversations Franki can recall. <a href="/docs/web.md" target="_blank" rel="noopener noreferrer">Review web privacy and setup</a></p>
+            <label>Research mode<select id="web-mode">
+              <option value="first">Direct sources first</option>
+              <option value="direct">Direct sources only</option>
+              <option value="general">General search only</option>
+            </select></label>
+            <p class="hint" id="web-mode-note"></p>
+            <label>General search provider<select id="web-provider"></select></label>
+            <details>
+              <summary>Result limit and timeouts</summary>
+              <div class="periods">
+                <label>Maximum results<input type="number" id="web-limit" required min="1" max="10"></label>
+                <label>Search timeout (seconds)<input type="number" id="web-search_timeout" required min="1" max="30"></label>
+                <label>Reading timeout (seconds)<input type="number" id="web-read_timeout" required min="1" max="30"></label>
+                <label>Rendering timeout (seconds)<input type="number" id="web-browser_timeout" required min="1" max="60"></label>
+              </div>
+            </details>
+            <h3>Sources and services</h3>
+            <p class="hint">Enable only resources you trust. Add your own services separately. Franki never installs or starts them. Tests contact the saved resource even when voice research is off.</p>
+            <div id="web-resources"></div>
+            <div class="web-add"><label>Resource type<select id="web-kind">
+              <optgroup label="Direct knowledge">
+                <option value="wikipedia">Wikipedia</option>
+                <option value="wikidata">Wikidata</option>
+                <option value="weather">US National Weather Service</option>
+                <option value="crossref">Crossref literature</option>
+                <option value="openalex">OpenAlex</option>
+                <option value="arxiv">arXiv</option>
+                <option value="feed">RSS or Atom feed</option>
+                <option value="docs">Documentation page</option>
+              </optgroup>
+              <optgroup label="General search">
+                <option value="searxng">SearXNG</option>
+                <option value="http">HTTP search</option>
+              </optgroup>
+              <optgroup label="Page services">
+                <option value="browserless">Browserless Chromium</option>
+                <option value="renderer">HTTP renderer</option>
+                <option value="extractor">HTTP extractor</option>
+              </optgroup>
+            </select></label><button type="button" id="web-add">Add resource</button></div>
+            <button type="submit">Save web settings</button>
+          </fieldset>
+          <p role="status" id="web-status"></p>
+        </form>
+        <div id="config-tools" hidden>
+          <h3>Long-term memory and MCP tools</h3>
+          <p class="hint">Read about <a href="/docs/providers.md" target="_blank" rel="noopener noreferrer">provider privacy</a> and <a href="/docs/security.md" target="_blank" rel="noopener noreferrer">security and confirmations</a> before enabling tools.</p>
+          <p class="hint">Franki’s local memory MCP is built in. Past conversations stay searchable, while each topic’s working context expires after 30 minutes of inactivity. Older details are retrieved only when needed.</p>
+          <h3>Computer access</h3>
+          <label class="checkbox"><input type="checkbox" id="computer-enabled" disabled> Enable computer tools</label>
+          <p id="computer-status" role="status" class="hint"></p>
+          <p class="hint">Franki runs commands with your Linux account’s permissions, including access to files, credentials and the network. Anyone using the paired Echo can request commands. Routine commands and new files can run immediately. Franki asks before recognized destructive changes. Scripts can make changes without a prompt. <a href="/docs/tools.md" target="_blank" rel="noopener noreferrer">How the shell works</a></p>
+          <p class="hint">Check Debug log → Confirmations. After the Echo finishes speaking, say “Yes” or “Go ahead” to approve, or “No” or “Cancel” to stop. If Franki asks again, the original 60-second countdown continues.</p>
+          <h3>Enabled external tools</h3>
+          <p id="inventory" class="hint"></p>
+          <h3>External servers</h3>
+          <form id="mcp-settings">
+            <p class="hint">Save the server, then review its tools. Remote servers with a bearer token require HTTPS. New tools start disabled. Only allow operations you trust to run without confirmation. Changing the server name or URL resets its permissions and saved token.</p>
+            <div id="mcp-servers"></div>
+            <button id="add-mcp" type="button">Add MCP server</button>
+            <button type="submit">Save MCP servers</button>
+            <p id="mcp-status" role="status"></p>
+          </form>
+        </div>
+      </div>
+    </div>
   </section>
   <section id="panel-echo" class="tab-panel" role="tabpanel" aria-labelledby="tab-echo" hidden>
     <h2>ATOM Echo setup</h2>
@@ -264,6 +289,6 @@
   </section>
   </div>
 </main>
-<script src="/static/app.js?v=timeline1"></script>
+<script src="/static/app.js?v=config1"></script>
 </body>
 </html>
