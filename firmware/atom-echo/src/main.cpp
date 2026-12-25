@@ -1,9 +1,10 @@
 // Original ATOM Echo (ESP32-PICO-D4), not EchoS3R or an Atomic Echo Base.
-// Hold the front button to stream PCM16LE from its microphone to the host.
+// Tap to speak until quiet, or hold the front button for manual release.
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <Adafruit_NeoPixel.h>
 #include <Preferences.h>
+#include "CaptureButton.h"
 #include "SecureEcho.h"
 #include <WiFi.h>
 #include <WiFiManager.h>
@@ -25,6 +26,9 @@ bool workingSound = false;
 uint32_t speechBytes = 0;
 uint32_t expectedSpeechBytes = 0;
 uint32_t lastSpeakerPacket = 0;
+CaptureButton captureButton;
+bool tapSupported = false;
+bool sentAudio = false;
 bool lastButton = false;
 uint32_t stateSince = 0;
 uint32_t lastEdge = 0;
@@ -140,15 +144,30 @@ void failSpeaker(const char *message) {
 
 void finishRecording() {
     stopMic();
-    if (socketClient.sendTXT("{\"type\":\"end\"}")) setState(State::Saving);
-    else setState(State::Offline);
+    // A double tap during the handshake can end before the first DMA frame.
+    const char *event = sentAudio ? "{\"type\":\"end\"}" : "{\"type\":\"cancel\"}";
+    if (socketClient.sendTXT(event)) {
+        setState(sentAudio ? State::Saving : State::Idle);
+    } else {
+        socketClient.disconnect();
+        setState(State::Offline);
+    }
+}
+
+void listenUntilQuiet() {
+    if (!socketClient.sendTXT("{\"type\":\"tap\"}")) {
+        stopMic();
+        socketClient.disconnect();
+        setState(State::Offline);
+    }
 }
 
 void onSocket(WStype_t type, uint8_t *payload, size_t length) {
     if (type == WStype_CONNECTED) {
         Serial.println("Connected to Franki over verified WSS (TLS 1.3).");
         setState(State::Idle);
-        socketClient.sendTXT("{\"type\":\"hello\",\"protocol\":2,\"playback\":true,\"working_sounds\":true}");
+        socketClient.sendTXT("{\"type\":\"hello\",\"protocol\":2,\"playback\":true,"
+                             "\"working_sounds\":true,\"tap_to_talk\":true}");
     } else if (type == WStype_DISCONNECTED) {
         Serial.println("Franki disconnected; retrying. Check server address, port, pairing key, and firewall.");
         stopMic();
@@ -217,12 +236,17 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
             speechId = "";
             setState(State::Idle);
         } else if (kind == "ready" && state == State::Waiting) {
-            if (digitalRead(BUTTON_PIN) == LOW && startMic()) {
+            sentAudio = false;
+            tapSupported = event["tap_to_talk"] | false;
+            if (captureButton.recordingAllowed(tapSupported) && startMic()) {
                 setState(State::Recording);
+                if (captureButton.tapped()) listenUntilQuiet();
             } else {
-                socketClient.sendTXT("{\"type\":\"cancel\"}");
-                setState(State::Idle);
+                finishRecording();
             }
+        } else if (kind == "finish" && state == State::Recording && captureButton.tapped()) {
+            // A manual stop or the hard deadline may already have ended the stream.
+            finishRecording();
         } else if (kind == "captured" && state == State::Saving) {
             Serial.println("Recording received by the host.");
             setState(State::Idle);
@@ -359,10 +383,15 @@ void loop() {
         }
         if (pressed && state == State::Idle) {
             if (socketClient.sendTXT("{\"type\":\"start\",\"sample_rate\":16000}")) {
+                captureButton.begin(lastEdge);
                 setState(State::Waiting);
             }
-        } else if (!pressed && state == State::Recording) {
-            finishRecording();
+        } else if (state == State::Waiting || state == State::Recording) {
+            captureButton.edge(pressed, lastEdge);
+            if (state == State::Recording) {
+                if (!captureButton.recordingAllowed(tapSupported)) finishRecording();
+                else if (captureButton.tapped()) listenUntilQuiet();
+            }
         }
     }
     if (state == State::Recording) {
@@ -373,8 +402,9 @@ void loop() {
             stopMic();
             socketClient.disconnect();
             setState(State::Offline);
-        } else if (millis() - stateSince >= MAX_RECORD_MS) {
-            finishRecording();
+        } else {
+            sentAudio |= count > 0;
+            if (millis() - stateSince >= MAX_RECORD_MS) finishRecording();
         }
     } else if ((state == State::Waiting || state == State::Saving) && millis() - stateSince > 10000) {
         // Do not resend a possibly completed recording after an ambiguous timeout.

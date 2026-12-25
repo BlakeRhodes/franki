@@ -263,3 +263,11 @@ test('agent milestones, plan counts and grumbles use the same chronological log'
   assert.equal(context.filterEntries(entries, 'all', 'DEBUG', 'muttering').length, 1);
   assert.equal(context.filterEntries(entries, 'all', 'INFO', 'muttering').length, 0);
 });
+
+test('button instructions match the connected firmware', () => {
+  assert.equal(context.buttonHint({connected:false}), '');
+  assert.match(context.buttonHint({connected:true}), /^Hold the front button/);
+  const tap = context.buttonHint({connected:true, tap_to_talk:true});
+  assert.match(tap, /Tap and release/);
+  assert.match(tap, /tap again to send/);
+});

@@ -10,7 +10,7 @@ This works without computer tools, file sharing or a separate MCP service. The s
 
 ## Working sounds and grumbles
 
-Franki plays a short, wordless grumble if a live reply takes about three seconds. She varies the clips and leaves a gap of six to twelve seconds between them. **Hold the front button during a grumble to interrupt it and start a recording.** Wait for red before speaking. A new recording takes priority over the previous foreground reply. Any changes already made remain in place.
+Franki plays a short, wordless grumble if a live reply takes about three seconds. She varies the clips and leaves a gap of six to twelve seconds between them. **Tap the front button during a grumble to interrupt it and start a recording.** Wait for red before speaking. A new recording takes priority over the previous foreground reply. Any changes already made remain in place.
 
 Under **Franki configuration → Working sounds**, change the volume, delay or frequency, switch grumbling off or select **Preview on Echo** while the device is idle. The default volume is 40%. The sounds are stored locally. They stop for speech, a confirmation, a new recording or a switch to background work. They never count as a reply or enter the transcript. The Echo needs [firmware that supports interruptible playback](firmware.md).
 

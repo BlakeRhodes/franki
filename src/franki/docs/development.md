@@ -22,6 +22,10 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 
 Use relative Markdown links between guides. Register each new guide in `GUIDES` and link it from the index. Keep guides under 16 KiB each and use level-two headings to separate searchable sections. The local reader renders the Markdown with raw HTML disabled. Guides are available before sign-in and may be sent to the reply provider. Keep credentials, private examples and machine-specific output out of these files.
 
+## Tap-to-talk capture
+
+Protocol 2 devices advertise `tap_to_talk` in `hello`. The receiver acknowledges it in `ready`. The Echo sends `tap` for a short release, including one that happened while waiting for `ready`. Only tapped recordings use `listening.py`. It runs faster-whisper’s local Silero speech detector on a rolling four-second window, measuring quiet in audio samples. A `finish` message asks the Echo to stop. The receiver accepts frames already in flight and saves the recording only after the normal `end` message. A second press or the 29-second device deadline can end capture independently. A C++ compiler lets pytest exercise the firmware’s button logic on the host.
+
 ## Memory and tool flow
 
 SQLite remains the source of truth for [memory](memory.md). The router sees two short exchanges from the active topic. Franki merges the last 30 minutes of eligible exchanges with older pairs from the selected topic. LangChain Core estimates the rolling token count and trims complete pairs to fit smaller provider windows. A `BaseRetriever` runs full-text searches on a separate read-only connection through `ainvoke`. SQLite FTS5 ranks keyword and phrase matches. Automatic retrieval excludes the current recording, incomplete turns and IDs already in history. Up to four `Document` excerpts accompany the current user request as untrusted data. This requires no embedding service, additional model request or second archive.

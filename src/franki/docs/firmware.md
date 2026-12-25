@@ -71,10 +71,18 @@ Check the connection again and test a spoken question. The same USB procedure ca
 
 ---
 
+## Tap to talk or hold to talk
+
+**Tap and release the front button once.** Wait for red and speak. The microphone stays on while the light is red. Franki sends the recording for transcription after about 2½ seconds of quiet following speech. Tap again while red to finish immediately. If there is no speech, the Echo stops after about six seconds. All recordings have a 29-second limit.
+
+For longer pauses, **hold the button while you speak** and release to send. Holding for at least 0.8 seconds selects this mode. You can use either gesture for a question or a [spoken confirmation](security.md). Only the words you say can approve an action.
+
+Franki detects speech locally on the Linux host. Background voices can delay automatic stopping. The microphone only starts after a button press and the receiver’s ready signal. Both the receiver and firmware must support tap to talk. Check **ATOM Echo setup** for the controls supported by your connected device. If either side is older, use hold-to-talk until you upgrade.
+
 ## Interrupting a working sound
 
-With current firmware the Echo advertises `working_sounds` when it connects. A button press during one of these short clips stops playback and starts a new push-to-talk capture on the same press. Regular answers and confirmation prompts still play to the end. Older protocol 2 devices can play ordinary replies but remain silent during processing until you update the firmware.
+With current firmware the Echo advertises `working_sounds` when it connects. Tapping during one of these short clips stops playback and starts a new recording on the same press. Regular answers and confirmation prompts still play to the end. Older protocol 2 devices can play ordinary replies but remain silent during processing until you update the firmware.
 
-Check the feature under **Franki configuration → Working sounds**. Choose **Preview on Echo**, hold the button during the sound and wait for red. Speak a short question and release. Look for one new recording and its transcript in the debug log.
+Check the feature under **Franki configuration → Working sounds**. Choose **Preview on Echo**, tap the button during the sound and wait for red. Ask a short question and pause. Look for one new recording and its transcript in the debug log.
 
 Next → [Pair and connect](network.md)

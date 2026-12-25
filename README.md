@@ -1,6 +1,6 @@
 # Franki
 
-Franki turns an original M5Stack ATOM Echo into a push-to-talk assistant. Hold the button to record and release to send. A Linux host transcribes English speech with Whisper, gets a reply from OpenAI or Ollama and reads it back using Piper. Franki can also remember things, work with local files and use MCP tools.
+Franki turns an original M5Stack ATOM Echo into a voice assistant. Tap and release the front button, wait for the red light and speak. Pause for about 2½ seconds or tap again to send. Hold-to-talk also works. A Linux host transcribes English speech with Whisper, gets a reply from OpenAI or Ollama and reads it back using Piper. Franki can also remember things, work with local files and use MCP tools.
 
 **[Start here](src/franki/docs/index.md)** for a new installation. If the receiver is running, open [Franki](http://127.0.0.1:8766/) or the [local documentation](http://127.0.0.1:8766/docs/) on the host.
 
@@ -17,7 +17,7 @@ Franki turns an original M5Stack ATOM Echo into a push-to-talk assistant. Hold t
 
 ## While Franki works
 
-Short, wordless grumbles start after about three seconds. Hold the button during a grumble to speak. Adjust **Working sounds** in Franki configuration. For longer requests, say “Do that in the background” or let Franki switch automatically. Ask “What are you working on?” for progress. [See task controls and examples](src/franki/docs/tools.md).
+Short, wordless grumbles start after about three seconds. Tap during a grumble to interrupt it and speak. Adjust **Working sounds** in Franki configuration. For longer requests, say “Do that in the background” or let Franki switch automatically. Ask “What are you working on?” for progress. [See task controls and examples](src/franki/docs/tools.md).
 
 ## Reference
 

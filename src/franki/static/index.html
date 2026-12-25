@@ -133,7 +133,7 @@
       <fieldset id="sound-controls" disabled>
         <legend>Working sounds</legend>
         <label class="checkbox"><input type="checkbox" id="sound-enabled"> Let Franki grumble while she works</label>
-        <p class="hint">Short, wordless sounds let you know Franki is thinking. Hold the Echo button to interrupt a grumble and speak. Longer tasks use spoken progress updates in the background.</p>
+        <p class="hint">Short, wordless sounds let you know Franki is thinking. Press the Echo button to interrupt a grumble and speak. Longer tasks use spoken progress updates in the background.</p>
         <div class="periods">
           <label>Volume · <output id="sound-percent" for="sound-volume">40%</output>
             <input id="sound-volume" type="range" min="0" max="100" value="40"></label>
@@ -188,6 +188,7 @@
     <h2>ATOM Echo setup</h2>
     <p id="echo-transport" role="status">Checking Echo transport…</p>
     <p id="echo-ca" class="hint"></p>
+    <p id="echo-button" class="hint"></p>
     <p>Read the <a href="/docs/firmware.md" target="_blank" rel="noopener noreferrer">firmware guide</a> and <a href="/docs/network.md" target="_blank" rel="noopener noreferrer">pairing and firewall instructions</a>. Flash the Echo with this host’s public CA before connecting. The audio receiver requires TLS 1.3 firmware.</p>
     <h3>Pairing key</h3>
     <form id="settings">
@@ -208,6 +209,6 @@
   </section>
   </div>
 </main>
-<script src="/static/app.js?v=agent2"></script>
+<script src="/static/app.js?v=tap1"></script>
 </body>
 </html>

@@ -24,6 +24,7 @@ from franki.admin import Administration
 from franki.confirmation import VoiceConfirmations
 from franki.conversation import Conversations
 from franki.jobs import TaskManager
+from franki.listening import RATE, TapEndpoint
 from franki.mcp_tools import HTTPMCPConnection, discover
 from franki.memory import TOPIC_TIMEOUT, MemoryStore
 from franki.policy import BLOCKED, RESTRICTED, external_decision
@@ -33,7 +34,6 @@ from franki.speech import EchoSpeaker, SpeechWorker
 from franki.timing import TurnTiming, current
 from franki.transcription import TranscriptionWorker
 
-RATE = 16_000
 MAX_SECONDS = 30
 MAX_BYTES = RATE * 2 * MAX_SECONDS
 ROOT = Path(__file__).parent
@@ -124,6 +124,7 @@ class Receiver:
         self.recordings = directory / "recordings"
         self.recordings.mkdir(exist_ok=True, mode=0o700)
         self.connected = False
+        self.tap_to_talk = False
         self.tls_info = None
         self.tls_version = None
         self.last_recording: str | None = None
@@ -219,6 +220,7 @@ class Receiver:
                 "authentication", "echo", session=session, decision="allow", status="connected"
             )
             pcm: bytearray | None = None
+            endpoint = None
             started = 0.0
             async for message in ws:
                 # Rotating the key also revokes an existing device connection.
@@ -232,6 +234,10 @@ class Receiver:
                             raise TypeError("Expected a JSON object")
                         action = event.get("type")
                         if self.speaker.receive(event):
+                            if action == "hello":
+                                self.tap_to_talk = (
+                                    event.get("protocol") == 2 and event.get("tap_to_talk") is True
+                                )
                             continue
                         if action == "start" and pcm is None:
                             if self.speaker.playing and not self.speaker.working:
@@ -262,12 +268,23 @@ class Receiver:
                                 )
                                 continue
                             pcm = bytearray()
+                            endpoint = None
                             if self.jobs:
                                 self.jobs.new_capture()
                             self.confirmations.begin(ws)
                             self.speaker.begin_capture()
                             started = asyncio.get_running_loop().time()
-                            await ws.send_json({"type": "ready"})
+                            ready = {"type": "ready"}
+                            if self.tap_to_talk:
+                                ready["tap_to_talk"] = True
+                            await ws.send_json(ready)
+                        elif (
+                            action == "tap"
+                            and self.tap_to_talk
+                            and pcm is not None
+                            and endpoint is None
+                        ):
+                            endpoint = TapEndpoint()
                         elif action == "end" and pcm is not None:
                             end_received = perf_counter()
                             if reason := self.capacity():
@@ -291,6 +308,18 @@ class Receiver:
                             timing = TurnTiming(destination, "capture_end_received", end_received)
                             timing.device_session = session
                             timing.data["metadata"]["recording_seconds"] = len(pcm) / (RATE * 2)
+                            if endpoint:
+                                if endpoint.failed:
+                                    timing.event(
+                                        "receiver",
+                                        "Tap to talk · automatic stop unavailable",
+                                        "WARN",
+                                    )
+                                else:
+                                    timing.event(
+                                        "receiver",
+                                        "Tap to talk · " + (endpoint.reason or "Stopped on Echo"),
+                                    )
                             # Unique names and exclusive creation never replace a recording.
                             with destination.open("xb") as stream:
                                 os.chmod(destination, 0o600)
@@ -342,11 +371,16 @@ class Receiver:
                         await ws.close(code=1008, message=b"Invalid audio or recording too long")
                         break
                     pcm.extend(message.data)
+                    if endpoint and await endpoint.should_finish(pcm):
+                        # The Echo closes its microphone and sends the normal end event.
+                        # Keep accepting any frames already in transit until then.
+                        await ws.send_json({"type": "finish"})
                 elif message.type == WSMsgType.ERROR:
                     break
         finally:
             # An interrupted capture is discarded, never saved as a complete recording.
             self.connected = False
+            self.tap_to_talk = False
             self.tls_version = None
             self.connection = None
             self.reset_work()
@@ -415,6 +449,7 @@ class Receiver:
             return web.json_response(
                 {
                     "connected": self.connected,
+                    "tap_to_talk": self.tap_to_talk,
                     "confirmation": self.confirmations.public(),
                     "last_recording": self.last_recording,
                     "transcription": (

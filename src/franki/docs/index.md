@@ -1,6 +1,6 @@
 # Get started with Franki
 
-Hold the ATOM Echo’s button, ask a question and release. The Echo streams audio to your Linux computer. Franki transcribes it locally, sends text to your chosen reply model and speaks the answer through the Echo.
+Tap and release the ATOM Echo’s front button. When the light turns red, ask a question. Pause for about 2½ seconds or tap again to send. For longer pauses, hold the button while speaking and release to send. The Echo streams audio to your Linux computer. Franki transcribes it locally, sends text to your chosen reply model and speaks the answer through the Echo.
 
 > **Before you pair**, read [what the Echo can access](security.md). Anyone who can use it can issue requests. The encrypted receiver needs [firmware built with this installation’s CA](firmware.md).
 

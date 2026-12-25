@@ -493,6 +493,13 @@ async function loadDebugLog(offset, manual = false) {
   }
 }
 
+function buttonHint(data) {
+  if (!data.connected) return '';
+  return data.tap_to_talk
+    ? 'Tap and release the front button. Speak when the light turns red. Pause for about 2½ seconds or tap again to send. You can also hold the button and release to send.'
+    : 'Hold the front button while speaking and release to send. Update the Echo firmware to enable tap to talk.';
+}
+
 async function refresh() {
   try {
     const data = await readJson(await api('/settings'));
@@ -503,12 +510,14 @@ async function refresh() {
     if (!data.confirmation) clearLiveProposal();
     status.classList.toggle('connected', data.connected);
     status.textContent = data.connected ? 'ATOM Echo connected' : 'Waiting for ATOM Echo';
+    field('echo-button').textContent = buttonHint(data);
     if (!field('panel-debug').hidden || !savedRetention) await loadDebugLog(historyOffset);
     else if (!field('panel-echo').hidden) renderSecurity(await readJson(await api('/security')));
   } catch (error) {
     clearLiveProposal();
     status.classList.remove('connected');
     status.textContent = 'Receiver unavailable';
+    field('echo-button').textContent = '';
     field('debug-log-status').textContent = error.message;
   }
 }

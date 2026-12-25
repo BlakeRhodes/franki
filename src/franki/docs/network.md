@@ -61,7 +61,7 @@ Without this file both addresses default to loopback. A complete pair of `--list
 
 ## 5. Make a test recording
 
-Wait for **ATOM Echo connected** and a green LED. Hold the front button until red, say “What is two plus two?” and release. The Echo stops at 29 seconds. In **Debug log**, look for `franki.receiver` and a completed `franki.stt` transcript with the same bracketed ID.
+Wait for **ATOM Echo connected** and a green LED. Tap and release the front button. Wait for red, say “What is two plus two?” and pause for about 2½ seconds. Tap again to send sooner. You can also [hold to talk](firmware.md) and release to send. The Echo stops at 29 seconds. In **Debug log**, look for `franki.receiver` and a completed `franki.stt` transcript with the same bracketed ID.
 
 | LED | State |
 | --- | --- |
@@ -69,7 +69,7 @@ Wait for **ATOM Echo connected** and a green LED. Hold the front button until re
 | Green | Ready |
 | Blue | Waiting for the server to start or acknowledge a recording |
 | Red | Capturing speech |
-| Cyan | Playing a reply or a working sound with the microphone off. Hold the button to interrupt a grumble. |
+| Cyan | Playing a reply or a working sound with the microphone off. Tap the button to interrupt a grumble. |
 
 With no model configured, `not_configured` is expected. If the log is empty or the LED stays amber, see [troubleshooting](troubleshooting.md).
 
