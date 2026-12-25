@@ -210,3 +210,29 @@ test('memory navigation reads neighboring IDs and discards a late reply on close
   await back;
   assert.equal(body.children.length, 0);
 });
+
+test('context lines show the route, rolling history, exact local references and retrieval failures', () => {
+  const start = '2026-12-25T12:22:31Z';
+  const record = {
+    recording:'atom-abcdef12.wav', captured_at:start,
+    response:{status:'completed',topic:{title:'Editing a table'},text:'Ready.'},
+    timing:{started_at:start,milestones:{context_ready:1,response_ready:2},
+      metadata:{history_turns:4,context:{
+        route:'new',recent:3,topic:1,actions:2,tokens:9000,budget:300000,trimmed:true,
+        recordings:['c3d4','a1b2'],memories:['f00b4a'],recall_error:false,
+      }}},
+  };
+  const lines = () => context.filterEntries(context.logEntries([record], []), 'context','DEBUG','');
+  assert.equal(lines().length, 4);
+  assert.equal(lines()[1].time, Date.parse(start)+1000);
+  assert.match(lines()[1].line,/franki\.context.+new topic · 3 recent · 1 older in topic · 2 completed tools · 1 memory match · ≈9,000 \/ 300,000 history tokens · oldest exchanges omitted/);
+  assert.match(lines()[2].line,/c3d4 a1b2/);
+  assert.match(lines()[3].line,/f00b4a/);
+  record.timing.metadata.context.recall_error = true;
+  assert.match(lines().at(-1).line,/WARN.*Archive search unavailable/);
+  record.timing.metadata.context = {route:'disabled'};
+  assert.equal(lines().length,2);
+  assert.match(lines()[1].line,/Memory sharing off/);
+  delete record.timing.metadata.context;
+  assert.equal(lines().length,1);
+});

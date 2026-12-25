@@ -522,3 +522,212 @@ async def test_retry_updates_archive_once_without_reopening_topic_or_getting_too
         assert not store.search("")["matches"]
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("reply", ["cancel", "Yes. Confirmed."])
+async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
+    tmp_path, monkeypatch, reply
+):
+    """Reproduce the alphabet-table exchange through the real provider and MCP adapters."""
+    from test_responses import config_body
+
+    from franki.confirmation import VoiceConfirmations
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    data = tmp_path / ".data"
+    settings = Settings(data)
+    settings.save_response(config_body())
+    target = tmp_path / "Frankie.md"
+    original = "| A | 1 |\n| B | 2 |"
+    updated = original.replace("A", "🌭").replace("B", "🌭")
+    requests = []
+    routes = []
+    create = "Create a Markdown table of alphabet letters in my home directory."
+    edit = "Now replace the letters with hot dog emojis."
+
+    def handle(req):
+        body = json.loads(req.content)
+        if "text" in body:
+            routes.append(json.loads(body["input"]))
+            title = "Home directory" if len(routes) == 1 else "Hot dog emojis"
+            output = [final_message(json.dumps({"topic_id": None, "title": title}))]
+        else:
+            messages = body["input"]
+            requests.append(messages)
+
+            def call(function, **arguments):
+                return [
+                    {
+                        "type": "function_call",
+                        "id": "fc_test",
+                        "call_id": f"call_{len(requests)}",
+                        "name": "computer__" + function,
+                        "arguments": json.dumps(arguments),
+                        "status": "completed",
+                    }
+                ]
+
+            match len(requests):
+                case 1:
+                    output = call("write_file", path="Frankie.md", content=original)
+                case 2:
+                    assert json.loads(messages[-1]["output"])["ok"]
+                    output = [final_message("I created the alphabet table.")]
+                case 3:
+                    assert messages[0] == {"role": "user", "content": create}
+                    assert messages[-1] == {"role": "user", "content": edit}
+                    summary = messages[1]["content"]
+                    assert "I created the alphabet table." in summary
+                    assert "computer__write_file" in summary and "created" in summary
+                    assert original not in summary and "expected_content" not in summary
+                    activity = json.loads(summary.split("historical data): ")[1])
+                    output = call("read_file", path=activity[0]["path"])
+                case 4:
+                    file = json.loads(messages[-1]["output"])["result"]
+                    output = call(
+                        "write_file",
+                        path=file["path"],
+                        expected_content=file["content"],
+                        content=updated,
+                    )
+                case _:
+                    pytest.fail("Unexpected model request")
+        return httpx.Response(200, json=response_output(output))
+
+    mock_openai(monkeypatch, handle)
+    store = MemoryStore(data / "memory.sqlite3")
+    worker = ResponseWorker(data, settings, conversations=Conversations(store))
+    voice = worker.confirmations = VoiceConfirmations(settings)
+    device = object()
+
+    async def record(text, name):
+        voice.begin(device)
+        timing = TurnTiming(tmp_path / name, "capture_end_received")
+        voice.captured(timing)
+        voice.transcribed(timing, {"status": "completed", "text": text})
+        token = current.set(timing)
+        try:
+            result = {}
+            answer = await worker.answer(text, settings.response, timing.recording, result)
+            return timing, result, answer
+        finally:
+            current.reset(token)
+
+    try:
+        _, first, _ = await record(create, "atom-aaaa0000.wav")
+        assert target.read_text() == original
+        # Check that context still works after a process reopens SQLite.
+        store.close()
+        store = MemoryStore(data / "memory.sqlite3")
+        worker.conversations = Conversations(store)
+        timing, second, _ = await record(edit, "atom-bbbb0000.wav")
+        assert first["topic"]["id"] != second["topic"]["id"]
+        assert routes[1]["active_topic_id"] == first["topic"]["id"]
+        assert str(target) in routes[1]["recent_exchanges"][1]["content"]
+        assert second["confirmation"] == "requested"
+        assert target.read_text() == original
+        assert voice.action.tool == "write_file" and voice.action.server == "computer"
+        assert json.loads(voice.action.arguments)["path"] == str(target)
+        diagnostic = timing.data["metadata"]["context"]
+        assert diagnostic["recordings"] == ["aaaa0000"]
+        assert diagnostic["recent"] == diagnostic["actions"] == 1
+        assert diagnostic["memories"] == []
+        assert str(target) not in str(diagnostic) + str(first) + str(second)
+        assert str(target) not in str(settings.audit.recent())
+        voice.playback(timing, voice.action.prompt, True)
+        await record(reply, "atom-cccc0000.wav")
+        approved = reply != "cancel"
+        assert target.read_text() == (updated if approved else original)
+        restored = store.history(None, None, mask=3, rolling=True)
+        history = str(restored.messages)
+        assert ("replaced" in history) == approved
+        assert "computer__read_file" in history
+        assert "expected_content" not in history and "🌭" not in history
+        assert not store.history(None, None, mask=0, rolling=True).messages
+        assert len(requests) == 4 and len(routes) == 2
+    finally:
+        voice.reset()
+        store.close()
+
+
+@pytest.mark.parametrize("provider", ["openai", "ollama"])
+async def test_automatic_recall_reaches_only_current_user_input_and_respects_revocation(
+    tmp_path, monkeypatch, provider
+):
+    from test_responses import config_body
+
+    from franki import responses
+
+    settings = Settings(tmp_path)
+    settings.save_tool_policy({"computer_enabled": False})
+    settings.save_response(
+        config_body(provider=provider, model="local" if provider == "ollama" else "gpt-6-luna")
+    )
+    store = MemoryStore(tmp_path / "memory.sqlite3")
+    saved = store.remember("Plants", "Juniper grows on the balcony.")
+    topic = store.select_topic(None, "Herbs")
+    store.archive_turn(topic, "atom-0123abcd.wav", "Basil", "Use the sunny shelf.")
+    calls = []
+    if provider == "openai":
+
+        def receive(req):
+            body = json.loads(req.content)
+            calls.append((body["instructions"], body["input"]))
+            return httpx.Response(200, json=response_output([final_message("Done.")]))
+
+        mock_openai(monkeypatch, receive)
+    else:
+
+        def post(url, json, **kwargs):
+            messages = json["messages"]
+            calls.append((messages[0]["content"], messages[1:]))
+            response = MagicMock()
+            response.__aenter__.return_value.status = 200
+            response.__aenter__.return_value.json = AsyncMock(
+                return_value={"done": True, "message": {"role": "assistant", "content": "Done."}}
+            )
+            return response
+
+        session = MagicMock()
+        client = session.return_value.__aenter__.return_value
+        client.post = post
+        client.get = MagicMock()
+        client.get.return_value.__aenter__.return_value.status = 200
+        client.get.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value={
+                "models": [
+                    {"name": "other", "context_length": 2048},
+                    {"name": "local:latest", "context_length": 16384},
+                ]
+            }
+        )
+        monkeypatch.setattr(responses, "ClientSession", session)
+
+    agent = ResponseClient()
+    agent.choose_topic = AsyncMock(return_value={"topic_id": None, "title": "Plants"})
+    worker = ResponseWorker(tmp_path, settings, agent, conversations=Conversations(store))
+    text = "Where is Juniper?"
+    turn = TurnTiming(tmp_path / "atom-abcd1234.wav", "capture_end_received")
+    token = current.set(turn)
+    try:
+        await worker.answer(text, settings.response, turn.recording, {})
+        instructions, messages = calls[0]
+        assert "balcony" not in instructions and "balcony" in messages[-1]["content"]
+        assert messages[-1]["role"] == "user" and messages[-1]["content"].endswith(text)
+        assert messages[1]["content"] == "Use the sunny shelf."
+        assert "balcony" not in str(turn.data)
+        selected = turn.data["metadata"]["context"]
+        assert selected["recordings"] == ["0123abcd"] and selected["memories"] == [saved["id"][:8]]
+        if provider == "ollama":
+            assert 0 < selected["budget"] < 16384
+            client.get.assert_called_once_with(
+                "http://127.0.0.1:11434/api/ps", allow_redirects=False
+            )
+        settings.save_response(config_body(provider=provider, share_memory=False))
+        await worker.answer(text, settings.response, tmp_path / "new.wav", {})
+        assert calls[1][1] == [{"role": "user", "content": text}]
+        assert turn.data["metadata"]["context"]["route"] == "disabled"
+        agent.choose_topic.assert_awaited_once()
+    finally:
+        current.reset(token)
+        store.close()

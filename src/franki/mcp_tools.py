@@ -74,6 +74,25 @@ def tool_alias(server: str, tool: str) -> str:
     return alias
 
 
+def completed_activity(server, tool, arguments, result):
+    """Only carry successful tool names and verified host file targets across turns."""
+    entry = {"tool": tool_alias(server, tool)}
+    if server != "computer":
+        return entry
+    if tool in {"read_file", "write_file", "move_file", "trash_file"}:
+        # Authorization normalized these paths. Never copy arbitrary arguments,
+        # expected_content, text, shell commands or external server responses.
+        entry["path"] = arguments["path"]
+        if tool == "write_file":
+            entry["effect"] = "replaced" if "expected_content" in arguments else "created"
+        elif tool == "move_file":
+            entry["destination"] = arguments["destination"]
+    elif tool == "run_command" and isinstance(result, dict) and result.get("created"):
+        entry["working_directory"] = arguments["working_directory"]
+        entry["created"] = result["created"][:8]
+    return entry
+
+
 async def discover(session):
     cursor = None
     seen = set()
@@ -109,6 +128,8 @@ class Toolbox:
         self.routes: dict = {}
         self.errors: list[str] = []
         self.trace: list[dict] = []
+        # Separate from trace, which is written to the recording and displayed in the log.
+        self.activity: list[dict] = []
 
     async def add(self, name: str, session):
         tools = {}
@@ -338,6 +359,9 @@ class Toolbox:
             )
         log(authorization, "completed" if ok else "failed")
         self.trace.append({**trace, "ok": ok})
+        privacy = self.policy.privacy
+        if ok and (privacy is None or (privacy.share_memory and privacy.share_files)):
+            self.activity.append(completed_activity(server, original, arguments, payload))
         return encoded
 
 

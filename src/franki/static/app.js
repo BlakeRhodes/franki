@@ -121,8 +121,33 @@ function logEntries(records, events, pending = null, notices = []) {
       const level = stt.status === 'error' ? 'ERROR' : stt.status === 'no_speech' ? 'WARN' : 'INFO';
       log(transcribed, level, 'stt', [stt.status, stt.text, stt.error].filter(Boolean).join('  '));
     }
-    if (reply?.topic?.title) log(answered, 'INFO', 'topic', reply.topic.title);
-    if (reply?.topic_routing_error) log(answered, 'WARN', 'topic', 'Routing failed, started fresh context');
+    const ready = at('context_ready', answered);
+    if (reply?.topic?.title) log(ready, 'INFO', 'topic', reply.topic.title);
+    const selection = meta.context;
+    if (reply?.topic_routing_error) log(ready, 'WARN', 'topic', selection ?
+      'Routing failed. Kept eligible recent exchanges.' : 'Routing failed, started fresh context');
+    if (selection) {
+      if (selection.route === 'disabled') {
+        log(ready, 'INFO', 'context', 'Memory sharing off · no prior context sent');
+      } else {
+        const count = n => n.toLocaleString('en-US');
+        const route = {existing:'continued topic', new:'new topic', fallback:'routing fallback'}[selection.route];
+        const parts = [
+          route, selection.recent + ' recent', selection.topic + ' older in topic',
+          selection.actions + (selection.actions === 1 ? ' completed tool' : ' completed tools'),
+          selection.memories.length + (selection.memories.length === 1 ? ' memory match' : ' memory matches'),
+          '≈' + count(selection.tokens) + ' / ' + count(selection.budget) + ' history tokens',
+        ];
+        if (selection.trimmed) parts.push('oldest exchanges omitted');
+        log(ready, 'INFO', 'context', parts.join(' · '));
+        if (selection.recordings.length) log(ready, 'DEBUG', 'context',
+          'Latest included recording IDs, newest first  ' + selection.recordings.join(' '));
+        if (selection.memories.length) log(ready, 'DEBUG', 'context',
+          'Retrieved memory IDs  ' + selection.memories.join(' '));
+        if (selection.recall_error) log(ready, 'WARN', 'context',
+          'Archive search unavailable. Used conversation history only.');
+      }
+    }
     for (const tool of reply?.tools_used || []) {
       const level = tool.decision === 'deny' ? 'WARN' : tool.ok || tool.decision === 'confirm' ? 'INFO' : 'ERROR';
       log(answered, level, 'tools', tool.server + '.' + tool.tool + '  ' + toolOutcome(tool));
@@ -176,7 +201,8 @@ function logEntries(records, events, pending = null, notices = []) {
 function filterEntries(entries, source, level, search) {
   const query = search.trim().toLowerCase();
   return entries.filter(entry =>
-    (source === 'all' || entry.source === source || (source === 'confirmation' && entry.logger === 'confirm')) &&
+    (source === 'all' || entry.source === source || (source === 'confirmation' && entry.logger === 'confirm') ||
+      (source === 'context' && ['topic', 'context'].includes(entry.logger))) &&
     levels.indexOf(entry.level) >= levels.indexOf(level) &&
     (!query || entry.line.toLowerCase().includes(query)));
 }
@@ -346,7 +372,7 @@ function memoryEntry(match) {
   const when = stamp => new Date(stamp * 1000).toLocaleString();
   summary.append(
     memoryLine('span', match.topic, 'memory-title'),
-    memoryLine('span', kind + ' · ' + when(match.created_at), 'memory-meta'),
+    memoryLine('span', kind + ' · ' + when(match.created_at) + (match.id ? ' · ' + match.id.slice(0,8) : ''), 'memory-meta'),
     memoryLine('span', match.excerpt, 'memory-excerpt')
   );
   const body = document.createElement('div');

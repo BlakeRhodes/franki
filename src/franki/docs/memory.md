@@ -1,6 +1,6 @@
 # Topics, memory and forgetting
 
-Franki keeps short-term topic context and a searchable local archive. **A topic expiring does not delete its recordings or archive.**
+When [memory sharing](providers.md) is on, Franki uses recent conversation, the selected topic and relevant entries from a local archive. **A topic expiring does not delete its recordings or archive.**
 
 ## Try a memory
 
@@ -8,9 +8,17 @@ Franki keeps short-term topic context and a searchable local archive. **A topic 
 2. Ask “What tea do I prefer?” Check the response and the `franki.tools` lines in **Debug log**.
 3. Return after 30 minutes without discussing that topic and ask again. Franki can search for the preference even after conversational context expires.
 
-Each topic has its own 30-minute inactivity timer that survives restarts. The model can choose from the 24 most recently active eligible topics using their titles and the current topic ID. If routing fails, Franki starts fresh and logs a warning.
+## How Franki follows a conversation
 
-Franki automatically includes up to 24 complete question-and-answer pairs from the selected topic, starting with the most recent and fitting them into about 3,000 tokens. Longer exchanges leave room for fewer pairs. Older turns remain searchable. Try “What did we discuss yesterday about the garden?” and then “What did I ask right after that?”
+Try “Create a file called alphabet.md with letters A through Z in a table.” Then say “Now replace the letters with hot dog emojis.” Franki can use the path recorded by the file tool even if the second request gets a new topic. She should read the file again and ask for [approval](security.md) before replacing it.
+
+- **Recent exchanges** include complete questions and answers from the last 30 minutes across topics, in order. The most recent exchanges take priority. A new topic or a failed routing request still keeps this history.
+- **Topics** add earlier turns from the selected conversation. The router gets up to 24 active topic titles, the active ID and a short preview of the last two exchanges in that topic. Each topic expires after 30 minutes of inactivity. The timers survive restarts.
+- **Related memories** come from a local keyword search. Franki can include up to four matching excerpts from saved notes or earlier conversations, skipping exchanges already in history. She can also search and read specific memories using tools. Try “What did we discuss yesterday about the garden?”
+
+The history budget is about **300,000 tokens**. Franki adds each exchange once and drops whole pairs starting with the oldest when space runs out. Smaller models may have less room. Longer inputs can increase latency and provider charges.
+
+Open **Debug log → Context** to see the topic, recent and older exchange counts, completed tool count, memory matches and estimated history tokens. **DEBUG+** shows the latest included recording IDs and matching memory IDs. You can match these against the recording log and the Memory tab. Automatic history and retrieval are disabled when memory sharing is off.
 
 ## Browse the archive on this computer
 
@@ -23,7 +31,9 @@ The tab is read-only. It searches the full local archive, including entries hidd
 
 ## What is stored
 
-Franki archives transcripts and final answers in `.local/memory.sqlite3` and imports eligible older recordings on startup. Each exchange has one entry per recording. A successful retry updates the saved reply and keeps its original creation date. Provider reasoning and intermediate tool continuations are excluded.
+Franki archives transcripts and final answers in `.local/memory.sqlite3` and imports eligible older recordings on startup. Each exchange has one entry per recording. A successful retry updates the saved reply and keeps its original creation date.
+
+With file and memory sharing on, each new exchange can also store the names of completed tools and paths used by built-in file tools. Successful commands can record the working directory and up to eight created paths when command sharing is on. These details travel with eligible conversation history and are removed when you forget the exchange. Franki excludes raw tool arguments and results, shell commands, file contents and provider reasoning from these summaries. The transcript or spoken answer itself may still include private information.
 
 Transcripts recorded without a configured reply provider are searchable as soon as processing finishes. These and older recordings imported without a known topic have no neighboring turns.
 

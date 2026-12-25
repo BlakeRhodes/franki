@@ -8,7 +8,7 @@ Open **Franki configuration → Reasoning model & character**. Choose one provid
 2. Select **OpenAI** and a model your API project can access. The dropdown is a list built into Franki. Its default is `gpt-6.3-astra`. Selecting a name does not confirm account access.
 3. Enter the key in **OpenAI API key**. On later saves, leaving this blank preserves it. To clear it, select **Remove saved API key** and save.
 
-Franki uses the Responses API. Topic selection and answering can make separate requests, with additional requests for tools. Review the privacy choices below before the first question.
+Franki uses the Responses API. Topic selection and answering can make separate requests, with additional requests for tools. The [history budget](memory.md) is a ceiling. Only the selected exchanges and matching excerpts go into the answer request. Long inputs can cost more. Check your model’s [context window and pricing](https://developers.openai.com/api/docs/models/gpt-6-luna) before extended sessions.
 
 ## Ollama
 
@@ -21,6 +21,8 @@ ollama ls
 
 Select **Ollama**, enter the server base URL (normally `http://127.0.0.1:11434`), select **Load installed models** and choose the installed model. Franki does not install models for you. Local Ollama needs no OpenAI key.
 
+Franki checks the [loaded model’s context length](https://docs.ollama.com/api/ps) when adding history or memory matches. When available, this lets Franki reserve room for the current request, instructions, tools and answer. If the server omits its allocation, Franki uses the normal history ceiling and the server may truncate a long request. Check [Ollama context length](https://docs.ollama.com/context-length) if earlier exchanges disappear.
+
 For local inference use a locally installed model on the host. A remote server or [cloud model](https://docs.ollama.com/quickstart) can send data off this computer. Use a trusted HTTPS endpoint for a remote service. Enter the final base URL without credentials, query parameters or `/api/chat`. Franki does not follow redirects.
 
 ## Decide what the provider may receive
@@ -31,7 +33,7 @@ For local inference use a locally installed model on the host. A remote server o
 | --- | --- |
 | Share file contents and external tool results | Pauses external MCP tools. File reads and command results go directly to local speech. |
 | Share command output with the reply provider | Keeps command results out of the model request, later history and retrieval. Command output can reach the model only when both file and command sharing are enabled. |
-| Share saved memories, topic titles and earlier conversation history | Starts fresh context and disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
+| Share saved memories, topic titles and earlier conversation history | Omits the router preview, earlier exchanges, past tool summaries and automatic archive matches. Disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
 
 Franki can send text from the [bundled guides](tools.md) to the model even when all three options are off.
 

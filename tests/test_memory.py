@@ -7,7 +7,7 @@ from langchain_core.messages.utils import count_tokens_approximately
 
 from franki.conversation import Conversations
 from franki.memory import MAX_TOPICS, TOPIC_TIMEOUT, MemoryStore
-from franki.retrieval import HISTORY_TOKENS, HISTORY_TURNS
+from franki.retrieval import HISTORY_TOKENS
 from franki.settings import ResponseSettings
 
 
@@ -133,7 +133,7 @@ class Router:
         return {"topic_id": self.selected, "title": text}
 
 
-async def test_routing_loads_only_selected_topic_and_keeps_followup_pairs(memory):
+async def test_rolling_history_keeps_followup_pairs_across_topic_switches(memory):
     store, _ = memory
     conversations = Conversations(store)
     router = Router()
@@ -142,6 +142,7 @@ async def test_routing_loads_only_selected_topic_and_keeps_followup_pairs(memory
     assert office.history == []
     conversations.complete(office, "a.wav", "Office cables", "The cable is in the drawer.")
     tea = await conversations.prepare(router, "Tea preference", config, "b.wav")
+    assert [m["content"] for m in tea.history] == ["Office cables", "The cable is in the drawer."]
     conversations.complete(tea, "b.wav", "Tea preference", "You prefer green tea.")
     router.selected = office.topic["id"]
     followup = await conversations.prepare(router, "Where was the cable?", config, "c.wav")
@@ -149,8 +150,11 @@ async def test_routing_loads_only_selected_topic_and_keeps_followup_pairs(memory
     assert [m["content"] for m in followup.history] == [
         "Office cables",
         "The cable is in the drawer.",
+        "Tea preference",
+        "You prefer green tea.",
     ]
-    assert "green tea" not in json.dumps(followup.history)
+    assert router.calls[-1][2]["recent"] == followup.history[-2:]
+    assert not followup.memories
     assert all(set(t) == {"id", "title", "last_active"} for t in router.calls[-1][1])
 
 
@@ -261,13 +265,15 @@ def test_forget_rejects_empty_id_without_changing_entries(memory, memory_id):
 def test_history_is_bounded_by_pairs_and_tokens_and_archive_keeps_every_turn(memory):
     store, _ = memory
     topic = store.select_topic(None, "Long chat")
-    for i in range(HISTORY_TURNS + 3):
-        store.archive_turn(topic, f"{i}.wav", f"Question {i}", f"Answer {i}")
+    assert HISTORY_TOKENS == 300_000
+    for i in range(70):
+        store.archive_turn(topic, f"{i}.wav", f"Question {i}", f"Answer {i} " + "x" * 512)
     store.archive_turn(topic, "failed.wav", "Unanswered transcript", "")
     history = store.context(topic["id"])
-    assert len(history) == 2 * HISTORY_TURNS
-    assert history[0] == {"role": "user", "content": "Question 3"}
-    assert history[-1]["content"] == f"Answer {HISTORY_TURNS + 2}"
+    assert len(history) == 140
+    assert history[0] == {"role": "user", "content": "Question 0"}
+    assert history[-1]["content"].startswith("Answer 69")
+    assert count_tokens_approximately(history) > 3000
     store.archive_turn(topic, "huge.wav", "Large", "a" * (HISTORY_TOKENS * 5))
     store.archive_turn(topic, "new.wav", "Latest", "Here")
     assert store.context(topic["id"]) == [
@@ -282,7 +288,7 @@ def test_history_is_bounded_by_pairs_and_tokens_and_archive_keeps_every_turn(mem
     assert history[0]["content"] == "Long"
     assert count_tokens_approximately(history) <= HISTORY_TOKENS
     archive = store.search("", limit=100)["matches"]
-    assert len(archive) == HISTORY_TURNS + 8
+    assert len(archive) == 75
     assert "Question 0" in archive[-1]["excerpt"]
     assert store.search("unanswered")["matches"]
 
@@ -420,3 +426,144 @@ def test_old_database_gets_indexed_in_place_and_forgotten_topic_stays_gone(tmp_p
         assert restored.search("")["matches"] == []
     finally:
         restored.close()
+
+
+async def test_topic_expansion_rolling_history_and_search_do_not_duplicate_turns(memory):
+    store, clock = memory
+    garden = store.select_topic(None, "Garden")
+    store.archive_turn(garden, "first.wav", "Which orchid?", "Cattleya.")
+    clock.now += TOPIC_TIMEOUT - 5
+    store.touch_topic(garden["id"])
+    project = store.select_topic(None, "Workshop")
+    store.archive_turn(project, "second.wav", "Get the orchid pots", "Ready.")
+    store.archive_turn(project, "empty.wav", "Missing orchid reply", "")
+    clock.now += 5
+    router = Router()
+    router.selected = garden["id"]
+    context = await Conversations(store).prepare(
+        router, "Which orchid?", ResponseSettings(), "next.wav"
+    )
+    assert [m["content"] for m in context.history] == [
+        "Which orchid?",
+        "Cattleya.",
+        "Get the orchid pots",
+        "Ready.",
+    ]
+    assert not context.memories
+    assert context.diagnostics()["recent"] == 1
+    assert context.diagnostics()["topic"] == 1
+    assert context.diagnostics()["recordings"] == ["second", "first"]
+
+
+async def test_router_failure_does_not_clear_recent_complete_turns(memory):
+    store, clock = memory
+    topic = store.select_topic(None, "Files")
+    store.archive_turn(topic, "one.wav", "Create a table", "I made a file.")
+    clock.now += 17
+    router = Router()
+    router.selected = "not-a-valid-id"
+    context = await Conversations(store).prepare(
+        router, "Now replace the letters", ResponseSettings(), "two.wav"
+    )
+    assert context.routing_error
+    assert context.history[-1]["content"] == "I made a file."
+    assert context.diagnostics()["route"] == "fallback"
+
+
+async def test_automatic_recall_filters_before_ranking_and_never_archives_the_prompt(memory):
+    store, clock = memory
+    config = ResponseSettings(share_files=False, share_commands=False)
+    store.sharing_mask = 0
+    note = store.remember("Plants", "Juniper belongs outside.")
+    old = store.select_topic(None, "Garden")
+    store.archive_turn(old, "garden.wav", "Juniper", "Water weekly.", exposure=0)
+    clock.now += TOPIC_TIMEOUT
+    restricted = store.select_topic(None, "Restricted")
+    for i in range(8):
+        store.archive_turn(restricted, f"hidden{i}.wav", "Juniper", "Never include.", exposure=1)
+    router = Router()
+    conversations = Conversations(store)
+    text = "What about Juniper?"
+    selected = await conversations.prepare(router, text, config, "next.wav")
+    assert not selected.history
+    assert len(selected.memories) == 2
+    assert note["id"] in {entry["id"] for entry in selected.memories}
+    assert "Never include" not in selected.prompt(text)
+    assert "Water weekly" in selected.prompt(text)
+    assert "outside" in selected.prompt(text)
+    assert selected.prompt(text).endswith(text)
+    assert router.calls[-1][2] is None
+    assert "Restricted" not in str(router.calls)
+    assert "outside" not in str(selected.diagnostics())
+    conversations.complete(selected, "next.wav", text, "Okay.")
+    latest = store.search("", kind="conversation")["matches"][0]
+    assert store.read(latest["id"])["content"] == "User: What about Juniper?\nFranki: Okay."
+    assert store.forget(note["id"])["deleted"]
+    after = await conversations.prepare(router, text, config, "more.wav")
+    assert "outside" not in after.prompt(text)
+    assert "Never include" not in str(after.history)
+    assert (
+        await conversations.prepare(router, "Okay, can you do it?", config, "ok.wav")
+    ).memories == []
+
+
+async def test_recall_failure_keeps_recent_context_and_reports_diagnostic(memory, monkeypatch):
+    store, _ = memory
+    topic = store.select_topic(None, "Files")
+    store.archive_turn(topic, "first.wav", "Document", "Created.")
+
+    async def fail(*args, **kwargs):
+        raise sqlite3.OperationalError("private details")
+
+    monkeypatch.setattr(store, "recall", fail)
+    context = await Conversations(store).prepare(
+        Router(), "Read the document", ResponseSettings(), "next.wav"
+    )
+    assert len(context.history) == 2
+    assert context.diagnostics()["recall_error"]
+    assert "private details" not in str(context.diagnostics())
+
+
+def test_smaller_provider_window_keeps_recent_complete_pairs_and_matching_metadata(memory):
+    store, _ = memory
+    topic = store.select_topic(None, "Files")
+    for i in range(3):
+        store.archive_turn(
+            topic, f"file{i}.wav", f"Read file {i}", "A" * 80, activity=[{"tool": "read"}]
+        )
+    history = store.history(topic["id"], None, mask=3, rolling=True)
+    target = count_tokens_approximately(history.messages[-2:])
+    history.fit(target)
+    assert len(history.messages) == 2 and history.messages[0]["content"] == "Read file 2"
+    assert history.tokens == target
+    assert history.trimmed and history.recent == 1
+    assert history.recordings == ["file2.wav"] and history.actions == [1]
+    history.fit(0)
+    assert not history.messages and not history.recordings and history.tokens == 0
+
+
+async def test_generic_file_reference_does_not_pull_in_other_old_documents(memory):
+    store, clock = memory
+    old = store.select_topic(None, "Files")
+    store.archive_turn(old, "old.wav", "Create a file", "I created a file named old.txt.")
+    clock.now += TOPIC_TIMEOUT
+    latest = store.select_topic(None, "Documents")
+    store.archive_turn(latest, "new.wav", "Make a table", "I made Frankie.md.")
+    context = await Conversations(store).prepare(
+        Router(), "In the file you just created.", ResponseSettings(), "followup.wav"
+    )
+    assert not context.memories and "old.txt" not in str(context.history)
+    assert "Frankie.md" in str(context.history)
+
+
+def test_history_reaches_requested_budget_without_an_exchange_cap(memory):
+    store, _ = memory
+    topic = store.select_topic(None, "Project")
+    for i in range(130):
+        store.archive_turn(topic, f"file{i}.wav", f"Question {i}", "a" * 10_000)
+    history = store.history(topic["id"], None, mask=3, rolling=True)
+    assert history.trimmed and 296_000 < history.tokens <= HISTORY_TOKENS
+    assert history.tokens == count_tokens_approximately(history.messages)
+    assert history.messages[-2]["content"] == "Question 129"
+    assert history.messages[0]["role"] == "user"
+    assert len(history.ids) == history.recent > 100

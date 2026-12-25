@@ -1,7 +1,9 @@
-"""Topic-scoped working context and a searchable local conversation archive."""
+"""Rolling conversation history, topic context and a searchable local archive."""
 
+import json
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
@@ -9,10 +11,12 @@ from langsmith import tracing_context
 
 from franki.retention import remove_sources, source_state
 from franki.retrieval import (
-    HISTORY_TURNS,
     QUERY_CHARS,
+    RECALL_LIMIT,
     ArchiveRetriever,
+    History,
     day_bounds,
+    recall_query,
     recent_history,
 )
 
@@ -82,12 +86,14 @@ class MemoryStore:
         """)
 
         with self.connection:
-            if "exposure" not in {
-                row[1] for row in self.connection.execute("PRAGMA table_info(entries)")
-            }:
+            columns = {row[1] for row in self.connection.execute("PRAGMA table_info(entries)")}
+            if "exposure" not in columns:
                 self.connection.execute(
                     "ALTER TABLE entries ADD COLUMN exposure INTEGER NOT NULL DEFAULT 3"
                 )
+            if "activity" not in columns:
+                # Keep tool metadata out of the FTS index, reply text and audit logs.
+                self.connection.execute("ALTER TABLE entries ADD COLUMN activity TEXT")
             if first_index:
                 # External-content FTS triggers only index future writes.
                 self.connection.execute(
@@ -150,26 +156,57 @@ class MemoryStore:
         return {"id": topic_id, "title": title, "last_active": now}
 
     def context(self, topic_id: str, exclude_recording: str | None = None, *, mask=3) -> list[dict]:
-        # Only an unexpired topic can produce live context. Archive entries do
-        # not become context unless the model explicitly retrieves them by MCP.
+        return self.history(topic_id, exclude_recording, mask=mask).messages
+
+    def history(self, topic_id, recording, *, mask, rolling=False, limit=-1) -> History:
+        # Disjoint date ranges let SQLite stream from the date and topic indexes
+        # without sorting, duplicating exchanges or scanning the entire archive.
         rows = self.connection.execute(
             """
-            SELECT e.user_text,e.assistant_text FROM entries e JOIN topics t ON e.topic_id=t.id
-            WHERE t.id=? AND t.last_active > ? AND e.kind='conversation'
-              AND e.user_text != '' AND e.assistant_text != ''
-              AND (? IS NULL OR e.recording != ?) AND (e.exposure & ~?)=0
-            ORDER BY e.created_at DESC,e.rowid DESC LIMIT ?
+            WITH eligible AS NOT MATERIALIZED (
+                SELECT e.rowid AS seq,e.created_at,e.topic_id,e.id,e.recording,
+                       e.user_text,e.assistant_text,e.activity,e.created_at > :cutoff AS recent
+                FROM entries e JOIN topics t ON e.topic_id=t.id
+                WHERE t.last_active > :cutoff AND t.id != :archive AND e.kind='conversation'
+                  AND e.user_text != '' AND e.assistant_text != ''
+                  AND e.recording IS NOT :current AND (e.exposure & ~:mask)=0
+            )
+            SELECT * FROM eligible WHERE :rolling AND created_at > :cutoff
+            UNION ALL
+            SELECT * FROM eligible WHERE topic_id=:topic AND (NOT :rolling OR created_at <= :cutoff)
+            ORDER BY created_at DESC,seq DESC LIMIT :limit
         """,
-            (
-                topic_id,
-                self.clock() - TOPIC_TIMEOUT,
-                exclude_recording,
-                exclude_recording,
-                mask,
-                HISTORY_TURNS,
-            ),
-        ).fetchall()
-        return recent_history(rows)
+            {
+                "topic": topic_id,
+                "current": recording,
+                "mask": mask,
+                "rolling": rolling,
+                "archive": ARCHIVE_TOPIC,
+                "cutoff": self.clock() - TOPIC_TIMEOUT,
+                "limit": limit,
+            },
+        )
+        with closing(rows):
+            return recent_history(rows, share_files=bool(mask & 1))
+
+    async def recall(self, text, recording, *, mask, history_ids):
+        """Look up a few related excerpts without changing the local browser's permissions."""
+        query = recall_query(text)
+        if not query:
+            return []
+        retriever = ArchiveRetriever(
+            database=self.path,
+            mask=mask,
+            exclude_recording=recording,
+            history_ids=history_ids,
+            kind=None,
+            bounds=None,
+            limit=RECALL_LIMIT,
+            offset=0,
+        )
+        with tracing_context(enabled=False, parent=False):
+            docs = await retriever.ainvoke(query)
+        return retriever.page(docs, self.clock())["matches"]
 
     def touch_topic(self, topic_id: str):
         now = self.clock()
@@ -188,6 +225,7 @@ class MemoryStore:
         created_at: float | None = None,
         *,
         exposure=3,
+        activity=None,
     ):
         now = self.clock()
         content = f"User: {user_text}"
@@ -197,13 +235,14 @@ class MemoryStore:
             self.connection.execute(
                 """
                 INSERT INTO entries
-                (id,kind,topic,content,created_at,updated_at,topic_id,recording,user_text,assistant_text,exposure)
-                SELECT ?,'conversation',?,?,?,?,?,?,?,?,?
+                (id,kind,topic,content,created_at,updated_at,topic_id,recording,user_text,assistant_text,exposure,activity)
+                SELECT ?,'conversation',?,?,?,?,?,?,?,?,?,?
                 WHERE NOT EXISTS (SELECT 1 FROM forgotten_recordings WHERE recording=?)
                 ON CONFLICT(recording) DO UPDATE SET
                     topic=excluded.topic, content=excluded.content, updated_at=excluded.updated_at,
                     topic_id=excluded.topic_id, user_text=excluded.user_text,
-                    assistant_text=excluded.assistant_text, exposure=entries.exposure | excluded.exposure
+                    assistant_text=excluded.assistant_text, exposure=entries.exposure | excluded.exposure,
+                    activity=coalesce(excluded.activity,entries.activity)
                 WHERE excluded.assistant_text != ''
             """,
                 (
@@ -217,6 +256,7 @@ class MemoryStore:
                     user_text,
                     assistant_text,
                     exposure,
+                    json.dumps(activity, ensure_ascii=False) if activity else None,
                     recording,
                 ),
             )
@@ -250,8 +290,6 @@ class MemoryStore:
 
     def import_recordings(self, directory: Path):
         """Archive old recordings without pretending their topics were classified."""
-        import json
-
         legacy = self._archive_topic()
         for path in sorted(directory.glob("*.wav")):
             if self.connection.execute(

@@ -241,7 +241,7 @@ class VoiceConfirmations:
         self.audit(self.action, "requested", "awaiting_playback")
         raise PromptRequired
 
-    async def execute(self, registry, timing, text, result):
+    async def execute(self, registry, timing, text, result, *, activity=None):
         # Claim the sole action synchronously. No provider participates in approval.
         action = self.action
         approved = (
@@ -289,6 +289,8 @@ class VoiceConfirmations:
                     return CHANGED
                 dispatched = True
                 output = json.loads(await box.execute_confirmed(action))
+                if activity is not None:
+                    activity.extend(box.activity)
                 return outcome(action, output)
         except Exception:  # noqa: BLE001 - never retry ambiguous completion
             return "I couldn't verify completion. Check the result before trying again."

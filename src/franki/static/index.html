@@ -37,6 +37,7 @@
         <select id="log-source" aria-label="Log source">
           <option value="all">All sources</option>
           <option value="recording">Recordings</option>
+          <option value="context">Context</option>
           <option value="confirmation">Confirmations</option>
           <option value="security">Security</option>
         </select>
@@ -121,6 +122,7 @@
         <label class="checkbox"><input type="checkbox" id="share-files"> Share file contents and external tool results</label>
         <label class="checkbox"><input type="checkbox" id="share-commands"> Share command output with the reply provider</label>
         <label class="checkbox"><input type="checkbox" id="share-memory"> Share saved memories, topic titles and earlier conversation history</label>
+        <p class="hint">While memory sharing is on, Franki can use recent exchanges across topics, earlier turns from the selected topic and relevant archive excerpts. The history limit is about 300,000 tokens. Larger requests can increase model charges. See <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">how memory works</a>.</p>
         <p class="hint">Disabling a category also hides older entries that may contain it. File sharing is required for external tools. Command output reaches the provider only if both file and command sharing are on. Franki can speak private results locally.</p>
       </fieldset>
       <button type="submit" id="save-response" disabled>Save settings</button>
@@ -185,6 +187,6 @@
   </section>
   </div>
 </main>
-<script src="/static/app.js?v=events2"></script>
+<script src="/static/app.js?v=context1"></script>
 </body>
 </html>

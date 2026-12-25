@@ -1,8 +1,10 @@
 """LangChain history and retrieval over Franki's existing SQLite archive."""
 
+import json
 import re
 import sqlite3
 from contextlib import closing
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -13,11 +15,35 @@ from langchain_core.messages import (
     convert_to_openai_messages,
     trim_messages,
 )
+from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.retrievers import BaseRetriever
 
-HISTORY_TURNS = 24
-HISTORY_TOKENS = 3000
+HISTORY_TOKENS = 300_000
 QUERY_CHARS = 512
+RECALL_LIMIT = 4
+
+# Conversational filler can otherwise pull in unrelated personal conversations
+# just because the user said "yes" or "can you do that again?".
+_FILLER_WORDS = """
+    a about again all am an and any are as ask at back be been but by can could did do does
+    doing done for from get give go had has have he her here hey him his how i if in into is
+    it its just know last let like make me more my now of ok okay on one or our please put
+    recall remember said say see she should so some something tell than that the their them
+    then there these they this those to too up us was we were what when where which who why
+    will with would yes you your franki frankie
+    file files document documents create created creating edit edited read open opened
+    save saved write wrote replace change update
+"""
+_FILLER = frozenset(_FILLER_WORDS.split())
+
+
+def recall_query(text: str) -> str:
+    terms = dict.fromkeys(
+        word
+        for word in re.findall(r"\w+(?:\.\w+)*", text.casefold())
+        if len(word) > 2 and word not in _FILLER
+    )
+    return " ".join(list(terms)[:12])[:QUERY_CHARS]
 
 
 def day_bounds(day: str | None, now: float) -> tuple[float, float] | None:
@@ -37,22 +63,63 @@ def day_bounds(day: str | None, now: float) -> tuple[float, float] | None:
         raise ValueError("Date out of range.") from error
 
 
-def recent_history(rows: list[sqlite3.Row]) -> list[dict]:
-    """Convert newest-first complete turns to a chronological, bounded model history."""
-    messages = [
-        message
-        for row in reversed(rows)
-        for message in (HumanMessage(row["user_text"]), AIMessage(row["assistant_text"]))
-    ]
-    trimmed = trim_messages(
-        messages,
-        strategy="last",
-        max_tokens=HISTORY_TOKENS,
-        token_counter="approximate",
-        start_on="human",
-        allow_partial=False,
+@dataclass
+class History:
+    messages: list[dict] = field(default_factory=list)
+    ids: list[str] = field(default_factory=list)
+    recordings: list[str] = field(default_factory=list)
+    recent: int = 0
+    actions: list[int] = field(default_factory=list)
+    tokens: int = 0
+    budget: int = HISTORY_TOKENS
+    trimmed: bool = False
+
+    def fit(self, available: int):
+        """A smaller provider window can only remove the oldest complete pairs."""
+        self.budget = max(0, min(self.budget, available))
+        if self.tokens <= self.budget:
+            return
+        keep = trim_messages(
+            self.messages,
+            strategy="last",
+            token_counter="approximate",
+            max_tokens=self.budget,
+            start_on="human",
+            allow_partial=False,
+        )
+        self.messages = convert_to_openai_messages(keep)
+        self.tokens = count_tokens_approximately(keep)
+        self.trimmed = True
+        n = len(keep) // 2
+        # Metadata is newest first, while messages are chronological.
+        self.recent = min(self.recent, n)
+        del self.recordings[n:], self.actions[n:], self.ids[n:]
+
+
+def recent_history(rows, *, share_files: bool) -> History:
+    """Stream newest first. Stop at the budget without loading an entire topic."""
+    history = History()
+    pairs = []
+    for row in rows:
+        answer = row["assistant_text"]
+        activity = row["activity"] if share_files else None
+        if activity:
+            answer += "\nCompleted tools (historical data): " + activity
+        pair = HumanMessage(row["user_text"]), AIMessage(answer)
+        cost = count_tokens_approximately(pair)
+        if history.tokens + cost > HISTORY_TOKENS:
+            history.trimmed = True
+            break
+        pairs.append(pair)
+        history.tokens += cost
+        history.ids.append(row["id"])
+        history.recordings.append(row["recording"])
+        history.recent += row["recent"]
+        history.actions.append(len(json.loads(activity)) if activity else 0)
+    history.messages = convert_to_openai_messages(
+        [message for pair in reversed(pairs) for message in pair]
     )
-    return convert_to_openai_messages(trimmed)
+    return history
 
 
 class ArchiveRetriever(BaseRetriever):
@@ -65,6 +132,8 @@ class ArchiveRetriever(BaseRetriever):
     bounds: tuple[float, float] | None
     limit: int
     offset: int
+    # None is an explicit archive search, including unanswered transcripts.
+    history_ids: list[str] | None = None
 
     def _get_relevant_documents(self, query: str, *, run_manager) -> list[Document]:
         params = {
@@ -80,6 +149,11 @@ class ArchiveRetriever(BaseRetriever):
         if self.bounds:
             dates = "AND e.created_at >= :start AND e.created_at < :end"
             params["start"], params["end"] = self.bounds
+        automatic = ""
+        if self.history_ids is not None:
+            automatic = """AND (e.kind='note' OR (e.user_text != '' AND e.assistant_text != ''))
+                           AND e.id NOT IN (SELECT value FROM json_each(:history))"""
+            params["history"] = json.dumps(self.history_ids)
         if query.strip():
             words = re.findall(r"\w+", query)[:32]
             if not words:
@@ -108,7 +182,7 @@ class ArchiveRetriever(BaseRetriever):
                 {select} (e.exposure & ~:mask)=0
                 AND (:current IS NULL OR e.recording IS NOT :current)
                 AND (:kind IS NULL OR e.kind=:kind)
-                {dates}
+                {dates} {automatic}
                 ORDER BY {rank} e.updated_at DESC, e.rowid DESC LIMIT :limit OFFSET :offset
                 """,
                 params,
