@@ -1,7 +1,7 @@
 [project]
 name = "franki"
 version = "0.1.0"
-description = "Capture ATOM Echo audio and transcribe it locally on the host"
+description = "Linux voice assistant with browser and ATOM Echo audio, local transcription and speech synthesis"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "aiohttp>=3.11,<4",

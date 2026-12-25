@@ -1,17 +1,27 @@
 # Web research
 
-A tool-capable OpenAI or Ollama model can research public information, read articles and follow links. **Web access and sharing start off.** Franki installs no search engine, browser or extraction service. The built-in reader uses HTTPX on the host. You can use direct sources without running any other software.
+A tool-capable OpenAI or Ollama model can research public information, read articles and follow links. **Web research and result sharing start off.** Franki installs no search engine, browser or extraction service. The built-in reader uses HTTPX on the host. Direct sources work without a separate search service.
 
 ## Try a direct source
 
 1. Open **Franki configuration → Web research**. Choose **Direct sources only** to limit lookups and page reads to reviewed domains.
 2. Select **Wikipedia** under Resource type, choose **Add resource**, and check **Enabled**. Use a short descriptive name. Open **Sourcing record** to record who runs it, where data goes, upstream providers, costs, review notes and review date. These are local notes, not enforced limits.
 3. Choose **Save web settings**. Expand the saved source and use **Test saved connection**. This contacts the enabled source even with voice research off. Tests use a sample query, the configured weather point, the feed or documentation URL, sample HTML, or a rendering probe.
-4. Enable **Web research** and **Share web results with the reply model**, then save. Saving pauses background work and clears pending approvals. Ask “Look up Ada Lovelace on Wikipedia.” Ask for the source if you want to check it.
+4. Check **Enable web research** and **Share web results with the reply model**, then save. Saving pauses background work and clears pending approvals. Ask “Look up Ada Lovelace on Wikipedia.” Ask for the source if you want to check it.
 
-**Direct sources first** tries a matching source, then the one selected general provider if there is no match, no result or a failed automatic lookup. Franki can request broader search after an insufficient direct lookup. An explicitly selected direct lookup returns its own result or error. **General search only** skips direct source adapters. Both modes permit reading public URLs, even without a general search provider.
+## Choose a research mode
 
-**Direct sources only** never contacts a general provider. Page reads, redirects and navigation stay on enabled direct sources’ domains and any additional exact domains you list. For example, a feed may link to articles on a separate site. Allow that domain only if you want Franki to open those links. The source may still return snippets or links from elsewhere. A generic renderer must enforce the domain list itself. Browserless is unavailable in this mode.
+New installations default to **Direct sources first**. Both switches must be on for voice requests.
+
+| Research mode | Where a search goes | Which pages Franki can open |
+| --- | --- | --- |
+| **Direct sources only** | Enabled direct sources. No general search. | Approved domains and individually allowed pages. Browserless is unavailable. |
+| **Direct sources first** | A matching direct source, then the selected general provider if needed. | Public URLs, even without a general provider. |
+| **General search only** | The selected general provider. Direct adapters are skipped. | Public URLs, even without a general provider. |
+
+In **Direct sources first**, automatic search can use the general provider when no source matches, a lookup returns no results or a direct request fails. A weather error stops that lookup. The model can also request a broader search after a direct lookup. Specifying a source in the tool call returns that source’s result or error. To prevent general searches across the whole request, use **Direct sources only**.
+
+In direct-only mode, a source can return links to other sites. To open a feed’s articles on another domain, add that exact domain to the source. Redirects and navigation must stay within the approved destinations. A separate renderer must enforce these restrictions itself.
 
 In either mode that allows general search, you can ask for the selected provider by name. Try “Use Local SearXNG to search for recent videos on this channel.” This skips automatic source matching. For automatic searches, video and channel queries skip built-in weather keywords and prefer general search over the Wikipedia fallback. Custom source topics still apply.
 
@@ -23,7 +33,7 @@ Lower priority numbers run first, then list order. Enter comma-separated topic w
 | --- | --- |
 | Wikipedia | English article search and excerpts. General reference fallback for questions without a more specific match. |
 | Wikidata | Entity IDs, names, descriptions and links. Search by name, then use the matching QID to read statements such as dated population counts, relationships and ownership. The connection test checks both steps. |
-| US National Weather Service | Enter a five-digit ZIP, choose **Look up ZIP with NWS**, check the returned location and save. Or edit the coordinates manually. Only the lookup sends the ZIP to forecast.weather.gov. Franki sends coordinates to the NWS for forecasts, nearby station observations or active alerts. Name the source for the area it covers. Other places need separate entries. A failed weather lookup returns an error rather than silently sending location-related questions to general search. |
+| US National Weather Service | Enter a five-digit ZIP, choose **Look up ZIP with NWS**, check the returned location and save. Or edit the coordinates manually. The ZIP lookup sends the code to forecast.weather.gov. The weather adapter uses coordinates for forecasts, nearby station observations or active alerts. Name the source for the area it covers. Other places need separate entries. Speaking a ZIP code can also send it to the reply model in the transcript. |
 | Crossref literature | Publication metadata, DOIs, authors and available abstracts. An abstract alone cannot verify a full paper. |
 | OpenAlex | Find publications, publication dates, authors, DOI and citation counts. [Keyless use](https://developers.openalex.org/guides/authentication) shares a limited free budget per public IP address. |
 | arXiv | Search preprints, authors and abstracts. A preprint may lack peer review. Franki spaces API searches at least three seconds apart in accordance with the [arXiv usage policy](https://info.arxiv.org/help/api/tou.html). |
@@ -33,6 +43,12 @@ Lower priority numbers run first, then list order. Enter comma-separated topic w
 For documentation on a shared host, check **Only this page** and supply the final URL. In direct-only mode this grants that page without granting the entire host. Other enabled sources can separately grant the host. Single-page entries cannot follow redirects.
 
 For a feed or manual, set topics such as “astronomy, space news” or “Python, asyncio”. Only enable endpoints you trust. Check source timestamps, especially for weather observations and alerts. Use official warnings directly for safety decisions.
+
+## Verify a Wikidata answer
+
+Add and test **Wikidata** the same way as Wikipedia. Try “Use Wikidata to find Chicago, Illinois. What population does its entry list, and for what year?” The model can search for a name and then request the matching item by its Wikidata identifier (QID). A name match alone gives a description and a link. The item lookup supplies dated population statements when available.
+
+Select **Latest request** in **Debug log** and filter by **Web research**. Look for two completed **Direct lookup** entries for Wikidata if Franki followed both steps. A `web.sources` listing only shows what was available. For zero matches, try the place name alone. For a failed request, run **Test saved connection** to check both stages.
 
 ## Run local SearXNG with Podman
 
@@ -45,7 +61,7 @@ podman run --detach --name franki-searxng --publish 127.0.0.1:8080:8080 localhos
 curl --fail --retry 5 --retry-all-errors http://127.0.0.1:8080/healthz
 ```
 
-Expect `OK` once the server is ready. Stop it with `podman stop franki-searxng` and start it again with `podman start franki-searxng`. If port 8080 is busy, change the host port, for example to `127.0.0.1:8081:8080`, and use that port in both URLs.
+Expect `OK` once the server is ready. This health check does not test an upstream search. Stop it with `podman stop franki-searxng` and start it again with `podman start franki-searxng`. If port 8080 is busy, change the host port, for example to `127.0.0.1:8081:8080`, and use that port in both URLs.
 
 To change engines, edit `keep_only` in `containers/searxng/settings.yml`. The image generates a secret and copies settings on first start. To apply changes, stop the container, remove it and its anonymous volumes with `podman rm --volumes franki-searxng`, then repeat the build and run steps. This discards the old secret and cache. Update the engine list in Franki too.
 
@@ -56,7 +72,9 @@ The **General search provider** list only shows enabled SearXNG and HTTP search 
 1. Open **Franki configuration → Web research**. Under **Sources and services**, choose **SearXNG** as the **Resource type** and click **Add resource**. Name it **Local SearXNG**, check **Enabled** and enter `http://127.0.0.1:8080/search` or your instance’s full search endpoint.
 2. Enter `duckduckgo` for the container above, or your exact approved engine names separated by commas. Set the language to `en` for English. Franki sends form-encoded POST requests with the query, JSON format, engines and language. Inline engine overrides are blocked.
 3. Choose **Direct sources first** or **General search only** under **Research mode**. Select **Local SearXNG** under **General search provider**, then **Save web settings**. Expand the saved provider and select **Test saved connection**. This sends a sample query.
-4. To use search in conversations, enable **Web research** and **Share web results with the reply model**, then save.
+4. To use search in conversations, check **Enable web research** and **Share web results with the reply model**, then save.
+
+Try “Use Local SearXNG to search for astronomy news.” Check **Debug log → Web research** for a **General search** with that name. To stop general search while retaining the configuration, choose **Direct sources only** and **Save web settings**.
 
 For other instances, keep the service on loopback or a protected network. Verify the loaded engine list and review plugins and logging. See [SearXNG settings](https://docs.searxng.org/admin/settings/settings) and the [search API](https://docs.searxng.org/dev/search_api.html).
 

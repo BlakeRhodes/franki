@@ -1,5 +1,6 @@
 import json
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -8,7 +9,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from test_memory_responses import final_message, mock_openai, response_output
 from test_responses import config_body
 
-from franki import documentation
+from franki import docs_mcp, documentation
 from franki.mcp_tools import MCPRegistry
 from franki.policy import Decision, ToolPolicy
 from franki.receiver import Receiver
@@ -24,6 +25,33 @@ class Links(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag in {"a", "link"}:
             self.links.append(dict(attrs)["href"])
+
+
+def test_readme_links_resolve_and_index_reaches_every_guide():
+    root = Path(__file__).resolve().parents[1]
+    readme = Links()
+    readme.feed(documentation.MARKDOWN.render((root / "README.md").read_text()))
+    paths = {urlsplit(link).path for link in readme.links if not urlsplit(link).scheme}
+    assert "src/franki/docs/index.md" in paths
+    for path in paths:
+        assert (root / path).is_file(), path
+
+    index = Links()
+    index.feed(documentation.MARKDOWN.render(documentation.read_guide("index.md")))
+    assert set(documentation.GUIDES) - {"index.md"} <= set(index.links)
+
+
+@pytest.mark.parametrize(
+    ("query", "guide"),
+    [
+        ("Echo button controls", "firmware.md"),
+        ("Echo light colors", "network.md"),
+        ("Retry latest", "troubleshooting.md"),
+        ("Wikidata", "web.md"),
+    ],
+)
+def test_spoken_help_finds_instructions_before_examples(query, guide):
+    assert docs_mcp.lookup(query=query)["matches"][0]["guide"] == guide
 
 
 async def test_local_guides_are_readable_and_linked_before_login(tmp_path):

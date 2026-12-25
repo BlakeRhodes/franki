@@ -49,7 +49,7 @@ The choices apply to future requests. Franki conservatively filters older entrie
 
 Edit **Franki’s character prompt** for tone and length. Keep secrets out of the prompt. Select **Save settings** and record a new question. Saving pauses background tasks and clears pending approvals. Queued replies keep their earlier model settings and can fail if sharing permissions changed.
 
-For a short question, look for `franki.response` followed by `franki.speech` in **Debug log**. The LED turns cyan as the Echo speaks, then returns to green. **Retry latest** generates a new answer to the latest completed transcript without tools or conversation history. This can incur charges.
+Ask “What is two plus two?” In **Debug log → Latest request**, look for `franki.response` followed by `franki.speech`. Listen in the tab that started the recording or watch the Echo turn cyan as it speaks, then green. Use a fresh question to test playback, tools and memory. [Retry latest](troubleshooting.md) skips tools and history and gives a written result only for browser recordings.
 
 If models fail to load or the answer never arrives, use [logs and troubleshooting](troubleshooting.md).
 

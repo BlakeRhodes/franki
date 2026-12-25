@@ -1,19 +1,24 @@
 # Install the host
 
-Run these commands on the Linux computer that will stay on while you use Franki. Use your regular account. Start in the project directory containing `pyproject.toml`, `uv.lock` and `firmware/`.
+Franki runs on a Linux computer that stays on while you use it. Run it as a regular user. Start with the browser, then add an Echo if you want a separate microphone and speaker.
 
 ## What you need
 
-- The **original M5Stack ATOM Echo** with ESP32-PICO-D4, a USB data cable and a 2.4 GHz Wi-Fi network. The firmware targets this board only. See the [hardware specifications](https://docs.m5stack.com/en/atom/Atom_Voice).
-- A local browser, access to your router’s address reservations and a way to restrict incoming traffic on the host.
-- Internet access for the initial packages, firmware toolchain and speech models. Allow several GiB of disk space plus room for recordings and any local reply model. The Echo needs a reachable NTP time server for certificate checks. For offline use, choose a LAN time server during setup.
-- Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/getting-started/installation/). The project selects Python 3.12. uv can install it for you.
+- **Host** — A local browser, [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.12 or 3.13. The project selects Python 3.12 and uv can install it. Allow several GiB of disk space for packages and models, plus room for recordings. Initial downloads need internet access.
+- **Browser voice** — A microphone and audio output on the host. The browser must support microphone access and Web Audio. You can use the browser without Home Assistant, an Echo or an external MCP server.
+- **Spoken answers** — An [OpenAI API key or Ollama server](providers.md). You can test recording and transcription before choosing a model.
+- **Optional Echo** — The [original M5Stack ATOM Echo](https://docs.m5stack.com/en/atom/Atom_Voice) with ESP32-PICO-D4, a USB data cable, 2.4 GHz Wi-Fi, a reachable NTP time server and a way to reserve addresses and restrict incoming LAN traffic. The [firmware build](firmware.md) needs additional disk space and downloads.
 
-You can run the receiver without Home Assistant, an external MCP server or a separate speech API. [Computer tools](tools.md) start enabled and run commands with your Linux account’s permissions. [OpenAI or Ollama](providers.md) supplies spoken answers.
+## Get the project
 
-## Install the software
+If you already have Franki, use the directory containing `pyproject.toml`, `uv.lock` and `firmware/`. For a fresh checkout with Git installed, run the following.
 
-If uv is missing, follow the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/). For example, on Debian or Ubuntu with `pipx` available from the distribution, run these commands and reopen your terminal.
+```sh
+git clone https://github.com/BlakeRhodes/franki.git
+cd franki
+```
+
+If uv is missing, follow the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/). On Debian or Ubuntu with `pipx` available from the distribution, one option is to run these commands and reopen your terminal.
 
 ```sh
 sudo apt install pipx
@@ -21,25 +26,27 @@ pipx install uv
 pipx ensurepath
 ```
 
-Return to the project root. Create a private data directory before installing PlatformIO or downloading models.
+## Install and verify the speech models
+
+From the project root, create the private data directory and [sync the locked environment](https://docs.astral.sh/uv/concepts/projects/sync/).
 
 ```sh
 uv --version
 uv python install 3.12
 mkdir -p -m 700 .local
-uv sync --locked --group firmware
+uv sync --locked
 uv run --no-sync python -m franki.assets
 ```
 
-The firmware group installs PlatformIO alongside the server. For a host that will never flash the Echo, use `uv sync --locked` instead. The last command downloads and verifies Whisper small.en and Piper en_US-lessac-medium. Expect **Verified Whisper and Piper assets**. The first use can still take time to load them.
+Expect **Verified Whisper and Piper assets**. This checks Whisper small.en and Piper en_US-lessac-medium. The first recording and reply can still take time while the models load. The firmware guide adds PlatformIO when you need it.
 
-## Start locally
+## Start Franki and sign in
 
 ```sh
 uv run --no-sync franki
 ```
 
-Leave this terminal open. A new installation listens on loopback for both services. The Echo cannot connect yet. An existing `.local/network.json` changes the audio address. To force a local-only start, use this command **instead**.
+Leave the terminal open. A new installation listens on loopback for both services. A saved `.local/network.json` can enable LAN audio. To force a local-only start, run this command **instead**.
 
 ```sh
 uv run --no-sync franki --listen 127.0.0.1 --echo-ip 127.0.0.1
@@ -51,18 +58,21 @@ Open [Franki on this computer](http://127.0.0.1:8766/). In another private termi
 cat .local/admin.key
 ```
 
-Enter it under **Sign in**. Keep this tab open. A reload or restart ends the session, and it expires after 30 minutes. The admin key belongs only in the host sign-in form.
+Enter the key under **Sign in**. Keep the key private. The Echo uses a separate pairing key. Reloading the page or restarting the host requires another sign-in. A session expires after 30 minutes.
 
-For browser voice, review the permissions below and [choose a model](providers.md). Then use [Talk](index.md) on the host. The Echo and firmware steps are optional for browser use.
+## Check permissions before speaking
 
-## Check permissions before pairing
+1. Open **Franki configuration → Memory & MCP tools**. **Enable computer tools** starts checked. Commands run with your Linux account’s permissions. To disable the shell, clear the checkbox and wait for the disabled status. The change saves immediately.
+2. Open **Provider privacy**. All three boxes start checked. Choose the data you want to share and press **Save settings**. The selected provider still receives the transcript and character prompt when generating an answer.
+3. Review **Storage and retention**. Zero days keeps a category indefinitely. [Storage and recovery](operations.md) explains what expires and how the separate memory archive works.
 
-1. Open **Franki configuration → Long-term memory and MCP tools**. **Enable computer tools** starts checked. Clear it for a voice-only setup and wait for the disabled status. This switch saves immediately.
-2. Review **Provider privacy**. All three boxes start checked. Choose the data you want to share and press **Save settings**. You can finish [provider setup](providers.md) now or after testing the microphone.
-3. Review **Storage and retention**. Zero days keeps the files indefinitely. [Storage and recovery](operations.md) explains what expires.
+## Choose your next step
 
-Keep the audio service on loopback until you are ready to [restrict the network](network.md). Use **Ctrl+C** in the receiver terminal to stop it.
+- **Browser** — [Choose a model](providers.md), then [try Talk](index.md). **Waiting for ATOM Echo** is normal on a browser-only installation.
+- **Echo** — [Flash the firmware](firmware.md), then [pair and connect](network.md). Keep the audio service on loopback until the LAN restrictions are in place.
 
----
+## Restart or change the data directory
 
-Next → [Flash the Echo](firmware.md)
+Stop the foreground process with **Ctrl+C**. Start it again from the same directory with the same options. If a service manager already runs Franki, use it to restart the service. A second instance cannot bind the same ports.
+
+Use `uv run --no-sync franki --help` to see the options. With `--data-dir`, use the same private directory on every start and read `admin.key` there. The separate asset command above always targets `.local/` in the current working directory. See [custom storage and backups](operations.md).

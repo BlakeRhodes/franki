@@ -1,4 +1,4 @@
-"""Direct ATOM Echo audio capture with local speech-to-text."""
+"""Run Franki, a voice assistant for the local browser and ATOM Echo."""
 
 import argparse
 import asyncio
@@ -950,7 +950,7 @@ async def serve(args):
         await speech.start()
         await responses.start()
         await transcriptions.start()
-        print(f"ATOM Echo setup: http://127.0.0.1:{args.setup_port}", flush=True)
+        print(f"Franki web interface: http://127.0.0.1:{args.setup_port}", flush=True)
         print(
             f"Audio receiver: wss://{listen}:{args.port}/audio, allowed Echo: {echo_ip}. "
             f"Recordings: {receiver.recordings.resolve()}",
@@ -974,9 +974,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--listen", help="Host LAN IPv4 address (requires --echo-ip)")
     parser.add_argument("--echo-ip", help="Only allowed Echo IPv4 address (requires --listen)")
-    parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--setup-port", type=int, default=8766)
-    parser.add_argument("--data-dir", default=".local")
+    parser.add_argument("--port", type=int, default=8765, help="Echo audio port (default 8765)")
+    parser.add_argument(
+        "--setup-port",
+        type=int,
+        default=8766,
+        help="Local web interface and browser voice port (default 8766)",
+    )
+    parser.add_argument(
+        "--data-dir",
+        default=".local",
+        help="Private data directory (default .local in the working directory)",
+    )
     args = parser.parse_args()
     try:
         asyncio.run(serve(args))

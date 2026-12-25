@@ -1,55 +1,49 @@
 # Get started with Franki
 
-Speak through the browser on your Linux computer or a paired ATOM Echo. Franki transcribes it locally, sends text to your chosen reply model and speaks the answer on the device you used.
+[Install the host](install.md) and sign in at [Franki](http://127.0.0.1:8766/) on the Linux computer. You can use a browser, an original M5Stack ATOM Echo or both. They share the same settings, [memory archive](memory.md) and tool permissions.
 
-> **Before you pair**, read [what the Echo can access](security.md). Anyone who can use it can issue requests. The encrypted receiver needs [firmware built with this installation’s CA](firmware.md).
+> **Review [security and confirmations](security.md) before speaking.** Computer tools start enabled. Anyone using the signed-in browser or paired Echo can request commands with the Linux account’s permissions. Some commands run immediately. To disable the shell, clear **Franki configuration → Memory & MCP tools → Enable computer tools**.
+
+## Make your first recording
+
+Choose one input and ask “What is two plus two?” You can check the microphone and local transcription before you [choose a reply model](providers.md).
+
+| Input | Get ready | Start speaking |
+| --- | --- | --- |
+| Browser on the host | Sign in and tap **Talk** in the header. Allow microphone access. | Wait for **Listening…** and check the level meter as you speak. |
+| ATOM Echo | [Flash the firmware](firmware.md), then [pair and connect](network.md). | When the light is green, tap the front button. Wait for red. |
+
+Pause for about 2½ seconds to send. To finish sooner, tap **Send** in the browser or press the Echo button again. For longer pauses, hold the control down for at least 0.8 seconds and release when you finish speaking. Recording stops at 29 seconds.
+
+Open **Debug log**, select **Latest request** and follow the same recording ID from top to bottom.
+
+1. `franki.receiver` shows that the host received the recording.
+2. `franki.stt` shows what Whisper heard. If you see `not_configured` at the reply stage, choose a model, save and ask again.
+3. `franki.response` shows the written reply. Check `franki.speech` for playback on the device you used.
+
+If a step is missing, [find the stopping point](troubleshooting.md). For help by voice, try “Check your documentation for the Echo light colors.”
 
 ## Talk in the browser
 
-1. [Install and start the host](install.md), sign in at [Franki](http://127.0.0.1:8766/) and [choose a model](providers.md). You can skip Echo setup. Review [tool access](security.md) before speaking.
-2. Tap **Talk** in the header from any section. Allow microphone access and wait for **Listening…**. The level meter shows microphone input.
-3. Pause for about 2½ seconds or tap **Send**. For longer pauses, hold the button while speaking and release to send. You can also focus the button and use Space or Enter. **Cancel** or Escape discards the recording. Recordings stop at 29 seconds.
-4. Listen in the browser. Tap during a working sound to interrupt and start again. For [spoken approval](security.md), wait for playback to finish and make a fresh recording in the same tab. See **Debug log → Confirmations** to review a pending action.
+Use **Talk** from any section, or focus it and use Space or Enter. **Cancel**, Escape or hiding the tab discards an active recording. You can switch sections within Franki while recording. Keep the tab open after sending to hear replies and task announcements. Closing it pauses that browser’s background tasks.
 
-The browser shares the Echo’s [memory](memory.md), [tools and background tasks](tools.md), [provider settings](providers.md) and [storage rules](operations.md). Read transcripts and replies in **Debug log → Recordings**. Closing the browser tab pauses its background tasks and keeps saved recordings and conversations.
+One browser voice connection and one Echo can stay connected. Finish the current exchange on one before using the other. Tap during a wordless working sound to interrupt and start again. Wait for spoken replies to finish.
 
-One browser voice connection and one Echo can stay connected. Finish the current foreground exchange on one before using the other. You can switch sections while recording. Hiding the browser tab cancels the recording. After you send a request, keep the browser tab open to hear replies and task announcements.
+If Franki asks for [approval](security.md), check **Debug log → Confirmations**. After the prompt finishes, make a new recording saying “Yes” or “Cancel” in the same browser tab or on the same Echo.
 
-## Set up a new Echo
+## Find a setting
 
-| Step | You’re done when |
+Open **Franki configuration** on the signed-in host.
+
+| Section | What you can change |
 | --- | --- |
-| 1. [Install the host](install.md) | You can sign in on the host and have reviewed the default permissions. |
-| 2. [Flash the firmware](firmware.md) | The upload succeeds with the host’s CA and USB serial shows the setup password. |
-| 3. [Pair and connect](network.md) | The LED turns green and a short test appears in the debug log. |
-| 4. [Choose a model](providers.md) | A new question gets a spoken reply. |
+| [Model & character](providers.md) | Choose OpenAI or Ollama, select a model and edit Franki’s prompt. |
+| [Provider privacy](providers.md) | Control sharing of memory, file contents and command results. All three start enabled. Use **Save settings** for this section and the model. |
+| [Working sounds](tools.md) | Adjust the delay, frequency and volume of grumbles. These changes save automatically. **Preview in browser** works without a microphone or Echo. |
+| [Storage and retention](operations.md) | Set the recording storage limit and choose when data expires. Zero days keeps a category indefinitely. |
+| [Web research](web.md) | Choose direct sources, general search and optional services. Web research and result sharing both start off. |
+| [Memory & MCP tools](tools.md) | Switch computer access on or off immediately, connect external servers and review tool permissions. Use the separate **Memory** tab to search the archive. |
 
-You can verify recording and transcription before choosing a model. You need a configured reply provider for answers, memory requests and voice tools.
+For backups and upgrades, see [storage and recovery](operations.md). For the source map and test commands, see [development](development.md).
 
-## Talk through the Echo
-
-When the light is **green**, press and release the front button once. Wait for **red** before you speak. Pause for about 2½ seconds or tap again to send. If you need longer pauses, hold the button down while you speak and release it to send. See [button controls](firmware.md) and [light colors](network.md).
-
-| Try saying | What to expect |
-| --- | --- |
-| “What does the cyan light mean?” | Franki can look up these guides. Cyan means the Echo is playing audio. You can interrupt a grumble. Wait for spoken replies to finish. |
-| “Run the date command.” | With computer tools enabled, Franki can run `date` immediately. |
-| “Count the files in my home folder in the background.” | Wait for a task number before starting another question. Ask “What are you working on?” for progress. |
-| “Remember that I prefer green tea.” | With memory sharing on, ask “What tea do I prefer?” in a later conversation. |
-
-If Franki asks for confirmation, let her finish the prompt. Make a new recording saying **“Yes”** to approve that action or **“Cancel”** to decline. Follow the countdown and outcome in **Debug log → Confirmations**.
-
-## Learn more
-
-- [Security and confirmations](security.md) explains who can give commands, what crosses the network and how to revoke access.
-- [Computer and MCP tools](tools.md) covers grumbles, background tasks, file access, commands and how to connect an external MCP server.
-- [Web research](web.md) covers direct sources, search providers and optional browser rendering.
-- [Memory](memory.md) explains recent context, searching the local archive, saved notes and forgetting.
-
-## Maintain the host
-
-- [Logs and troubleshooting](troubleshooting.md) helps with an amber LED, missing replies, timing and failed actions.
-- [Storage and recovery](operations.md) covers retention, updates, backups and lost keys.
-- [Development](development.md) covers the source tree, tests and private files to keep out of Git.
-
-These guides ship with the server. The **Documentation** link opens a separate tab so your signed-in page stays open. Links to vendor manuals require internet access.
+The **Documentation** link opens the bundled guides in another tab. You can read them without signing in or connecting to the internet. External links require internet access.

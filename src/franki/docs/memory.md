@@ -1,6 +1,6 @@
 # Topics, memory and forgetting
 
-When [memory sharing](providers.md) is on, Franki uses recent conversation, the selected topic and relevant entries from a local archive. **A topic expiring does not delete its recordings or archive.**
+When [memory sharing](providers.md) is on, Franki uses recent conversation, the selected topic and relevant entries from a local archive. The browser and Echo share that archive. **A topic expiring does not delete its recordings or archive.**
 
 ## Try a memory
 
@@ -10,7 +10,7 @@ When [memory sharing](providers.md) is on, Franki uses recent conversation, the 
 
 ## How Franki follows a conversation
 
-Try “Create a file called alphabet.md with letters A through Z in a table.” Then say “Now replace the letters with hot dog emojis.” Franki can use the path recorded when the shell created the document even if the second request gets a new topic. She should read the file again and ask for [approval](security.md) before replacing it.
+Ask “Suggest three herbs for a sunny windowsill.” Then ask “Which of those needs the least water?” Open **Debug log → Context** to see whether the first exchange was included in the follow-up.
 
 - **Recent exchanges** include eligible, complete questions and answers from the last 30 minutes across active topics, in order. The most recent exchanges take priority. A new topic or a failed routing request still keeps this history.
 - **Topics** add earlier turns from the selected conversation. The router gets up to 24 active topic titles, the active ID and a short preview of the last two exchanges in that topic. Each topic expires after 30 minutes of inactivity. The timers survive restarts.
@@ -58,7 +58,7 @@ Search matches any of the first 32 keywords and gives extra weight to the exact 
 
 Ask “Find the saved note about my tea preference and forget it.” Clarify which entry you mean. Listen to the proposed deletion and [confirm](security.md) one entry at a time. A note and the exchange that mentioned it may be separate entries. Deleting an exchange removes its whole entry, including other details within it. The rest of the topic stays in the archive.
 
-To remove source files too, explicitly ask Franki to **forget the conversation and permanently delete its original recording and transcript**. Check that the prompt mentions both operations. This option is available through the paired Echo for archived conversations. Franki rechecks the source files before deletion.
+To remove source files too, explicitly ask Franki to **forget the conversation and permanently delete its original recording and transcript**. Check that the prompt mentions both operations. For an archived conversation, you can make this request in the signed-in browser or through the paired Echo. Franki rechecks the source files before deletion.
 
 Ordinary forgetting leaves the original recording and transcript. Forgotten conversations are marked to prevent startup import or a retry from restoring them. Neither operation removes generated replies, synthesized audio, audit records, backups or copies already sent to providers. A later conversation can mention the same information again. See [storage and recovery](operations.md).
 
@@ -70,4 +70,4 @@ For trusted integrations only, the standalone memory server can use standard inp
 uv run --no-sync python -m franki.memory_mcp --database .local/memory.sqlite3
 ```
 
-An independent client with access to this database operates outside the Echo’s confirmation and provider-sharing controls. Stop it before backing up or restoring the database.
+An independent client with access to this database operates outside Franki’s voice confirmation and provider-sharing controls. Stop it before backing up or restoring the database.

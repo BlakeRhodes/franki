@@ -30,14 +30,16 @@ The newest lines are at the bottom. **Live** checks about once a second while th
 | Blue or red without a capture | Wait for red before speaking. After a tap, pause or tap again to send. After a hold, release to send. A broken connection discards an incomplete recording. Check storage, queue counts and security events. |
 | `franki.receiver` only | First-use downloads and loading take time. Check the terminal and model verification below. Listen to the matching WAV privately to check capture quality. |
 | `not_configured` or a provider error | Check [model selection](providers.md), key, account access or Ollama availability. Refresh installed models. Check that the model supports the required tools and structured output. |
-| `franki.response` completed but no sound | Check `franki.speech`. Verify Piper assets, Echo connection and [firmware](firmware.md). A newer recording can supersede a pending reply. |
-| A tool is missing or denied | Check [computer access](tools.md), provider sharing and external grants. Check audit availability and disk space. Try a fresh button recording. |
+| `franki.response` completed but no sound | Check `franki.speech`. For a fresh recording, check Piper assets and the originating browser tab or [Echo connection](network.md). Browser retries have no audio. A newer recording can supersede a pending reply. |
+| A tool is missing or denied | Check [computer access](tools.md), provider sharing and external grants. Check audit availability and disk space. Try a fresh voice request. |
 | A shell command fails to write a file | Ask Franki to run `whoami`, `pwd` and `ls -ld` on the relevant folder. Check the account’s permissions, mount options and free space. Check the target before retrying in case a command partially succeeded. |
 | Franki misses a follow-up | Check **Debug log → Context** for the earlier recording, the history budget and any search warning. Review memory and file sharing. If a target is unclear, cancel and give the exact file path. |
 
 ## Browser voice
 
-Open [Franki](http://127.0.0.1:8766/) on the host. Use a browser with microphone permission and Web Audio support. If the level meter stays empty, check the selected input in the browser and operating system. If another tab owns voice, close it before trying again. For missing sound, check tab muting and the browser output device. A first request may take longer while Whisper and Piper load.
+- **Talk is unavailable.** Open [Franki](http://127.0.0.1:8766/) on the host and sign in. Finish any exchange on the Echo. If another tab owns voice, close it before trying again.
+- **No microphone input.** Allow [microphone access](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia) and use a browser with Web Audio support. Check the input device in the browser and operating system. Wait for **Listening…** and watch the level meter. Keep this tab visible while recording.
+- **No sound.** Try **Franki configuration → Working sounds → Preview in browser**. This tests output without a microphone, model or Echo. If silent, check tab muting, volume and the selected output device. If the preview works, ask a fresh question and keep the tab open for playback. The first question may take longer while Whisper and Piper load.
 
 ## Why did the Echo stop listening?
 
@@ -56,7 +58,7 @@ If background voices keep the light red, tap again to send. The separate `franki
 
 Open **Debug log → Confirmations**. Clear the text filter, choose **INFO+** and return to **Live**. The highlighted line appears while an action is pending. Reply by voice on the same Echo or browser tab and check the outcome in the log.
 
-- **Wait for the Echo to finish speaking** means the prompt is still playing or awaiting playback. Once you see **Awaiting confirmation**, make a fresh recording saying “Yes” or “Cancel”.
+- A message to wait for the Echo or the same browser tab to finish speaking means the prompt is still playing or awaiting playback. Once you see **Awaiting confirmation**, make a fresh recording saying “Yes” or “Cancel”.
 - If Franki asks again, listen to the prompt and reply within the original 60 seconds. Tap again after speaking to send sooner. The time includes transcription and validation.
 - An expired request, a changed target or an interrupted connection requires a fresh request. Check the outcome before repeating an action. See [spoken approval](security.md).
 
@@ -64,7 +66,13 @@ Open **Debug log → Confirmations**. Clear the text filter, choose **INFO+** an
 
 A new recording can interrupt a foreground request, even during a grumble. Check **Debug log → Agent and working sounds** for **Working in the background** and a task number. Ask “List my tasks” after reconnecting. If the task is paused, follow the [resume instructions](tools.md). Check any file changes before starting over.
 
-**Retry latest** generates a fresh reply to the latest completed transcript without tools or earlier conversation context. It can incur provider charges. Use it while live with a configured model, an idle response and no pending confirmation. It cannot resume a background task or approve an action. Playback does not automatically resume on reconnect.
+## What does Retry latest do?
+
+**Retry latest** targets the host’s newest recording, even if you selected a different request in the log. Return to **Live**, check **Latest request** and verify the transcript before retrying. The recording needs a completed transcript, a configured model, no pending reply for that recording and no pending confirmation.
+
+A retry can incur provider charges and replace the saved reply and timings. It skips tools and earlier conversation context. It cannot resume a task or approve an action.
+
+For a browser recording, the new reply appears in the log. Speech shows `offline` because the retry has no authenticated destination. It will not play in the browser or on the Echo. Make a fresh recording to test playback.
 
 ## Check model files
 

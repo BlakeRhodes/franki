@@ -4,10 +4,11 @@ Treat both a signed-in browser and the paired Echo as controllers for your Linux
 
 ## Before the first request
 
-- Keep the Echo and host on a network you control. [Restrict the firewall and reserve both addresses](network.md) before opening the audio listener.
+- If you use an Echo, keep it and the host on a network you control. [Restrict the firewall and reserve both addresses](network.md) before opening the audio listener.
 - Run Franki as a regular user. The shell inherits that account’s permissions, including access to hidden files, account credentials, desktop services and the network. A dedicated Linux account can limit this access.
-- Under **Franki configuration → Long-term memory and MCP tools**, clear **Enable computer tools** if you only need conversations. It starts enabled.
+- Under **Franki configuration → Memory & MCP tools**, clear **Enable computer tools** if you only need conversations. It starts enabled.
 - Review [provider sharing](providers.md) and [retention](operations.md). All three sharing options start enabled and retention defaults to indefinite.
+- [Web research](web.md) starts off. Its switches apply to the built-in web tools. The shell and external MCP servers can still contact the network independently.
 - Keep serial output, log exports, recordings, backups and the entire data directory private. Use a private terminal for keys.
 
 ## Connections and credentials
@@ -64,10 +65,10 @@ Approval applies to one action. With result sharing enabled, Franki returns the 
 
 Franki interprets your decision locally. The recording, transcript and reply can still be saved. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
 
-A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool or retention settings also clears it. Adjusting **Working sounds** leaves it intact. A paused [background task](tools.md) retains no approval. UI retries and startup recovery have no tool session.
+A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool, web or retention settings also clears it. Adjusting **Working sounds** leaves it intact. A paused [background task](tools.md) retains no approval. UI retries and startup recovery have no tool session.
 
 ## Stop access and investigate
 
 Disconnect or power down a misplaced Echo. Disable computer tools and revoke unneeded external grants. For immediate isolation, stop the receiver and [restart on loopback](install.md). Rotate the pairing key before returning to the LAN. Turning off a permission cannot undo a completed operation or reliably stop work already dispatched.
 
-Under **Debug log → Security**, review the last 50 authentication, confirmation and tool events. The audit database omits command lines, paths, credentials, file contents and replies. Session IDs identify connections. Target identifiers change on restart. If Franki cannot log the start of an action it blocks execution. The local audit database can be altered by the Linux account. The separate recording log may contain sensitive text. Host process monitoring and operating system logs can include the full shell command.
+Under **Debug log → Security**, review up to 50 recent events, including authentication, confirmation and tool activity. The audit database omits command lines, paths, credentials, file contents and replies. Session IDs identify connections. Target identifiers change on restart. If Franki cannot log the start of an action it blocks execution. The local audit database can be altered by the Linux account. The separate recording log may contain sensitive text. Host process monitoring and operating system logs can include the full shell command.

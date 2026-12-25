@@ -33,7 +33,7 @@
   </header>
   <form id="login" class="log-entry" method="post">
     <h3>Sign in to manage Franki</h3>
-    <p class="hint">Use the admin key from <code>.local/admin.key</code> in Franki’s project directory. The Echo uses a separate pairing key.</p>
+    <p class="hint">Use <code>admin.key</code> from Franki’s data directory (by default <code>.local/admin.key</code>). The Echo uses a separate pairing key.</p>
     <label for="admin-key">Admin key</label>
     <input type="password" id="admin-key" autocomplete="current-password" maxlength="128" required>
     <button type="submit">Sign in</button>
@@ -81,7 +81,7 @@
         <button type="button" id="older" disabled>← Older</button>
         <button type="button" id="newer" disabled>Newer →</button>
         <span id="debug-log-status" role="status"></span>
-        <button type="button" id="retry" disabled title="Retry the latest transcript without tools. Provider charges may apply.">Retry latest</button>
+        <button type="button" id="retry" disabled title="Retry the newest recording without tools or history. Browser retries give a written reply only. Provider charges may apply.">Retry latest</button>
       </div>
     </div>
     <div class="runtime-status">
@@ -178,7 +178,7 @@
           <fieldset id="sound-controls" disabled>
             <legend>Working sounds</legend>
             <label class="checkbox"><input type="checkbox" id="sound-enabled"> Let Franki grumble while she works</label>
-            <p class="hint">The delay starts when recording ends. Pressing the Echo button during a grumble starts a new recording and can interrupt the current request. Wait for red before speaking. <a href="/docs/tools.md" target="_blank" rel="noopener noreferrer">Background tasks</a> use spoken progress updates.</p>
+            <p class="hint">The delay starts when recording ends. During a grumble, tap Talk or the Echo button to interrupt and start a new recording. Wait for Listening… or the red light before speaking. <a href="/docs/tools.md" target="_blank" rel="noopener noreferrer">Background tasks</a> use spoken progress updates.</p>
             <div class="periods">
               <label>Volume · <output id="sound-percent" for="sound-volume">40%</output>
                 <input id="sound-volume" type="range" min="0" max="100" value="40"></label>

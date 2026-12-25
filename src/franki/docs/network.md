@@ -10,7 +10,7 @@ You need the [locally running receiver](install.md), the [Echo serial monitor](f
 
 On the host, run `ip -br -4 address`. Identify the interface connected to your LAN. Reserve its IPv4 address in the router using that interface’s MAC address. In this guide the server is `192.168.1.10` on `enp4s0`. Substitute your own values throughout.
 
-For a new device, prefer [USB pairing](firmware.md). Once USB pairing succeeds, leave the portal’s key field blank. For manual setup instead, open **ATOM Echo setup → Show key** on the signed-in host. A fresh installation already has a random device key. Keep it private.
+If you already provisioned the key over USB, leave the portal’s key field blank. Otherwise, close the serial monitor before [USB pairing](firmware.md), then reopen it to read the setup password. For manual setup instead, open **ATOM Echo setup → Show key** on the signed-in host. A fresh installation already has a random device key. Keep it private.
 
 ## 2. Join the setup network
 
@@ -43,7 +43,7 @@ Each prepend places a rule first. Verify the specific Echo allow appears **above
 
 ## 4. Bind the receiver
 
-Stop the foreground receiver with **Ctrl+C**. In the project root, create or edit `.local/network.json` with exactly these two fields and your reserved private IPv4 addresses.
+Stop the foreground receiver with **Ctrl+C**. If you use `--data-dir`, substitute that directory for `.local` below and keep the same option when restarting. In the project root, create or edit `.local/network.json` with exactly these two fields and your reserved private IPv4 addresses.
 
 ```json
 {
@@ -59,7 +59,7 @@ uv run --no-sync franki
 
 Check the terminal’s **Audio receiver** and **allowed Echo** addresses. After clock synchronization the Echo connects to `wss://HOST:8765/audio`. Sign in again at [Franki](http://127.0.0.1:8766/). Check for **TLSv1.3** under **ATOM Echo setup**. If the board has made many connection attempts, allow a minute for the rate limit to clear.
 
-Without this file both addresses default to loopback. A complete pair of `--listen` and `--echo-ip` overrides the file. Franki rejects incomplete pairs, wildcard and public addresses. LAN addresses must be different. Use `--port` and `--setup-port` for separate custom ports. Update the device and firewall to match any audio port change.
+Without this file both addresses default to loopback. A complete pair of `--listen` and `--echo-ip` overrides the file. Franki rejects incomplete pairs, wildcard and public addresses. LAN addresses must be different. Use `--port` for Echo audio and `--setup-port` for the local web interface and browser voice. Update the device and firewall to match any audio port change.
 
 ## 5. Make a test recording
 

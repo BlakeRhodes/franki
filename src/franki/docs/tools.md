@@ -12,7 +12,7 @@ Try “Check your documentation for the Echo button controls.” This works with
 
 Franki may play a short, wordless grumble while you wait for a live reply. The default delay is **three seconds from the end of recording**. Grumbles stop for a reply, a confirmation, a new recording or a switch to background work. The clips play locally and stay out of the transcript.
 
-To interrupt Franki during a grumble, **tap the front button once**. The same tap starts a recording. Wait for red before speaking. A new recording replaces the current foreground request. A command already running can finish, but Franki stops taking further steps on that request. Wait for spoken replies and announcements to finish.
+To interrupt Franki during a grumble, tap **Talk** in the browser or the front button on the Echo. The same tap starts a recording. Wait for **Listening…** or the red light before speaking. A new recording replaces the current foreground request. A command already running can finish, but Franki stops taking further steps on that request. Wait for spoken replies and announcements to finish.
 
 Under **Franki configuration → Working sounds**, switch grumbling on or off, set the volume (default 40%) and choose a delay of 1–30 seconds. **Frequency** sets the gap between clips. Choose **Normal** (6–12 seconds), **Occasionally** (12–22 seconds) or **Often** (4–7 seconds). Changes save automatically. Choose **Preview in browser** to hear a clip at the selected volume without connecting an Echo or granting microphone access. **Preview on Echo** plays on an idle Echo with [compatible firmware](firmware.md).
 
@@ -40,17 +40,17 @@ With one task, “Pause it” or “Cancel that” works. With several, give the
 
 ## Resume a background task after a restart
 
-When a browser voice session or Echo disconnects, Franki pauses its background work and clears its pending approvals. A host restart affects both devices. Saving provider, pairing, tool or retention settings has the same effect. Changing **Working sounds** alone leaves both intact.
+When a browser voice session or Echo disconnects, Franki pauses its background work and clears its pending approvals. A host restart affects both devices. Saving provider, pairing, tool, web or retention settings has the same effect. Changing **Working sounds** alone leaves both intact.
 
 1. Reconnect and ask “List my tasks.” A paused task stays paused until you explicitly resume it.
 2. Say “Resume task one.” Franki needs [memory sharing](providers.md), the original archived request and the same file, command and web sharing settings. She checks the saved progress before continuing. Any remaining destructive action needs fresh approval.
 3. If a step was interrupted and may have run, Franki will refuse to resume it. Check the affected files or service, cancel the old task and give a new request for any remaining work.
 
-**Retry latest** generates a new answer to a transcript without tool access. Use the voice controls above to resume work. See [storage and recovery](operations.md) for what survives a restart.
+[Retry latest](troubleshooting.md) generates a new answer without tool access or conversation history. For a browser recording, read the result in the log. Use the voice controls above to resume work. See [storage and recovery](operations.md) for what survives a restart.
 
 ## Enable or disable computer access
 
-Open **Franki configuration → Long-term memory and MCP tools → Enable computer tools**. This switch is on by default and saves immediately. It affects subsequent dispatches. Built-in memory and separately configured MCP services have their own permissions.
+Open **Franki configuration → Memory & MCP tools → Enable computer tools**. This switch is on by default and saves immediately. It affects subsequent dispatches. Built-in memory and separately configured MCP services have their own permissions.
 
 **The shell has the full permissions of the account running Franki.** It can use the network, files, programs, desktop services and credentials available to that account. Anyone with access to the paired Echo or signed-in browser can request commands. Enable this only with a trusted device, users and reply provider. [Review the risks and approval rules](security.md).
 
@@ -91,7 +91,7 @@ Franki retains up to 32 KiB each of standard output and standard error. [Provide
 
 Franki includes the `memory`, `computer`, `docs` and optional [web research](web.md) servers. To add another service, set up its MCP server separately and get its Streamable HTTP endpoint.
 
-1. Under **Long-term memory and MCP tools**, choose **Add MCP server**. Enter a unique name, final Streamable HTTP endpoint and optional bearer token. The names `computer`, `memory`, `docs` and `web` are reserved.
+1. Under **Memory & MCP tools**, choose **Add MCP server**. Enter a unique name, final Streamable HTTP endpoint and optional bearer token. The names `computer`, `memory`, `docs` and `web` are reserved.
 2. Use HTTPS for remote services. Bearer tokens require HTTPS outside loopback. Credentials in URLs, query strings and redirects are unsupported. Select **Save MCP servers**.
 3. Choose **Review tools**. Read the descriptions and set each permission. **Deny** is the default. **Confirm** requires a separate spoken approval. **Allow** permits immediate calls. Choose **Save permissions** and check **Enabled external tools**.
 
