@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from contextlib import contextmanager
 from time import perf_counter
 
 from mcp.server import Server
@@ -43,6 +44,36 @@ def tool(name, description, properties, required=()):
 def event(message, level="INFO"):
     if timing := current.get():
         timing.event("web", message, level)
+
+
+def resource_label(resource):
+    kind = {
+        "weather": "National Weather Service",
+        "docs": "documentation",
+        "http": "general search",
+    }.get(resource.kind, resource.kind)
+    if resource.name.casefold() == kind.casefold():
+        return resource.name
+    return f"{resource.name} ({kind})"
+
+
+@contextmanager
+def lookup_events(label):
+    # Use only configured labels. The URL, query, page and server errors are private.
+    start = perf_counter()
+    event(f"{label} · started")
+    try:
+        yield start
+    except (Exception, asyncio.CancelledError) as exc:
+        reason = "unavailable"
+        if isinstance(exc, asyncio.CancelledError):
+            reason = "interrupted"
+        elif isinstance(exc, TimeoutError):
+            reason = "timed out"
+        elif isinstance(exc, Unavailable) and exc.status:
+            reason = f"HTTP {exc.status}"
+        event(f"{label} · {reason} · {perf_counter() - start:.3f}s", "WARN")
+        raise
 
 
 class Research:
@@ -109,17 +140,17 @@ class Research:
         return None
 
     async def lookup(self, r, query):
-        start = perf_counter()
         cfg = self.config
         action = general if r.kind in SEARCH else direct
-        try:
+        label = (
+            ("General search" if r.kind in SEARCH else "Direct lookup") + " · " + resource_label(r)
+        )
+        with lookup_events(label) as start:
             async with asyncio.timeout(cfg.search_timeout):
                 rows = await action(self.net, r, query, cfg.limit, cfg.search_timeout)
-        except Exception:
-            event(f"{r.kind} #{cfg.resources.index(r) + 1} unavailable", "WARN")
-            raise
+        count = len(rows)
         event(
-            f"{r.kind} #{cfg.resources.index(r) + 1} results={len(rows)} elapsed={perf_counter() - start:.2f}s"
+            f"{label} · {count} result{'s' if count != 1 else ''} · {perf_counter() - start:.3f}s"
         )
         return {"source": r.name, "kind": r.kind, "retrieved": timestamp(), "results": rows}
 
@@ -146,7 +177,8 @@ class Research:
         if not self.provider:
             raise Unavailable("No matching direct source or allowed general provider.")
         if match or expand:
-            event("Expanding to configured general search")
+            reason = "Direct lookup failed" if failed else "Insufficient direct results"
+            event(f"{reason} · expanding to general search")
         response = await self.lookup(self.provider, query)
         if match or expand:
             response["fallback"] = "direct unavailable" if failed else "insufficient direct results"
@@ -158,6 +190,7 @@ class Research:
         target = page_url(url)
         if self.hosts is not None and target.host not in self.hosts:
             raise Unavailable("Outside approved domains.")
+        event(f"Rendering with {resource_label(self.renderer)}")
         # An external browser must independently police DNS, redirects and subrequests.
         async with asyncio.timeout(self.config.browser_timeout):
             await resolve(target)
@@ -177,7 +210,25 @@ class Research:
             await resolve(final)
             return Page(data["html"], str(final)), str(final)
 
+    def page_label(self, url):
+        target = page_url(url)
+        for r in self.direct:
+            if r.url and target == page_url(r.url):
+                return resource_label(r)
+        # Match only known domains. Never persist a hostname supplied by a model.
+        matches = [r for r in self.direct if target.host in r.hosts()]
+        return resource_label(matches[0]) if len(matches) == 1 else "public page"
+
     async def read(self, url, offset=0, browse=False):
+        label = ("Browser" if browse else "Read") + " · " + self.page_label(url)
+        with lookup_events(label) as start:
+            result = await self._read(url, offset, browse)
+        event(
+            f"{label} · {result['method']} · {len(result['links'])} links · {perf_counter() - start:.3f}s"
+        )
+        return result
+
+    async def _read(self, url, offset, browse):
         cfg = self.config
         method = "http"
         if browse:
@@ -192,6 +243,7 @@ class Research:
             html = doc.mime in {"text/html", "application/xhtml+xml"}
             page = Page(doc.text, url, not html)
             if html and self.extractor:
+                event(f"Extracting with {resource_label(self.extractor)}")
                 try:
                     data = (
                         await self.net.service(self.extractor, {"html": doc.text}, cfg.read_timeout)
@@ -221,7 +273,6 @@ class Research:
             or page_url(link["url"]).host in self.hosts
         ][:16]
         end = offset + 8000
-        event(f"{method} links={len(links)}")
         return {
             "title": page.title,
             "url": url,
@@ -295,22 +346,23 @@ def create_server(config, valid):
 
     @server.call_tool()
     async def call_tool(name, arguments):
-        start = perf_counter()
         try:
             if not valid() or name not in config.tools():
                 raise Unavailable("Web research unavailable.")
             if name == "sources":
-                return research.sources()
+                available = research.sources()
+                event(
+                    f"Listed {len(available['direct'])} direct sources · mode={config.mode} · no lookup"
+                )
+                return available
             if name == "search":
                 return await research.search(**arguments)
             return await research.read(**arguments, browse=name == "browse")
         except Unavailable as exc:
-            event(f"{name} blocked or unavailable", "WARN")
+            event(f"{name} · {exc}", "WARN")
             raise ValueError(str(exc)) from None
         except Exception:  # noqa: BLE001 - Keep untrusted URLs and server errors out of replies.
             event(f"{name} failed", "WARN")
             raise ValueError("Research failed. Check source, timeout or response format.") from None
-        finally:
-            event(f"{name} elapsed={perf_counter() - start:.2f}s")
 
     return server

@@ -110,8 +110,8 @@ test('the log shows the live prompt, countdown and the redacted confirmation out
   const waiting = {...event, confirmation:'waiting', status:'awaiting_reply', timestamp:'2026-12-25T11:57:01Z'};
   const ready = context.logEntries([], [waiting, event], {...pending, seconds_left:53});
   assert.equal(ready.filter(e => e.live).length, 1);
-  assert.match(ready.at(-1).line, /Awaiting confirmation.*53 seconds left.*computer\.run_command/);
-  assert.match(ready.at(-1).line, /private preview/);
+  assert.match(ready.find(row => row.live).line, /Awaiting confirmation.*53 seconds left.*computer\.run_command/);
+  assert.match(ready.find(row => row.live).line, /private preview/);
   assert.equal(context.filterEntries(ready, 'confirmation', 'INFO', '53 seconds').length, 1);
   assert.equal(context.filterEntries(ready, 'security', 'INFO', 'private preview').length, 0);
   const clarification = context.logEntries([], [
@@ -282,4 +282,73 @@ test('web research filter keeps research diagnostics separate from transcripts',
   const lines = context.filterEntries(entries,'web','INFO','');
   assert.equal(lines.length,1);
   assert.match(lines[0].line,/franki\.web.*results=3/);
+});
+
+test('a live approval retains its phase time when other events arrive', () => {
+  const entries = context.logEntries([], [
+    {timestamp:'2026-01-01T00:00:11Z', category:'external', operation:'tool', status:'started'}
+  ], {recording:'atom-abc.wav', timestamp:'2026-01-01T00:00:10Z', seconds_left:50});
+  assert.equal(entries[0].live, true);
+  assert.equal(entries[1].logger, 'audit');
+});
+
+test('overlapping tools, sources, audit and replies retain sub-millisecond order across polls', () => {
+  const start = '2026-01-01T00:00:00.000100Z';
+  const make = (id, events) => ({
+    recording:'atom-' + id + '.wav', captured_at:start, response:{status:'generating'},
+    timing:{started_at:start, origin:'capture_end_received', milestones:{}, events}
+  });
+  const entry = (elapsed, component, message) => ({elapsed, component, message, level:'INFO'});
+  const a = make('aaaaaaaa1', [
+    entry(.0001, 'response', 'Generating reply'),
+    entry(.0011, 'tools', '#1 web.search · started'),
+    entry(.0012, 'web', 'Direct lookup · Local weather (National Weather Service) · started'),
+  ]);
+  const b = make('aaaaaaaa2', [
+    entry(.0002, 'response', 'Generating reply'),
+    entry(.0014, 'tools', '#1 docs.lookup · started'),
+    entry(.0015, 'tools', '#1 docs.lookup · completed'),
+  ]);
+  const audit = [{timestamp:'2026-01-01T00:00:00.001450Z', category:'docs', operation:'lookup'}];
+  const select = (src, id = '') => context.filterEntries(context.logEntries([b,a], audit), src, 'INFO', '', id);
+  const live = Array.from(select('all'), e => e.line);
+  assert.match(live.at(-1), /docs.lookup · completed/);
+  assert.equal(select('tools').length, 4);
+  assert.equal(select('web').length, 2);
+  assert.equal(select('all', 'aaaaaaaa1').length, 4);
+  a.timing.events.push(entry(.0016, 'web', 'Direct lookup · Local weather · 1 result'),
+    entry(.0017, 'tools', '#1 web.search · completed'));
+  a.timing.milestones.response_ready = .0018;
+  a.response = {status:'completed', text:'Forecast', tools_used:[{server:'web', tool:'search', ok:true}]};
+  const finished = select('all');
+  assert.deepEqual(Array.from(finished, e => e.line).slice(0,live.length), live);
+  assert.deepEqual(Array.from(finished, e => e.logger),
+    ['receiver','receiver','response','response','tools','web','audit','tools','tools','web','tools','response']);
+  assert.equal(select('web').length, 4);
+  assert.equal(select('tools','aaaaaaaa1').length, 4);
+  assert.match(finished.at(-1).line, /Forecast/);
+});
+
+test('older calls are marked as summaries and an empty trace is explicit', () => {
+  const reply = tools_used => context.filterEntries(context.logEntries([{
+    recording:'atom-old.wav', captured_at:'2026-01-01T00:00:00Z',
+    response:{status:'completed', tools_used}
+  }], []), 'tools','INFO','');
+  assert.match(reply([])[0].line, /No tool calls recorded/);
+  assert.equal(reply(undefined).length, 0);
+  assert.match(reply([{server:'web', tool:'sources', ok:true}])[0].line, /call time unavailable.*web.sources/);
+});
+
+test('retry progress excludes playback from a previous attempt and orders a failed response last', () => {
+  const start = '2026-01-01T00:00:00Z';
+  const record = {
+    recording:'atom-retry.wav', captured_at:start,
+    response:{status:'error', error:'Unable to answer'},
+    speech:{status:'played'},
+    timing:{started_at:start, origin:'response_enqueued', milestones:{response_ready:2},
+      events:[{elapsed:.5, component:'tools', level:'INFO', message:'Tools unavailable for retries'}]}
+  };
+  const lines = context.filterEntries(context.logEntries([record],[]), 'all', 'INFO', '');
+  assert.deepEqual(Array.from(lines, e => e.logger), ['receiver','worker','tools','response']);
+  assert.match(lines.at(-1).line, /Unable to answer/);
 });

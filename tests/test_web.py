@@ -602,3 +602,75 @@ async def test_weather_location_uses_only_nws_and_preserves_leading_zero():
     net.public.return_value = Document("https://forecast.weather.gov/zipcity.php", "", "text/html")
     with pytest.raises(Unavailable, match="No NWS location"):
         await weather_location(net, "00000")
+
+
+async def test_live_debug_events_persist_before_search_finishes(tmp_path, monkeypatch):
+    settings = Settings(tmp_path)
+    settings.save_research(WEB)
+    timing = TurnTiming(tmp_path / "capture.wav", "capture_end_received")
+    timing.save("response_queued")
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def wait_for_provider(*args):
+        entered.set()
+        await release.wait()
+        return document({"results": [{"title": "Private title", "url": URL}]})
+
+    monkeypatch.setattr(Network, "service", wait_for_provider)
+    token = current.set(timing)
+    try:
+        async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as tools:
+            task = asyncio.create_task(tools.call("web__search", {"query": "latest uniqueXYZ"}))
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                live = TurnTiming.read(timing.recording)["events"]
+                assert live[-2]["message"] == "#1 web.search · started"
+                assert live[-1]["message"].startswith("General search · General")
+                assert not task.done()
+            finally:
+                release.set()
+                await task
+            await tools.call("computer__run_command", {"command": "private_action"})
+    finally:
+        current.reset(token)
+    events = TurnTiming.read(timing.recording)["events"]
+    assert events[: len(live)] == live
+    assert "1 result" in events[-3]["message"]
+    assert "#1 web.search · completed" in events[-2]["message"]
+    assert "denied by policy" in events[-1]["message"]
+    assert [e["elapsed"] for e in events] == sorted(e["elapsed"] for e in events)
+    for private in ["uniqueXYZ", "Private title", URL, "private_action", ENDPOINT]:
+        assert private not in json.dumps(events)
+
+
+async def test_debug_fallback_records_failures_and_configured_sources(tmp_path):
+    timing = TurnTiming(tmp_path / "capture.wav", "capture_end_received")
+    network = AsyncMock()
+    network.public.side_effect = TimeoutError("private hostname")
+    network.service.return_value = document({"results": []})
+    research = Research(WebSettings(**WEB), network)
+    token = current.set(timing)
+    try:
+        await research.search("wikipedia")
+        network.public.side_effect = None
+        network.public.return_value = Document(URL, "Private article", "text/plain")
+        await research.read("https://en.wikipedia.org/wiki/Private_article")
+    finally:
+        current.reset(token)
+    events = timing.data["events"]
+    assert [e["level"] for e in events] == ["INFO", "WARN", "INFO", "INFO", "INFO", "INFO", "INFO"]
+    for row, text in zip(
+        events,
+        [
+            "Reference (wikipedia) · started",
+            "timed out",
+            "expanding to general search",
+            "General search · General",
+            "0 results",
+            "Read · Reference",
+            "http · 0 links",
+        ],
+        strict=True,
+    ):
+        assert text in row["message"]
+    assert "private" not in json.dumps(events).lower()

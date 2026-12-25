@@ -95,6 +95,8 @@ Franki does not archive raw web responses. Your transcript, answer and ordinary 
 
 ## Troubleshoot and measure
 
-Under **Debug log → Web research**, check the resource type, position in the resource list, duration, result count, fallback and failure lines. These events omit queries and URLs. Recording logs can still contain sensitive transcripts and replies. If tools are missing, check both switches, the reply model's tool support and the selected mode. Rename any older external MCP server called `web` and review its permissions again.
+Under **Debug log → Web research**, follow calls and lookups in time order. `web.sources` lists the configuration. A **Direct lookup** or **General search** shows the configured name, start, result count or failure, and duration. When Franki broadens a search, the reason appears before the next lookup. A page read shows the matched resource or **public page** when no single source matches. A lookup shows what Franki retrieved. The model may use only part of the result.
+
+Choose recognizable resource names without secrets. Tool and source events omit arguments, queries, page URLs and response bodies. Transcripts and spoken replies in the same log may contain sensitive information. If tools are missing, check both switches, the reply model's tool support and the selected mode. Rename any older external MCP server called `web` and review its permissions again.
 
 For repeatable comparisons, use the same host and questions and record median and 95th-percentile retrieval time, failed requests and whether sources supported the answer. Compare direct, search, ordinary reading and rendered reading separately. Model and speech time are additional. Check service resource use on its own host. Keep longer investigations in [background tasks](tools.md).

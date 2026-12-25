@@ -676,12 +676,16 @@ class ResponseWorker:
             return NO_PENDING
         elif voice and not live:
             # Recovery and UI retries never receive a tool session.
+            if timing:
+                timing.event("tools", "Tools unavailable for retries and recovered recordings")
             with stage("answer_generation"):
                 answer = await self.client.generate(text, config)
             self._check_size(answer)
             self.conversations.store.archive_unrouted(path, text, answer, exposure=exposure)
             return answer
         else:
+            if timing:
+                timing.event("context", "Selecting conversation history")
             with stage("topic_selection"):
                 context = await self.conversations.prepare(self.client, text, config, path.name)
             topic = context.topic
@@ -803,6 +807,7 @@ class ResponseWorker:
             else:
                 result.update(status="generating", provider=config.provider, model=config.model)
                 write_private(self.sidecar(path), json.dumps(result))
+                timing.event("response", f"Generating reply · {config.provider} · {config.model}")
                 # The manager promotes live work independently of the foreground queue.
                 async with asyncio.timeout(
                     BACKGROUND_LIMIT if timing.background else 180
@@ -837,6 +842,8 @@ class ResponseWorker:
             print(f"Response failed for {path.name}: {type(error).__name__}", file=sys.stderr)
         finally:
             try:
+                if result.get("status") != "completed":
+                    timing.mark("response_ready")
                 write_private(self.sidecar(path), json.dumps(result, ensure_ascii=False))
             except OSError:
                 print(f"Could not save response status for {path.name}", file=sys.stderr)

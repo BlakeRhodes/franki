@@ -48,7 +48,8 @@ main:has(#console:not([hidden]) #panel-debug:not([hidden])){
 .terminal button:disabled{cursor:default;opacity:.55}
 .log-controls,.log-footer{padding:10px 14px;gap:9px;flex-wrap:wrap}
 .log-controls input[type=search]{flex:1 1 150px;min-width:120px;background:#10161b;font-weight:400}
-.log-controls select{padding:0 6px}
+.log-controls select{padding:0 6px;max-width:100%}
+#log-request{width:178px}
 .log-controls input::placeholder{color:#90a0ad}
 .log-controls .checkbox{margin:0 6px;gap:7px}
 .log-controls input[type=checkbox]{accent-color:#8fdcb2;width:15px;height:15px;margin:0}
@@ -68,6 +69,8 @@ main:has(#console:not([hidden]) #panel-debug:not([hidden])){
 #debug-log .stamp{color:#8c9eae}
 #debug-log .context{color:#a695cc}
 #debug-log .component{color:#70c9dc}
+#debug-log .tools{color:#c6b5ff}
+#debug-log .web{color:#7ae1c2}
 #debug-log .DEBUG{color:#91adf3}
 #debug-log .INFO{color:#77d69c}
 #debug-log .WARN{color:#ffcd72}

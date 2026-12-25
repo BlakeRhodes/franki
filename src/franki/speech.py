@@ -343,6 +343,7 @@ class SpeechWorker:
             try:
                 self.speaker.check(path, token)
                 write_private(self.sidecar(path), json.dumps(result))
+                timing.event("speech", "Speech synthesis started")
                 output = self.output / path.name
                 with stage("speech_synthesis"):
                     await asyncio.get_running_loop().run_in_executor(
@@ -353,6 +354,7 @@ class SpeechWorker:
                 self.speaker.check(path, token)
                 result.update(status="speaking", audio=output.name)
                 write_private(self.sidecar(path), json.dumps(result))
+                timing.event("speech", "Sending audio to Echo")
                 with stage("playback"):
                     await self.speaker.play(path, token, output)
                 if self.confirmations:
@@ -375,6 +377,7 @@ class SpeechWorker:
             finally:
                 timing.quiet()
                 try:
+                    timing.mark("speech_finished")
                     write_private(self.sidecar(path), json.dumps(result))
                 except OSError:
                     print(f"Could not save speech status for {path.name}", file=sys.stderr)

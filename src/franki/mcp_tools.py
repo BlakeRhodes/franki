@@ -174,6 +174,8 @@ class Toolbox:
         if call_id:
             if call_id in self._provider_calls:
                 self._count_call()
+                if timing := current.get():
+                    timing.event("tools", "Duplicate call ID · blocked", "WARN")
                 if self.audit:
                     self.audit.record("policy", "duplicate_call", decision="deny", status="blocked")
                 return ToolMessage(
@@ -213,6 +215,8 @@ class Toolbox:
         timing = current.get()
         limit = 48 if timing and timing.task_id else 12
         if self.calls >= limit:
+            if timing:
+                timing.event("tools", "Tool call limit reached · blocked", "WARN")
             if self.audit:
                 self.audit.record("capacity", "tool_budget", decision="deny", status="exhausted")
             raise ToolLimit
@@ -221,7 +225,10 @@ class Toolbox:
     async def _dispatch(self, name, arguments, action=None):
         self._count_call()
         route = self.routes.get(name)
+        timing = current.get()
         if not route:
+            if timing:
+                timing.event("tools", "Unknown or disconnected tool · blocked", "WARN")
             if self.audit:
                 self.audit.record("policy", "unknown_tool", decision="deny", status="blocked")
             return json.dumps({"ok": False, "error": "This tool is not connected."})
@@ -229,8 +236,14 @@ class Toolbox:
         ok = False
         trace = {"server": server, "tool": original}
 
+        started = None
+        if timing:
+            timing.tool_requests += 1
+            label = f"#{timing.tool_requests} {name.replace('__', '.', 1)}"
+
         def log(decision, status):
-            return not self.audit or self.audit.tool(
+            nonlocal started
+            audited = not self.audit or self.audit.tool(
                 server,
                 original,
                 arguments,
@@ -239,8 +252,30 @@ class Toolbox:
                 confirmation="approved" if action else None,
             )
 
+            if timing:
+                outcome, level = {
+                    "started": ("approved · started" if action else "started", "INFO"),
+                    "completed": ("completed", "INFO"),
+                    "pending": ("confirmation requested", "INFO"),
+                    "blocked": (
+                        "confirmation unavailable" if decision == "confirm" else "denied by policy",
+                        "WARN",
+                    ),
+                    "unverified": ("could not verify target", "WARN"),
+                    "interrupted": ("interrupted", "WARN"),
+                    "result_too_large": ("result too large", "ERROR"),
+                    "failed": ("failed", "ERROR"),
+                }[status]
+                if not audited and status in {"started", "pending", "blocked"}:
+                    outcome, level = "audit unavailable · blocked", "ERROR"
+                if started is not None:
+                    outcome += f" · {perf_counter() - started:.3f}s"
+                elif status == "started":
+                    started = perf_counter()
+                timing.event("tools", f"{label} · {outcome}", level)
+            return audited
+
         authorization = "deny"
-        timing = current.get()
         try:
             if not isinstance(arguments, dict):
                 raise TypeError("Tool arguments must be an object")
@@ -581,6 +616,14 @@ class MCPRegistry:
                     toolbox.errors.append(f"MCP server {spec['name']} is unavailable.")
             if timing := current.get():
                 timing.duration("mcp_connect", perf_counter() - started)
+                for error in toolbox.errors:
+                    timing.event("mcp", error, "ERROR")
+                web = any(name.startswith("web__") for name in toolbox._tools)
+                timing.event(
+                    "mcp",
+                    f"{len(toolbox._tools)} tools available · web research "
+                    + (config.mode if web and config else "unavailable"),
+                )
             yield toolbox
         finally:
             # Close connections normally, without passing a caller's provider

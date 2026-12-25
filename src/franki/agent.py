@@ -186,9 +186,16 @@ class Agent:
             )
         if state.get("attempted_check"):
             extra += " Finish outstanding steps or explain the specific reason you cannot."
+        event("agent", f"Model request {self.rounds} started")
         with stage("model_requests"):
             step = await self.request(self.messages(), extra)
         self.calls = list(step.calls)
+        count = len(self.calls)
+        event(
+            "agent",
+            f"Model request {self.rounds} returned · {count} tool call"
+            + ("" if count == 1 else "s"),
+        )
         self.answer = step.answer.strip()
         if self.calls:
             if self.toolbox is None:
@@ -200,6 +207,7 @@ class Agent:
 
     async def plan(self, call):
         self.toolbox._count_call()
+        event("tools", "write_todos · started")
         try:
             args = json.loads(call.arguments) if isinstance(call.arguments, str) else call.arguments
             identifier = call.identifier or uuid4().hex
@@ -242,6 +250,13 @@ class Agent:
         call = self.calls[0]
         if call.name == TODO.name:
             self.observation = await self.plan(call)
+            if timing := current.get():
+                ok = self.observation["ok"]
+                timing.event(
+                    "tools",
+                    "write_todos · " + ("completed" if ok else "failed"),
+                    "INFO" if ok else "ERROR",
+                )
         else:
             try:
                 reply = await self.toolbox.invoke(call.name, call.arguments, call.identifier)

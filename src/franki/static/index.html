@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Franki · Host</title>
-  <link rel="stylesheet" href="/static/style.css?v=web1">
+  <link rel="stylesheet" href="/static/style.css?v=timeline1">
 </head>
 <body>
 <main>
@@ -34,9 +34,13 @@
     <div class="terminal">
       <div class="log-controls">
         <button id="follow" type="button" aria-pressed="true" title="Pause automatic updates">Live</button>
+        <select id="log-request" aria-label="Filter by request">
+          <option value="">All requests</option>
+        </select>
         <select id="log-source" aria-label="Log source">
           <option value="all">All sources</option>
           <option value="recording">Recordings</option>
+          <option value="tools">Tools and sources</option>
           <option value="web">Web research</option>
           <option value="agent">Agent and working sounds</option>
           <option value="context">Context</option>
@@ -260,6 +264,6 @@
   </section>
   </div>
 </main>
-<script src="/static/app.js?v=web2"></script>
+<script src="/static/app.js?v=timeline1"></script>
 </body>
 </html>

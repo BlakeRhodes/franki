@@ -130,6 +130,7 @@ class TranscriptionWorker:
                     path.with_suffix(".json"),
                     json.dumps({"recording": path.name, "status": "transcribing", "text": ""}),
                 )
+                timing.event("stt", "Transcription started")
                 with stage("transcription"):
                     result = await asyncio.get_running_loop().run_in_executor(
                         self.executor, copy_context().run, self.transcriber.transcribe, path
@@ -171,6 +172,8 @@ class TranscriptionWorker:
                 except OSError:
                     print(f"Could not save transcription status for {path.name}", file=sys.stderr)
             finally:
+                if status == "transcription_error":
+                    timing.mark("transcription_ready")
                 if status != "transcription_completed" or self.on_transcribed is None:
                     timing.quiet()
                 timing.save(status)

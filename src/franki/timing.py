@@ -4,7 +4,7 @@ import json
 import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
@@ -18,6 +18,7 @@ class TurnTiming:
     def __init__(self, recording: Path, origin: str, started: float | None = None):
         self.device_session = None
         self.model_requests = 0
+        self.tool_requests = 0
         self.recording = recording
         self.started = perf_counter() if started is None else started
         self.saved = False
@@ -26,10 +27,12 @@ class TurnTiming:
         self.task_id = None
         self.job = None
         self.control_reply = self.resume_goal = None
+        # Align events with the audit clock even when capture started the timer earlier.
+        origin_time = datetime.now(UTC) - timedelta(seconds=perf_counter() - self.started)
         self.data = {
             "attempt": uuid4().hex,
             "recording": recording.name,
-            "started_at": datetime.now(UTC).isoformat(),
+            "started_at": origin_time.isoformat(),
             "origin": origin,
             "status": "pending",
             "stages": {},
@@ -54,7 +57,7 @@ class TurnTiming:
         self.data["milestones"].setdefault(name, max(0.0, perf_counter() - self.started))
 
     def event(self, component, message, level="INFO"):
-        # Only fixed descriptions and counters belong here, never a prompt or tool payload.
+        # Only diagnostic labels and counters belong here, never a prompt or tool payload.
         events = self.data.setdefault("events", [])
         events.append(
             {
@@ -65,7 +68,10 @@ class TurnTiming:
                 "task": self.task_id,
             }
         )
-        del events[:-80]
+        # Leave room for 48 tool calls, their sources and 32 model rounds.
+        if len(events) > 512:
+            del events[:-512]
+            self.data["truncated"] = True
         if self.saved:
             self.save(self.data["status"])
 

@@ -71,6 +71,17 @@ function singleLine(value) {
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '�');
 }
 
+// Date.parse drops sub-millisecond precision. Keep it for sorting, including
+// when an audit event and a fast tool call share the same displayed timestamp.
+function eventTime(value) {
+  const fraction = /\.(\d{3})(\d+)/.exec(value);
+  return Date.parse(value) + (fraction ? Number('0.' + fraction[2]) : 0);
+}
+
+function recordingId(name) {
+  return name.replace(/^atom-/, '').replace(/\.wav$/, '');
+}
+
 function logTime(ms) {
   if (!Number.isFinite(ms)) return '---- -- -- --:--:--.---';
   const date = new Date(ms);
@@ -100,35 +111,41 @@ function logEntries(records, events, pending = null, notices = []) {
     const component = ('franki.' + logger).padEnd(15);
     const body = singleLine(message);
     const parts = [stamp, ' ' + level.padStart(5), context, component, ' : ' + body];
-    entries.push({time, level, source, logger, live, parts, line:parts.join('')});
+    entries.push({time, level, source, id, logger, live, parts, line:parts.join('')});
   }
   for (const record of records) {
     const {recording, transcription:stt, response:reply, speech, timing} = record;
-    const id = recording.replace(/^atom-/, '').replace(/\.wav$/, '');
-    const capture = Date.parse(record.captured_at);
-    const start = Date.parse(timing?.started_at);
+    const id = recordingId(recording);
+    const start = eventTime(timing?.started_at);
+    const capture = timing?.origin === 'capture_end_received' && Number.isFinite(start)
+      ? start : eventTime(record.captured_at);
+    const timeline = timing?.events || [];
+    const has = component => timeline.some(event => event.component === component);
     const marks = timing?.milestones || {};
     const meta = timing?.metadata || {};
     const at = (key, fallback) => Number.isFinite(start) && Number.isFinite(marks[key])
-      ? start + Math.round(marks[key] * 1000) : fallback;
+      ? start + marks[key] * 1000 : fallback;
     const transcribed = at('transcription_ready', capture);
-    const answered = at('response_ready', Math.max(transcribed, Number.isFinite(start) ? start : capture));
-    const played = at('playback_finished', at('first_audio_ack', at('speech_ready', answered)));
+    const lastEvent = Number.isFinite(start) ? start + (timeline.at(-1)?.elapsed || 0) * 1000 : capture;
+    const answered = at('response_ready', Math.max(transcribed, lastEvent));
+    const played = at('playback_finished', at('speech_finished', at('first_audio_ack', at('speech_ready', answered))));
     const log = (time, level, logger, message) => add(time, level, 'recording', id, logger, message);
     const duration = Number.isFinite(meta.recording_seconds) ? ' duration=' + meta.recording_seconds.toFixed(2) + 's' : '';
     log(capture, 'INFO', 'receiver', (record.audio_available === false ? 'Audio removed ' : 'Captured ') + recording + duration);
     if (timing?.origin && timing.origin !== 'capture_end_received') {
       log(Number.isFinite(start) ? start : capture, 'INFO', 'worker', 'Resumed from ' + timing.origin);
     }
-    if (stt?.status) {
+    if (stt?.status && !(['pending','transcribing'].includes(stt.status) && has('stt'))) {
       const level = stt.status === 'error' ? 'ERROR' : stt.status === 'no_speech' ? 'WARN' : 'INFO';
       log(transcribed, level, 'stt', [stt.status, stt.text, stt.error].filter(Boolean).join('  '));
     }
     const ready = at('context_ready', answered);
-    if (reply?.topic?.title) log(ready, 'INFO', 'topic', reply.topic.title);
-    for (const event of timing?.events || []) {
-      const message = event.task ? '[' + event.task.slice(0, 8) + '] ' + event.message : event.message;
-      log(start + Math.round(event.elapsed * 1000), event.level, event.component, message);
+    if (reply?.topic?.title) log(has('response') ? answered : ready, 'INFO', 'topic', reply.topic.title);
+    if (timing?.truncated) log(start, 'WARN', 'timing', 'Earlier events omitted · showing the last 512');
+    for (const event of timeline) {
+      const task = event.task ? '[' + event.task.slice(0, 8) + '] ' : '';
+      const message = event.component === 'web' ? event.message.replace(/^weather #/, 'National Weather Service #') : event.message;
+      log(start + event.elapsed * 1000, event.level, event.component, task + message);
     }
     const selection = meta.context;
     if (reply?.topic_routing_error) log(ready, 'WARN', 'topic', selection ?
@@ -156,17 +173,33 @@ function logEntries(records, events, pending = null, notices = []) {
           'Archive search unavailable. Used conversation history only.');
       }
     }
-    for (const tool of reply?.tools_used || []) {
-      const level = tool.decision === 'deny' ? 'WARN' : tool.ok || tool.decision === 'confirm' ? 'INFO' : 'ERROR';
-      log(answered, level, 'tools', tool.server + '.' + tool.tool + '  ' + toolOutcome(tool));
+    // Older attempts stored only the final trace. Never date those calls as
+    // if their execution time were known, or replay a new trace at reply time.
+    if (!has('tools') && reply?.status === 'completed' && reply.tools_used?.length === 0) {
+      log(answered, 'INFO', 'tools', 'No tool calls recorded for this reply');
     }
-    for (const error of reply?.tool_errors || []) log(answered, 'ERROR', 'mcp', error);
-    if (reply?.status && reply.status !== 'no_speech' && reply.confirmation !== 'requested' &&
+    for (const tool of has('tools') ? [] : reply?.tools_used || []) {
+      const level = tool.decision === 'deny' ? 'WARN' : tool.ok || tool.decision === 'confirm' ? 'INFO' : 'ERROR';
+      log(answered, level, 'tools', 'Reply summary · call time unavailable · ' + tool.server + '.' + tool.tool + '  ' + toolOutcome(tool));
+    }
+    if (!has('mcp')) {
+      for (const error of reply?.tool_errors || []) log(answered, 'ERROR', 'mcp', 'Reply summary · ' + error);
+    }
+    const generating = (has('response') && ['pending','generating'].includes(reply?.status)) ||
+      (reply?.status === 'not_configured' && timing?.status === 'response_queued');
+    if (!generating && reply?.status && reply.status !== 'no_speech' && reply.confirmation !== 'requested' &&
         (reply.status !== 'not_configured' || stt?.status === 'completed')) {
       const level = reply.status === 'error' ? 'ERROR' : reply.status === 'not_configured' ? 'WARN' : 'INFO';
       log(answered, level, 'response', [reply.status, reply.model, reply.text, reply.error].filter(Boolean).join('  '));
     }
-    if (speech?.status && speech.status !== 'idle') {
+    if (has('speech') && Number.isFinite(marks.first_audio_ack)) {
+      log(at('first_audio_ack'), 'INFO', 'speech', 'Echo acknowledged first audio');
+    }
+    const speaking = has('speech') && ['synthesizing','speaking'].includes(speech?.status);
+    // A retry reuses the recording. Its old speech file may still be on disk.
+    const stalePlayback = timing?.origin === 'response_enqueued' && !has('speech') &&
+      !Number.isFinite(marks.speech_finished) && !Number.isFinite(marks.speech_ready);
+    if (!stalePlayback && !speaking && speech?.status && speech.status !== 'idle') {
       const level = speech.status === 'error' ? 'ERROR' : speech.error || ['offline','superseded','needs_firmware'].includes(speech.status) ? 'WARN' : 'INFO';
       const ack = Number.isFinite(marks.first_audio_ack) ? 'firstAudio=' + Math.round(marks.first_audio_ack * 1000) + 'ms' : '';
       const playback = timing?.stages?.playback?.seconds;
@@ -174,8 +207,8 @@ function logEntries(records, events, pending = null, notices = []) {
     }
     if (timing) {
       const view = timingView(timing);
-      log(played, 'DEBUG', 'timing', view.summary);
-      for (const [label, value] of view.rows) log(played, 'DEBUG', 'timing', label + ' = ' + value);
+      log(Math.max(lastEvent, played), 'DEBUG', 'timing', view.summary);
+      for (const [label, value] of view.rows) log(Math.max(lastEvent, played), 'DEBUG', 'timing', label + ' = ' + value);
     }
   }
   for (const event of events) {
@@ -183,34 +216,37 @@ function logEntries(records, events, pending = null, notices = []) {
       : ['failed','interrupted','full','result_too_large'].includes(event.status) ? 'ERROR' : 'INFO';
     if (event.confirmation) {
       const target = event.target ? '  target=' + event.target : '';
-      add(Date.parse(event.timestamp), level, 'security', event.session, 'confirm',
+      add(eventTime(event.timestamp), level, 'security', event.session, 'confirm',
         event.category + '.' + event.operation + '  ' + confirmationOutcome(event) + target);
       continue;
     }
     const fields = ['decision','confirmation','status','target'].filter(k => event[k]).map(k => k + '=' + event[k]);
     const detailOnly = event.decision === 'confirm' && event.status === 'pending';
-    add(Date.parse(event.timestamp), detailOnly ? 'DEBUG' : level, 'security', event.session, 'audit',
+    add(eventTime(event.timestamp), detailOnly ? 'DEBUG' : level, 'security', event.session, 'audit',
       [event.category + '.' + event.operation, ...fields].join(' '));
   }
   for (const note of notices) add(note.time, note.level, 'recording', note.id, 'ui', note.text);
-  entries.sort((a,b) => (a.time || 0) - (b.time || 0));
-  // Only the active proposal contains details. Replace this last line on each poll.
+  // Keep the active proposal at its actual phase time, even while later work runs.
   if (pending) {
-    const id = pending.recording.replace(/^atom-/, '').replace(/\.wav$/, '');
+    const id = recordingId(pending.recording);
     const state = pending.seconds_left === null
       ? 'Wait for the Echo to finish speaking'
       : 'Awaiting confirmation · ' + pending.seconds_left + ' seconds left · Reply on the Echo';
-    add(Date.parse(pending.timestamp), 'INFO', 'recording', id, 'confirm',
+    add(eventTime(pending.timestamp), 'INFO', 'recording', id, 'confirm',
       [state, pending.tool, pending.prompt, pending.detail].filter(Boolean).join('  '), true);
   }
-  return entries;
+  return entries.sort((a,b) => (a.time || 0) - (b.time || 0));
 }
 
-function filterEntries(entries, source, level, search) {
+function filterEntries(entries, source, level, search, request = '') {
   const query = search.trim().toLowerCase();
   return entries.filter(entry =>
+    (!request || (entry.source === 'recording' && entry.id === request)) &&
     (source === 'all' || entry.source === source || (source === 'confirmation' && entry.logger === 'confirm') ||
-      (source === 'web' && entry.logger === 'web') ||
+      (source === 'tools' && ['tools','web','mcp'].includes(entry.logger)) ||
+      (source === 'web' && (entry.logger === 'web' ||
+        (entry.logger === 'tools' && /\bweb\./.test(entry.line)) ||
+        (entry.logger === 'mcp' && entry.line.includes('web research')))) ||
       (source === 'agent' && ['agent', 'audio', 'plan', 'verify'].includes(entry.logger)) ||
       (source === 'context' && ['topic', 'context'].includes(entry.logger))) &&
     levels.indexOf(entry.level) >= levels.indexOf(level) &&
@@ -272,7 +308,7 @@ let copyText = '';
 const notices = [];
 
 function notice(message, level = 'INFO') {
-  const id = latestRecording?.replace(/^atom-/, '').slice(0, 8);
+  const id = latestRecording && recordingId(latestRecording);
   notices.push({time:Date.now(), level, text:message, id});
   if (notices.length > 20) notices.shift();
   loadDebugLog(0, true);
@@ -283,9 +319,9 @@ function fitLog() {
 }
 
 function clearLiveProposal() {
-  if (!entries.at(-1)?.live) return;
+  if (!entries.some(item => item.live)) return;
   const top = area.scrollTop;
-  entries.pop();
+  entries = entries.filter(item => !item.live);
   drawLog();
   if (!following) area.scrollTop = top;
 }
@@ -299,15 +335,38 @@ function selectLog() {
   window.getSelection().selectAllChildren(area);
 }
 
+function requestOptions(records, offset) {
+  const select = field('log-request');
+  select.dataset.latest = records.length ? recordingId(records[0].recording) : '';
+  const choices = [['', 'All requests']];
+  if (!offset && records.length) choices.push(['latest', 'Latest request']);
+  for (const record of records) {
+    const id = recordingId(record.recording);
+    const time = logTime(eventTime(record.captured_at)).slice(11,19);
+    const text = singleLine(record.transcription?.text || record.transcription?.status || '');
+    choices.push([id, [time, id.slice(0,8), text.slice(0,60)].filter(Boolean).join(' · ')]);
+  }
+  // Do not close an open menu on each poll.
+  if (select.options.length === choices.length && choices.every(([id, label], i) =>
+    select.options[i].value === id && select.options[i].label === label)) return;
+  const selected = select.value;
+  select.replaceChildren(...choices.map(([id, label]) => new Option(label, id)));
+  select.value = choices.some(([id]) => id === selected) ? selected : '';
+}
+
 function drawLog(reposition = false) {
-  const visible = filterEntries(entries, field('log-source').value, field('log-level').value, field('log-search').value);
+  const source = field('log-source').value;
+  const select = field('log-request');
+  select.disabled = recentEventsOnly(source);
+  const request = select.disabled ? '' : select.value === 'latest' ? select.dataset.latest : select.value;
+  const visible = filterEntries(entries, source, field('log-level').value, field('log-search').value, request);
   copyText = visible.filter(item => !item.live).map(item => item.line).join('\n');
   const text = visible.map(item => item.line).join('\n');
   if (text !== area.textContent) {
     const spans = document.createDocumentFragment();
     for (const [index, item] of visible.entries()) {
       if (index) spans.append('\n');
-      const names = ['stamp', item.level, 'context', 'component', item.live ? 'message waiting' : 'message'];
+      const names = ['stamp', item.level, 'context', 'component ' + item.logger, item.live ? 'message waiting' : 'message'];
       item.parts.forEach((part, column) => {
         const span = document.createElement('span');
         span.className = names[column];
@@ -321,7 +380,6 @@ function drawLog(reposition = false) {
   }
   area.dataset.placeholder = entries.length ? 'No lines match these filters.' : 'No events on this page.';
   field('copy-log').disabled = !copyText;
-  const source = field('log-source').value;
   field('older').disabled = recentEventsOnly(source) || nextOffset === null;
   field('newer').disabled = recentEventsOnly(source) || !historyOffset;
   const page = source === 'security' ? 'Recent security events' :
@@ -482,6 +540,7 @@ async function loadDebugLog(offset, manual = false) {
     historyOffset = offset;
     nextOffset = page.next_offset;
     const pending = !offset && !field('panel-debug').hidden ? page.confirmation : null;
+    requestOptions(page.recordings, offset);
     entries = logEntries(page.recordings, offset ? [] : security.events, pending, offset ? [] : notices);
     drawLog(manual);
   } catch (error) {
@@ -897,6 +956,7 @@ field('log-wrap').onchange = event => {
   area.classList.toggle('no-wrap', !event.target.checked);
   fitLog();
 };
+field('log-request').onchange = () => drawLog(true);
 field('log-level').onchange = () => drawLog(true);
 field('log-search').oninput = () => drawLog(true);
 field('log-source').onchange = async event => {
@@ -915,7 +975,7 @@ field('copy-log').onclick = async () => {
     await navigator.clipboard.writeText(copyText);
     button.textContent = 'Copied';
   } catch {
-    if (!entries.at(-1)?.live) selectLog();
+    if (!entries.some(item => item.live)) selectLog();
     button.textContent = 'Copy manually';
   }
   copyTimer = setTimeout(() => { button.textContent = 'Copy'; }, 1800);
@@ -958,11 +1018,15 @@ field('login').onsubmit = async event => {
     field('console').hidden = false;
     expiration = Date.now() + session.expires_in * 1000;
     setTimeout(lockPage, session.expires_in * 1000);
-    refresh();
+    async function poll() {
+      await refresh();
+      const live = following && !field('panel-debug').hidden && !document.hidden;
+      setTimeout(poll, live ? 1000 : 3000);
+    }
+    poll();
     loadResponseSettings();
     loadMcpSettings();
     loadWebSettings();
-    setInterval(refresh, 3000);
   } catch (error) { field('login-status').textContent = error.message; }
 };
 window.addEventListener('pageshow', event => {

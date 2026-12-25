@@ -1,17 +1,20 @@
 # Logs and troubleshooting
 
-Start at **Debug log** on the signed-in host. Follow a single recording by typing the bracketed ID into the filter. Try a short question with no sensitive details.
+Start at **Debug log** on the signed-in host. Select **Latest request** to follow new recordings, or pick a specific request by time, ID and transcript. **All requests** shows concurrent work together with security events. Try a short question with no sensitive details.
 
 ## Read the console
 
-The newest lines are at the bottom. **Live** checks every three seconds. Scroll up, select text or press **Live** to pause. Press **Paused** to resume at the latest page. **Wrap** switches line wrapping. **Copy** includes matching lines, including private transcripts and replies. It omits the temporary line with live approval details.
+The newest lines are at the bottom. **Live** checks about once a second while the log is visible. Several events can arrive in one update. The log sorts them by when they happened, including fractions of a millisecond that the display rounds down. Scroll up, select text or press **Live** to pause. Press **Paused** to resume at the latest page. **Wrap** switches line wrapping. **Copy** includes matching lines, including private transcripts and replies. It omits the temporary line with live approval details.
 
 - **INFO+** shows the normal flow, warnings and errors. Choose **WARN+** or **ERROR** to narrow it down. **DEBUG+** adds stage times.
 - **Older** and **Newer** page through 20 recordings at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
+- Choose **Tools and sources** to see available tools, numbered calls, source lookups and outcomes. Match a start and completion by recording ID and call number. A denied call never ran. A confirmation request waits for a separate voice reply. Retries and startup recovery have no tools.
+- Choose **Web research** for the web mode, [source names, fallback and result counts](web.md). Listing available sources makes no lookup. A model round with zero tool calls can follow an earlier round that used tools. Check the whole request.
 - Choose **Agent and working sounds** for task starts, plan counts, checks, pauses and background announcements. **DEBUG+** includes working sound clips. If Franki is silent, try **Franki configuration → Working sounds → Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
 - Choose **Confirmations** to follow requests, playback, unclear replies, approvals, cancellations, expiries and outcomes. The highlighted `franki.confirm` line shows details while a decision is pending. When the action ends, the history keeps its status without the private arguments.
 - Choose **Context** to inspect the history selected for a conversation. The `franki.context` line shows recent exchanges, older topic history, tool summaries, archive matches and estimated history tokens. At **DEBUG+** the latest 12 included recording IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
-- Times use the browser’s time zone. The console reconstructs events from saved data. Missing stage times fall back to an earlier milestone or capture time. Tool summaries use the response time. IDs abbreviate recording or session identifiers.
+- Times use the browser’s time zone. Older recordings may lack precise timings. A **Reply summary** at the response time means the call time is unknown. A retry replaces the previous attempt’s timing. Franki keeps up to 512 events per attempt and flags any truncation.
+- **Security** and **Confirmations** show recent activity across requests. Their IDs identify device sessions, which can span multiple recordings.
 
 ## Find the stopping point
 
