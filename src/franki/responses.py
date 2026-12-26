@@ -15,8 +15,8 @@ from franki.agent import PLAN_SCHEMA, Agent, Call, ResponseError, Step
 from franki.confirmation import NO_PENDING, CannotConfirm, PromptRequired, explicit_confirmation
 from franki.conversation import ROUTER_INSTRUCTIONS, ROUTER_SCHEMA, Conversations
 from franki.destinations import direct_client
-from franki.jobs import BACKGROUND_LIMIT
-from franki.mcp_tools import LocalReply, MCPRegistry, ToolLimit
+from franki.mcp_tools import LocalReply, MCPRegistry
+from franki.resources import TaskBudget
 from franki.retention import QUEUE_SIZE
 from franki.settings import OPENAI_MODELS, ResponseSettings, Settings, validate_ollama_url
 from franki.storage import write_private
@@ -256,20 +256,22 @@ class ResponseClient:
         continuation=None,
         approved=None,
     ) -> str:
-        agent = continuation or Agent(text, history)
+        timing = current.get()
+        budget = timing.resources(config) if timing else TaskBudget(config.task_limits)
+        agent = continuation or Agent(text, history, budget)
         provider = self.openai if config.provider == "openai" else self.ollama
 
         async def request(messages, extra):
-            return await provider(messages, config, toolbox, extra)
+            if not agent.budget.reason:
+                return await provider(messages, config, toolbox, extra)
+            try:
+                return await provider(messages, config, None, extra)
+            except Exception as error:
+                # No retries during finalization. The worker can still summarize locally.
+                raise ResponseError("The provider could not summarize the task.") from error
 
         try:
             return await agent.drive(request, toolbox, config.provider, approved)
-        except ToolLimit:
-            if (timing := current.get()) and timing.task_id:
-                raise ResponseError("Background task reached its tool limit.") from None
-            raise ResponseError(
-                "Reached the twelve tool calls allowed per turn. Check completed actions before retrying."
-            ) from None
         except TimeoutError:
             raise ResponseError(
                 "The reply or tool call timed out. An action may have completed; check before retrying."
@@ -306,6 +308,8 @@ class ResponseClient:
             raise ResponseError("Ollama returned an invalid chat response.")
         message = body.get("message")
         if timing := current.get():
+            if timing.budget:
+                timing.budget.report(body.get("prompt_eval_count"), body.get("eval_count"))
             # Record response shape and token counts, never reasoning text or payloads.
             reason = body.get("done_reason")
             diagnostic = {
@@ -329,6 +333,12 @@ class ResponseClient:
         if not isinstance(message, dict):
             raise ResponseError("Ollama returned a chat response without an assistant message.")
         return message
+
+    @staticmethod
+    def openai_usage(response):
+        timing = current.get()
+        if timing and timing.budget and (usage := getattr(response, "usage", None)):
+            timing.budget.report(usage.input_tokens, usage.output_tokens)
 
     async def openai(self, messages, config, toolbox, extra):
         kwargs = self.openai_options(config)
@@ -358,6 +368,7 @@ class ResponseClient:
                 )
         except APIError as error:
             raise self.api_error(error) from None
+        self.openai_usage(response)
         if response.status != "completed":
             raise ResponseError(
                 "The model did not complete a reply. Check the selected model and try a new recording."
@@ -411,11 +422,15 @@ class ResponseClient:
             ) from None
         raw_calls = message.get("tool_calls") or []
         if not isinstance(raw_calls, list):
+            if timing := current.get():
+                timing.resources(config).reject_calls(1)
             raise ResponseError("Ollama returned an invalid tool-call list.")
         calls = []
         for call in raw_calls:
             function = call.get("function") if isinstance(call, dict) else None
             if not isinstance(function, dict) or not isinstance(function.get("name"), str):
+                if timing := current.get():
+                    timing.resources(config).reject_calls(len(raw_calls))
                 raise ResponseError("Ollama returned a tool call without a valid function name.")
             identifier = call.get("id")
             calls.append(
@@ -435,9 +450,11 @@ class ResponseClient:
 
     async def choose_topic(self, text, config, candidates, active) -> dict:
         if timing := current.get():
-            if timing.model_requests >= 8:
-                raise ResponseError("Model request limit reached.")
-            timing.model_requests += 1
+            budget = timing.resources(config)
+            if not budget.request_model(routing=True):
+                raise ResponseError("Reserving the last request for the answer.")
+            if timing.job and timing.job.number:
+                timing.job.save()
         value = json.dumps(
             {
                 "utterance": text,
@@ -471,6 +488,7 @@ class ResponseClient:
                         store=False,
                         **self.openai_options(config),
                     )
+                    self.openai_usage(result)
                     if result.status != "completed":
                         raise ResponseError("Topic selection did not complete.")
                     return json.loads(result.output_text)
@@ -748,15 +766,61 @@ class ResponseWorker:
                     "I couldn't verify the target for confirmation. Please give a specific target."
                 )
             except ResponseError:
-                if not approved:
+                if toolbox.policy.privacy_changed() or (timing.job and not timing.job.valid()):
                     raise
-                answer = "The approved action ran, but I couldn't finish checking the request."
+                if timing.budget.reason or (timing.job and timing.budget.tools):
+                    timing.budget.reason = timing.budget.reason or "provider unavailable"
+                    timing.event("agent", "Provider unavailable · using local summary", "WARN")
+                    answer = ""
+                elif approved:
+                    answer = "The approved action ran, but I couldn't finish checking the request."
+                else:
+                    raise
             finally:
                 result.setdefault("tools_used", []).extend(toolbox.trace)
                 result.setdefault("tool_errors", []).extend(toolbox.errors)
                 activity.extend(toolbox.activity)
+        if timing and timing.budget and timing.budget.reason:
+            answer = self.incomplete(timing, config, result, answer)
         self.archive_reply(topic, path, text, answer, result, exposure, activity)
         return answer
+
+    def incomplete(self, timing, config, result, answer=""):
+        job = timing.job
+        budget = timing.budget
+        result["status"] = "partial"
+        if not answer or len(answer.encode()) > 64000 or "resume" in answer.casefold():
+            progress = job.progress() if job else f"{budget.tracker.evidence} results observed"
+            if job and job.checkpoint.steps and not job.checkpoint.actions:
+                progress = "no successful actions recorded"
+            reason = {
+                "deadline": "I ran out of time.",
+                "stalled": "I stopped because I wasn't making progress.",
+                "provider unavailable": "I lost contact with the model.",
+            }.get(budget.reason, "I couldn't finish the request.")
+            answer = f"{reason} So far, {progress}."
+        if job and job.checkpoint.in_flight:
+            return answer + " A step may have run. Check its result before making a new request."
+        if job and job.checkpoint.unverified:
+            answer += " Some changes still need checking."
+        try:
+            if (
+                job
+                and job.valid()
+                and job.instructions(self.conversations.store, config)
+                and job.register()
+            ):
+                result["status"] = "paused"
+                return (
+                    answer
+                    + f" I saved my progress as task {job.number}. Say “Resume task {job.number}” to continue."
+                )
+        except sqlite3.Error:
+            timing.event("agent", "Original task unavailable", "WARN")
+        return (
+            answer
+            + " I couldn't save resumable progress. Check completed actions before continuing."
+        )
 
     def archive_reply(self, topic, path, text, answer, result, exposure, activity):
         self._check_size(answer)
@@ -797,6 +861,7 @@ class ResponseWorker:
 
     async def process(self, path, config, timing, queued):
         timing_context = current.set(timing)
+        budget = timing.resources(config)
         timing.duration("response_queue", perf_counter() - queued)
         timing.data["metadata"].update(provider=config.provider, model=config.model)
         result = {"recording": path.name, "status": "pending", "text": ""}
@@ -815,16 +880,16 @@ class ResponseWorker:
                 write_private(self.sidecar(path), json.dumps(result))
                 timing.event("response", f"Generating reply · {config.provider} · {config.model}")
                 # The manager promotes live work independently of the foreground queue.
-                async with asyncio.timeout(
-                    BACKGROUND_LIMIT if timing.background else 180
-                ) as timeout:
+                budget.start()
+                async with asyncio.timeout(budget.remaining) as timeout:
                     if timing.job:
                         timing.job.timeout = timeout
                     with stage("response"):
                         answer = await self.answer(transcript["text"], config, path, result)
                 timing.mark("response_ready")
-                result.update(status="completed", text=answer)
-                write_private(path.with_suffix(".response.txt"), answer + "\n")
+                result["text"] = answer
+                if result["status"] == "generating":
+                    result["status"] = "completed"
         except asyncio.CancelledError:
             if not timing.job:
                 raise
@@ -832,10 +897,8 @@ class ResponseWorker:
                 status=timing.job.state if timing.job.state != "running" else "interrupted"
             )
         except TimeoutError:
-            result.update(
-                status="error",
-                error="The turn timed out. Check completed actions before retrying.",
-            )
+            budget.reason = "deadline"
+            result["text"] = self.incomplete(timing, config, result)
             self.settings.audit.record("capacity", "turn_timeout", status="interrupted")
         except Exception as error:  # noqa: BLE001 - Response failures must not stop capture.
             # Never log provider response bodies or credentials.
@@ -847,19 +910,21 @@ class ResponseWorker:
             )
             print(f"Response failed for {path.name}: {type(error).__name__}", file=sys.stderr)
         finally:
+            budget.stop()
+            timing.data["metadata"]["resources"] = budget.diagnostics(
+                result.get("confirmation") or result["status"]
+            )
             try:
                 if result.get("status") != "completed":
                     timing.mark("response_ready")
                 write_private(self.sidecar(path), json.dumps(result, ensure_ascii=False))
+                if result["text"]:
+                    write_private(path.with_suffix(".response.txt"), result["text"] + "\n")
             except OSError:
                 print(f"Could not save response status for {path.name}", file=sys.stderr)
-            if (
-                result.get("status") != "completed"
-                or self.on_response is None
-                or result.get("confirmation")
-            ):
+            if not result["text"] or self.on_response is None or result.get("confirmation"):
                 timing.quiet()
-            spoken = result["text"] if result.get("status") == "completed" else None
+            spoken = result["text"] or None
             if result.get("confirmation") in {"requested", "clarify"}:
                 spoken = self.confirmations.prompt_for(timing)
             if self.jobs and timing.job:

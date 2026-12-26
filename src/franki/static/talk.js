@@ -172,6 +172,7 @@ function setupTalk(field, policyRequest) {
         no_speech:'No speech detected. Try again.',
         not_configured:'Choose a reply model in Franki configuration.',
         paused:'Task paused.',
+        partial:'Task incomplete. Check the debug log.',
         superseded:'Superseded by a new recording.',
         cancelled:'Task cancelled.'
       };

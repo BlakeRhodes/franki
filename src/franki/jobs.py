@@ -1,7 +1,6 @@
 """Live Echo jobs, voice controls and private restart checkpoints."""
 
 import asyncio
-import hashlib
 import json
 import re
 import sqlite3
@@ -12,13 +11,12 @@ from time import perf_counter
 from weakref import WeakValueDictionary
 
 from franki.confirmation import CannotConfirm, normalize_reply
+from franki.resources import TaskBudget, action_signature
 from franki.shell import plan_command
 from franki.speech import SpeechError
 from franki.transcription import TranscriptionWorker
 
-BACKGROUND_AFTER = 15
 PROGRESS_EVERY = 60
-BACKGROUND_LIMIT = 3600
 MAX_BACKGROUND = 2
 CARDINALS = [
     "zero",
@@ -60,6 +58,7 @@ class Checkpoint:
     effects: list[str] = field(default_factory=list)
     in_flight: str | None = None
     unverified: list[str] = field(default_factory=list)
+    usage: dict = field(default_factory=dict)
 
 
 class JobStore:
@@ -86,7 +85,8 @@ class JobStore:
         with closing(sqlite3.connect(self.path)) as db, db:
             if number is None:
                 return db.execute("INSERT INTO tasks(data) VALUES (?)", (data,)).lastrowid
-            db.execute("UPDATE tasks SET data=? WHERE number=?", (data, number))
+            if not db.execute("UPDATE tasks SET data=? WHERE number=?", (data, number)).rowcount:
+                raise sqlite3.OperationalError("Missing task checkpoint")
             return number
 
     def remove(self, number):
@@ -106,8 +106,13 @@ class Job:
         self.timeout = None
         self.pausing = False
         self.last_progress = None
+        self.budget = None
+        self.try_background = None
 
-    def bind(self, timing):
+    def bind(self, timing, config):
+        if self.budget is None or timing.resume_goal:
+            self.budget = TaskBudget(config.task_limits, self.checkpoint.usage)
+        timing.budget = self.budget
         self.pausing = False
         self.timing = timing
         timing.job = self
@@ -128,20 +133,30 @@ class Job:
 
     def save(self):
         if self.number is not None:
+            self.checkpoint.usage = self.budget.totals()
             self.manager.store.save(self.number, self.checkpoint)
 
-    def promote(self):
-        if not self.number:
-            try:
+    def register(self):
+        try:
+            if self.number is None:
+                self.checkpoint.usage = self.budget.totals()
                 self.number = self.manager.store.save(None, self.checkpoint)
-            except sqlite3.Error:
-                self.timing.event("agent", "Background checkpoint unavailable", "ERROR")
-                return False
-            self.manager.jobs[self.number] = self
+                self.manager.jobs[self.number] = self
+            else:
+                self.save()
+        except sqlite3.Error:
+            self.timing.event("agent", "Task checkpoint unavailable", "ERROR")
+            return False
+        self.timing.task_id = str(self.number)
+        return True
+
+    def promote(self, reason):
+        if not self.register():
+            return False
+        self.budget.promote(reason)
         self.timing.background = True
         if self.timeout and not self.timeout.expired():
-            self.timeout.reschedule(asyncio.get_running_loop().time() + BACKGROUND_LIMIT)
-        self.timing.task_id = str(self.number)
+            self.timeout.reschedule(asyncio.get_running_loop().time() + self.budget.remaining)
         self.timing.quiet()
         self.timing.event("agent", "Working in the background")
         self.last_update = perf_counter()
@@ -218,15 +233,8 @@ class Job:
         voice.captured(self.timing)
         voice.transcribed(self.timing, {"status": "completed", "text": text})
 
-    @staticmethod
-    def signature(server, tool, arguments):
-        key = arguments
-        if server == "computer":
-            key = [arguments["command"], arguments["working_directory"]]
-        return hashlib.sha256(json.dumps([server, tool, key], sort_keys=True).encode()).hexdigest()
-
     def repeated(self, server, tool, arguments):
-        return self.signature(server, tool, arguments) in self.checkpoint.effects
+        return action_signature(server, tool, arguments) in self.checkpoint.effects
 
     @asynccontextmanager
     async def dispatch(self, server, tool, arguments):
@@ -239,7 +247,7 @@ class Job:
             plan = plan_command(**arguments)
             targets = [str(Path(p).resolve()) for p in plan.state["targets"]]
             effect = plan.destructive or bool(targets)
-        digest = self.signature(server, tool, arguments)
+        digest = action_signature(server, tool, arguments)
         cp = self.checkpoint
         if digest in cp.effects or digest == cp.in_flight:
             raise CannotConfirm
@@ -499,7 +507,7 @@ class TaskManager:
             timing.resume_goal = job.instructions(store, config)
             if not timing.resume_goal:
                 return "I can’t access that original request with the current memory settings."
-            job.bind(timing)
+            job.bind(timing, config)
             return None
         if job.timing is not None and self.voice.original is job.timing:
             self.voice.reset()
@@ -517,7 +525,7 @@ class TaskManager:
             return await worker.process(path, config, timing, queued)
         self.forget_removed(worker.conversations.store)
         job = Job(self, Checkpoint(path.name, config.sharing_mask))
-        job.bind(timing)
+        job.bind(timing, config)
         explicit = bool(
             re.search(
                 r"\b(?:in the background|as a background (?:task|job))\b", text, re.IGNORECASE
@@ -527,7 +535,7 @@ class TaskManager:
             original_job = getattr(self.voice.original, "job", None)
             if original_job:
                 job = original_job
-                job.bind(timing)
+                job.bind(timing, config)
             explicit = False
         elif (request := control(text)) and (
             self.jobs or "task" in text.lower() or "job" in text.lower()
@@ -546,11 +554,46 @@ class TaskManager:
                 worker.conversations.store.archive_unrouted(
                     path, text, exposure=config.sharing_mask
                 )
-            if not job.promote():
+            if not job.promote("resume" if timing.resume_goal else "explicit"):
+                if timing.resume_goal:
+                    job.state = "paused"
                 timing.control_reply = (
                     "I couldn’t save that task, so I didn’t start it. Please check local storage."
                 )
                 explicit = False
+
+        def try_background(reason):
+            if (
+                not job.valid()
+                or not self.voice.fresh(timing, text)
+                or self.voice.valid()
+                or self.foreground is not job
+                or self.interruption.done()
+                or job.budget.remaining <= 0
+                or job.budget.active >= config.task_limits.background_seconds
+            ):
+                return False
+            if not job.budget.background and (
+                job.budget.models > config.task_limits.background_models
+                or job.budget.tools > config.task_limits.background_tools
+            ):
+                return False
+            if not job.number and not self.available():
+                if job.budget.promotion != "capacity":
+                    timing.event("agent", "Both background slots occupied")
+                    job.budget.promotion = "capacity"
+                return False
+            if not job.number:
+                worker.conversations.store.archive_unrouted(
+                    path, text, exposure=config.sharing_mask
+                )
+            if not job.promote(reason):
+                job.budget.promotion = "checkpoint unavailable"
+                return False
+            self.interruption.set_result(None)
+            return True
+
+        job.try_background = try_background
         self.foreground = job
         self.interruption = asyncio.get_running_loop().create_future()
         task = job.runner = asyncio.create_task(worker.process(path, config, timing, queued))
@@ -570,7 +613,9 @@ class TaskManager:
                 # Start under the live capture before accepting another queued utterance.
                 await asyncio.sleep(0)
             else:
-                remaining = max(0, timing.started + BACKGROUND_AFTER - perf_counter())
+                remaining = max(
+                    0, timing.started + config.task_limits.promotion_seconds - perf_counter()
+                )
                 done, _ = await asyncio.wait(
                     {task, self.interruption},
                     timeout=remaining,
@@ -578,28 +623,25 @@ class TaskManager:
                 )
                 if self.interruption in done:
                     return
-                if (
-                    not done
-                    and job.valid()
-                    and self.voice.fresh(timing, text)
-                    and (job.number or self.available())
-                    and not self.voice.valid()
-                ):
-                    if not job.number:
-                        worker.conversations.store.archive_unrouted(
-                            path, text, exposure=config.sharing_mask
-                        )
-                    if job.promote():
-                        return
+                if not done and try_background("elapsed time"):
+                    return
                 if not done:
                     await asyncio.wait(
                         {task, self.interruption}, return_when=asyncio.FIRST_COMPLETED
                     )
         finally:
+            job.try_background = None
             self.foreground = self.interruption = None
 
     def finish(self, timing, result, spoken):
         job = timing.job
+        if job.number and (
+            job.state == "paused"
+            or result.get("confirmation") in {"requested", "clarify"}
+            or result["status"] == "error"
+        ):
+            # A user pause can interrupt a provider attempt between tool checkpoints.
+            job.register()
         if job.state in {"cancelled", "paused", "superseded"}:
             return
         if result.get("confirmation") in {"requested", "clarify"}:

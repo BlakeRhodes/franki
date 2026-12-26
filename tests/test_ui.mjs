@@ -359,7 +359,7 @@ test('configuration navigation keeps both menus in sync and reveals invalid mode
     add(option) { this.options.push(option); },
     closest() { return {getBoundingClientRect: () => ({top:0})}; }
   };
-  const ids = ['config-model', 'config-privacy', 'working-sounds'];
+  const ids = ['config-model', 'config-privacy', 'working-sounds', 'config-limits'];
   const buttons = ids.map(id => ({
     textContent:id,
     'aria-controls':id,
@@ -368,7 +368,7 @@ test('configuration navigation keeps both menus in sync and reveals invalid mode
     removeAttribute(name) { delete this[name]; }
   }));
   const panels = Object.fromEntries(ids.map(id => [id, {id}]));
-  panels['config-model'].addEventListener = (name, handler) => { panels['config-model'][name] = handler; };
+  for (const panel of Object.values(panels)) panel.addEventListener = (name, handler) => { panel[name] = handler; };
   const form = {};
   const fields = {...panels, 'config-section':menu, 'response-settings':form};
   const page = vm.createContext({
@@ -386,6 +386,9 @@ test('configuration navigation keeps both menus in sync and reveals invalid mode
   assert.equal(form.hidden, false);
   assert.equal(buttons[1]['aria-current'], 'true');
   assert.equal(panels['config-model'].hidden, true);
+  panels['config-limits'].invalid();
+  assert.equal(menu.value, 'config-limits');
+  assert.equal(form.hidden, false);
   panels['config-model'].invalid();
   assert.equal(menu.value, 'config-model');
   assert.equal(buttons[1]['aria-current'], undefined);
@@ -456,4 +459,20 @@ test('browser acknowledges only finished playback and drops cancelled audio', ()
   sources[1].onended();
   assert.ok(sources[1].stopped);
   assert.equal(events.filter(event => event.type === 'speaker_finished').length,1);
+});
+
+test('resource totals survive omitted events and appear in the agent filter', () => {
+  const resources = {
+    model_requests:60, model_allowance:80, max_models:128,
+    tool_attempts:59, tool_allowance:80, max_tools:256, input_tokens:600, output_tokens:40,
+    active_seconds:30, promotion:'resource use', extensions:{model:3,tool:1},
+    stalls:1, recoveries:2, reason:'completed',
+    cumulative:{model_requests:90,tool_attempts:72,total_tokens:800}
+  };
+  const rows = context.logEntries([{recording:'atom-12345678.wav',
+    timing:{started_at:'2026-01-01T00:00:00Z',truncated:true,metadata:{resources}}}], []);
+  const [summary] = context.filterEntries(rows, 'agent', 'INFO', 'Model requests');
+  assert.match(summary.line, /60\/80 .*128.*59\/80 .*256.*600 input and 40 output/);
+  assert.match(summary.line, /resource use.*3 model, 1 tool.*1 stalls.*2 recovery attempts.*completed/);
+  assert.match(summary.line, /including earlier runs 90 requests, 72 tools, 800 tokens/);
 });

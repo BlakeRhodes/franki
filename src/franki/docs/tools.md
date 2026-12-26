@@ -20,9 +20,15 @@ Under **Franki configuration → Working sounds**, switch grumbling on or off, s
 
 Include the goal and **“in the background”** in one request. Try “Count the files in my home folder in the background.” You can also say “as a background task” or “as a background job”. Wait for the task number before asking another question. Starting another recording sooner can interrupt a foreground request.
 
-Franki can also move an unfinished live request into the background about **15 seconds after recording ends** if no approval is pending. Up to **two** tasks can be active, including tasks waiting for approval. If both slots are busy, an ordinary request stays in the foreground. For an explicit background request, Franki asks you to pause a task or try later.
+Franki can also move a live request into the background automatically. By default, new results or verified changes can trigger a move at **six model requests or nine tool attempts**. An unfinished request can also move about **15 seconds after recording ends**. No approval can be pending. The task keeps its original goal, previous results, resource use and outstanding checks. Once it moves, you can ask another question.
+
+Up to **two** tasks can be active, including tasks waiting for approval. If both slots are busy, an ordinary request stays in the foreground. For an explicit background request, Franki asks you to pause a task or try later.
 
 Background tasks use spoken progress updates instead of grumbles. Franki checks progress about once a minute and announces changes on the device that started the task when voice is idle. A result can replace a queued update. Short tasks may finish before you hear a task number. Look under **Debug log → Agent and working sounds** for task numbers, plan counts and checks.
+
+A productive investigation can earn more model requests or tool attempts. Repeating the same result or rewriting a plan alone does not earn more attempts. You can change the thresholds under [Task resource limits](providers.md).
+
+If Franki runs out of room or stops making progress, listen for a summary of what remains. When she gives you a resume command, you can continue with a fresh background allowance. Usage from previous runs stays in the task totals. A partial reply without a resume command means you should check the results before requesting more work.
 
 ## Check progress, pause, resume or cancel a task
 

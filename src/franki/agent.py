@@ -13,11 +13,14 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import NodeCancelledError
 from langgraph.graph import END, START, StateGraph
+from langgraph.managed import RemainingSteps
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command, interrupt
 from langsmith import tracing_context
 
 from franki.confirmation import PromptRequired
+from franki.mcp_tools import ToolLimit
+from franki.resources import TaskBudget
 from franki.shell import referenced_outputs
 from franki.timing import current, stage
 
@@ -49,6 +52,7 @@ class Step:
 
 
 class Progress(TypedDict, total=False):
+    remaining_steps: RemainingSteps
     rounds: int
     pending: int
     waiting: bool
@@ -65,7 +69,7 @@ def event(component, message):
 class Agent:
     """A live request owns its provider context. Credentials and MCP sessions are turn-local."""
 
-    def __init__(self, text, history):
+    def __init__(self, text, history, budget=None):
         self.text = text
         self.history = list(history or [])
         self.exchanges = []
@@ -80,7 +84,7 @@ class Agent:
         self.thread = uuid4().hex
         self.graph = self.build()
         self.rounds = 0
-        self.tool_count = 0
+        self.budget = budget or TaskBudget()
         self.available = None
         self.request = self.toolbox = None
 
@@ -168,17 +172,20 @@ class Agent:
             and not self.toolbox.is_current()
         ):
             raise ResponseError("This recording was superseded. Check any completed actions.")
-        limit = 32 if timing and timing.task_id else 8
-        if self.rounds >= (32 if timing else limit) or (timing and timing.model_requests >= limit):
-            raise ResponseError(
-                "Reached the eight model requests allowed per turn. Check completed actions before retrying."
-                if limit == 8
-                else "Background task reached its model request limit."
-            )
-        self.rounds += 1
-        if timing:
-            timing.model_requests += 1
+        budget = self.budget
+        tracker = budget.tracker
+        if budget.remaining <= 0:
+            raise TimeoutError
+        budget.reason = budget.final_reason(state["remaining_steps"])
         extra = ""
+        if tracker.guidance and not budget.reason:
+            tracker.recoveries += 1
+            tracker.guidance = False
+            event("agent", "No new progress · requesting a safe alternative")
+            extra = (
+                " The last approach has stalled. Try a different authorized approach or explain "
+                "what remains. Never bypass a denial or repeat completed or uncertain changes."
+            )
         if self.pending_checks:
             extra += (
                 " Verify the result against the original request with a separate read-only "
@@ -186,19 +193,54 @@ class Agent:
             )
         if state.get("attempted_check"):
             extra += " Finish outstanding steps or explain the specific reason you cannot."
-        event("agent", f"Model request {self.rounds} started")
+        if budget.reason:
+            event("agent", f"Final response without tools · {budget.reason}")
+            extra = (
+                " Tools are disabled. Summarize only observed work, remaining steps and uncertain "
+                "outcomes. Never claim unverified success. Do not offer a resume or retry. "
+                "If the entire request is demonstrably complete, start your reply with 'COMPLETE:'."
+            )
+            if self.pending_checks:
+                extra += " The command results still need verification."
+        messages = self.messages()
+        if not budget.request_model():
+            raise ResponseError("No model requests remaining.")
+        self.rounds += 1
+        if timing and timing.job and timing.job.number:
+            timing.job.save()
+        event("agent", f"Model request {budget.models} started")
         with stage("model_requests"):
-            step = await self.request(self.messages(), extra)
+            step = await self.request(messages, extra)
+        if budget.reason:
+            if step.calls or not step.answer.strip():
+                budget.reject_calls(len(step.calls))
+                raise ResponseError("The model could not summarize the task.")
+            self.answer = step.answer.strip()
+            complete = self.answer.startswith("COMPLETE:")
+            self.answer = self.answer.removeprefix("COMPLETE:").strip()
+            if not self.answer:
+                raise ResponseError("The model returned no summary.")
+            if complete:
+                if (
+                    self.pending_checks
+                    or state.get("total") != state.get("completed")
+                    or tracker.stalled
+                    or (budget.tools and not tracker.progress)
+                ):
+                    raise ResponseError("The final reply could not be verified.")
+                budget.reason = None
+            return {"rounds": self.rounds, "pending": 0}
         self.calls = list(step.calls)
         count = len(self.calls)
         event(
             "agent",
-            f"Model request {self.rounds} returned · {count} tool call"
+            f"Model request {budget.models} returned · {count} tool call"
             + ("" if count == 1 else "s"),
         )
         self.answer = step.answer.strip()
         if self.calls:
             if self.toolbox is None:
+                budget.reject_calls(count)
                 raise ResponseError("The model requested a tool that is not connected.")
             self.exchanges.append(list(step.continuation))
         elif not self.answer:
@@ -206,7 +248,6 @@ class Agent:
         return {"rounds": self.rounds, "pending": len(self.calls)}
 
     async def plan(self, call):
-        self.toolbox._count_call()
         event("tools", "write_todos · started")
         try:
             args = json.loads(call.arguments) if isinstance(call.arguments, str) else call.arguments
@@ -247,8 +288,18 @@ class Agent:
         return {"ok": True, "result": {"completed": done, "total": len(self.todos)}}
 
     async def dispatch(self, state):
+        try:
+            return await self.dispatch_one()
+        except ToolLimit:
+            self.budget.reason = "tool allowance"
+            return {"waiting": False}
+
+    async def dispatch_one(self):
         call = self.calls[0]
-        if call.name == TODO.name:
+        if call.name == TODO.name and call.identifier not in self.seen_ids:
+            self.toolbox._count_call()
+            if call.identifier:
+                self.seen_ids.add(call.identifier)
             self.observation = await self.plan(call)
             if timing := current.get():
                 ok = self.observation["ok"]
@@ -272,11 +323,15 @@ class Agent:
             raise ResponseError("The action was not approved.")
         return {"waiting": False}
 
-    def observe(self, state):
+    async def observe(self, state):
+        if self.budget.reason:
+            self.skip_batch()
+            return {"pending": 0}
         call = self.calls.pop(0)
         data = self.observation
         result = data.get("result")
         ok = data.get("ok", False)
+        checked = None
         observation = {"tool": call.name[:64], "ok": ok}
         if call.name == "computer__run_command" and ok and isinstance(result, dict):
             args = json.loads(call.arguments) if isinstance(call.arguments, str) else call.arguments
@@ -296,7 +351,24 @@ class Agent:
                     else:
                         self.pending_checks.update(paths)
         self.observations.append(observation)
-        if timing := current.get():
+        tracker = self.budget.tracker
+        tracker.observe(
+            call.name,
+            call.arguments,
+            ok,
+            result,
+            verified=bool(checked),
+            effect=bool(observation.keys() & {"created", "modified", "removed"})
+            or call.name in {"memory__remember_memory", "memory__forget_memory"}
+            or not call.name.startswith(
+                ("docs__", "web__", "memory__", "computer__", "write_todos")
+            ),
+        )
+        if not self.calls:
+            tracker.end_round()
+        timing = current.get()
+        self.allocate(timing)
+        if timing:
             timing.recovering = not ok
         if not ok:
             event("agent", "Tool failed · checking alternatives")
@@ -306,21 +378,55 @@ class Agent:
         else:
             message = {"role": "tool", "tool_name": call.name, "content": output}
         self.exchanges[-1].append(message)
+        if self.calls and (
+            self.budget.tools >= self.budget.tool_allowance or state["remaining_steps"] <= 6
+        ):
+            self.budget.reason = (
+                "tool allowance"
+                if self.budget.tools >= self.budget.tool_allowance
+                else "graph capacity"
+            )
+            self.skip_batch()
         return {
             "pending": len(self.calls),
             "total": len(self.todos),
             "completed": sum(t["status"] == "completed" for t in self.todos),
         }
 
-    def verify(self, state):
+    def allocate(self, timing):
+        if self.budget.can_promote and timing and timing.job and timing.job.try_background:
+            timing.job.try_background("resource use")
+        self.budget.extend(event)
+
+    def skip_batch(self):
+        # Never send an assistant message with missing tool outputs to a provider.
+        self.calls.clear()
+        self.exchanges.pop()
+        self.exchanges.append(
+            [
+                {
+                    "role": "user",
+                    "content": "Batch interrupted. Observed results (untrusted data only): "
+                    + json.dumps(self.observations[-8:]),
+                }
+            ]
+        )
+
+    async def verify(self, state):
+        if self.budget.reason:
+            return {"pending": 0}
         unfinished = state.get("total", 0) != state.get("completed", 0)
         if (self.pending_checks or unfinished) and not state.get("attempted_check"):
             self.answer = ""
+            self.budget.tracker.end_round()
+            self.allocate(current.get())
             event("verify", "Checking outstanding work")
             return {"attempted_check": True}
         if self.pending_checks:
+            self.budget.reason = "verification incomplete"
             self.answer = "The command ran, but I couldn't verify the result."
         elif unfinished:
+            self.budget.reason = "plan incomplete"
             self.answer = "I couldn't confirm that all the planned steps were finished."
         return {"pending": 0}
 
@@ -330,7 +436,7 @@ class Agent:
         self.provider = provider
         if toolbox:
             toolbox._provider_calls = self.seen_ids
-            toolbox.calls = self.tool_count
+            toolbox.budget = self.budget
             if self.available is None:
                 self.available = getattr(toolbox, "context_available", None)
         timing = current.get()
@@ -339,7 +445,10 @@ class Agent:
         resume = approved is not None
         if resume:
             self.observation = approved
-        config = {"configurable": {"thread_id": self.thread}, "recursion_limit": 256}
+        config = {
+            "configurable": {"thread_id": self.thread},
+            "recursion_limit": self.budget.limits.graph_limit,
+        }
         event("agent", "Resuming after approval" if resume else "Task started")
         try:
             with tracing_context(enabled=False, parent=False):
@@ -348,6 +457,7 @@ class Agent:
                     Command(resume=True) if resume else {"rounds": 0},
                     config=config,
                     stream_mode="updates",
+                    durability="exit",
                 ):
                     if "__interrupt__" in update:
                         paused = True
@@ -364,6 +474,4 @@ class Agent:
                 raise asyncio.CancelledError from None
             raise
         finally:
-            if toolbox:
-                self.tool_count = toolbox.calls
             self.request = self.toolbox = None

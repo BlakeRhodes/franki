@@ -189,10 +189,10 @@ async def test_eight_provider_requests_include_router(tmp_path, monkeypatch, pro
 
     monkeypatch.setattr(responses, "ClientSession", Client)
     timing = TurnTiming(tmp_path / "input.wav", "test")
-    timing.model_requests = 1
+    timing.resources(ResponseSettings()).models = 1
     token = current.set(timing)
     try:
-        with pytest.raises(ResponseError, match="eight"):
+        with pytest.raises(ResponseError, match="summarize"):
             await ResponseClient().generate(
                 "test",
                 ResponseSettings(api_key="dummy", provider=provider),

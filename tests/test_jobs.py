@@ -132,6 +132,10 @@ async def test_multiple_spoken_approvals_resume_the_same_objective_once(tmp_path
         assert (tmp_path / "b").read_text() == "second"
         assert h.result(three)["text"] == "Both are updated."
         assert h.voice.action is None and h.provider.await_count == 5
+        assert one.budget is two.budget is three.budget
+        resources = [turn.data["metadata"]["resources"] for turn in (one, two, three)]
+        assert [r["model_requests"] for r in resources] == [1, 3, 5]
+        assert [r["tool_attempts"] for r in resources] == [1, 3, 4]
         assert all(
             "Replace both" in str(args[0][0]) and "Yes, go ahead" not in str(args[0][0])
             for args in h.provider.await_args_list
@@ -140,7 +144,6 @@ async def test_multiple_spoken_approvals_resume_the_same_objective_once(tmp_path
 
 
 async def test_long_request_promotes_and_yields_to_conversation(tmp_path, monkeypatch):
-    monkeypatch.setattr(jobs, "BACKGROUND_AFTER", 0.15)
     release = asyncio.Event()
 
     async def provider(messages, *_):
@@ -151,7 +154,7 @@ async def test_long_request_promotes_and_yields_to_conversation(tmp_path, monkey
             return command("date")
         return reply("Four.")
 
-    async with echo(tmp_path, monkeypatch, provider) as h:
+    async with echo(tmp_path, monkeypatch, provider, task_limits={"promotion_seconds": 1}) as h:
         original = await h.say("Start the slow task.")
         assert original.background and original.task_id == "1"
         assert not h.speaker.feedback.active
@@ -216,6 +219,7 @@ async def test_pause_restart_resume_preserves_progress_without_raw_outputs(tmp_p
         assert h.result(pause)["text"] == "Task 1 paused."
         await until(lambda: not h.manager.running)
         assert h.result(original)["status"] == "paused"
+        assert h.manager.store.load()[0][1].usage["model_requests"] == 2
         assert h.manager.jobs[1].checkpoint.actions[0]["created"] == [str(tmp_path / "artifact")]
         db = tmp_path / "tasks.sqlite3"
         assert db.stat().st_mode & 0o777 == 0o600

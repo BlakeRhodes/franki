@@ -2,7 +2,7 @@
 
 Open **Franki configuration → Model & character**. Choose one provider. Whisper handles English transcription on the host and Piper turns the answer into speech. The selected model handles topic selection and answers.
 
-Use the sidebar or the menu at the top on smaller screens to switch to **Provider privacy**. You can move between sections without losing edits. **Save settings** in either section saves the model, character and privacy choices together.
+Use the sidebar or the menu at the top on smaller screens to switch to **Provider privacy**. You can move between sections without losing edits. **Save settings** applies model, character, privacy and task limits together.
 
 ## OpenAI
 
@@ -26,6 +26,24 @@ Select **Ollama**, enter the server base URL (normally `http://127.0.0.1:11434`)
 Franki checks the [loaded model’s context length](https://docs.ollama.com/api/ps) when preparing a tool session. When available, this lets Franki reserve room for the current request, instructions, tools and answer. If the server omits its allocation, Franki uses the normal history ceiling and the server may truncate a long request. Check [Ollama context length](https://docs.ollama.com/context-length) if earlier exchanges disappear.
 
 For local inference use a locally installed model on the host. A remote server or [cloud model](https://docs.ollama.com/quickstart) can send data off this computer. Use a trusted HTTPS endpoint for a remote service. Enter the final base URL without credentials, query parameters or `/api/chat`. Franki does not follow redirects.
+
+## Task resource limits
+
+Open **Franki configuration → Task resource limits**. The defaults apply to new and existing installations.
+
+| Resource | Foreground | Background initial | Background maximum | Increase |
+| --- | ---: | ---: | ---: | ---: |
+| Model requests | 8 | 32 | 128 | 16 |
+| Tool attempts | 12 | 48 | 256 | 32 |
+| Active seconds | 180 | 3,600 | 3,600 | None |
+
+Use positive whole numbers. Each initial background allowance must fit its maximum. Larger allowances may increase provider charges. These limits do not set a spending cap.
+
+- **Usage threshold** defaults to 75%. A productive task can move to the background after six model requests or nine tool attempts. Clear the first checkbox to disable this trigger. **Move after** still applies to unfinished requests, by default after 15 seconds from the end of recording.
+- **Extend at** defaults to 80%. Franki can increase just the allowance in use, up to its maximum. For example, at 26 of 32 model requests, recent progress can raise the allowance to 48. Each further increase requires new evidence. Clear the extension checkbox to keep the initial allowances.
+- Routing, verification and final answers use the model allowance. Planning, malformed requests, duplicates and denials use the tool allowance. Approving a proposed change does not charge the change twice. Waiting for a spoken decision stops the active clock.
+
+See [background tasks and resumption](tools.md) and [debugging a paused task](troubleshooting.md).
 
 ## Decide what the provider may receive
 

@@ -24,6 +24,7 @@ from franki.destinations import mcp_client, validate_url
 from franki.docs_mcp import create_server as create_docs_server
 from franki.memory_mcp import create_server
 from franki.policy import Decision, ToolPolicy
+from franki.resources import TaskBudget
 from franki.shell import MAX_TIMEOUT
 from franki.timing import current, stage
 from franki.web_mcp import create_server as create_web_server
@@ -109,7 +110,8 @@ async def discover(session):
 class Toolbox:
     def __init__(self, policy, propose=None, *, is_current: Callable[[], bool] | None = None):
         self.audit = getattr(policy.settings, "audit", None)
-        self.calls = 0
+        timing = current.get()
+        self.budget = timing.budget if timing and timing.budget else TaskBudget()
         self.research_only = False
         self._provider_calls: set[str] = set()
         self.propose = propose
@@ -171,9 +173,9 @@ class Toolbox:
 
     async def invoke(self, name: str, arguments, call_id: str | None = None) -> ToolMessage:
         """Use one call format for both providers, without logging arguments or results."""
+        self._count_call()
         if call_id:
             if call_id in self._provider_calls:
-                self._count_call()
                 if timing := current.get():
                     timing.event("tools", "Duplicate call ID · blocked", "WARN")
                 if self.audit:
@@ -188,7 +190,7 @@ class Toolbox:
                 )
             self._provider_calls.add(call_id)
         else:
-            call_id = f"call_{self.calls + 1}"
+            call_id = f"call_{self.calls}"
         if isinstance(arguments, str):
             try:
                 arguments = json.loads(arguments)
@@ -208,22 +210,27 @@ class Toolbox:
         with tracing_context(enabled=False, parent=False):
             return await tool.ainvoke(tool_call(name=name, args=arguments, id=call_id))
 
+    async def confirmation_entry(self, memory_id):
+        # Both checks are part of authorizing the original forget request.
+        return await self._dispatch("memory__read_memory", {"memory_id": memory_id})
+
     async def execute_confirmed(self, action):
         return await self._dispatch(action.alias, json.loads(action.arguments), action)
 
+    @property
+    def calls(self):
+        return self.budget.tools
+
     def _count_call(self):
-        timing = current.get()
-        limit = 48 if timing and timing.task_id else 12
-        if self.calls >= limit:
-            if timing:
+        if self.calls >= self.budget.tool_allowance:
+            if timing := current.get():
                 timing.event("tools", "Tool call limit reached · blocked", "WARN")
             if self.audit:
                 self.audit.record("capacity", "tool_budget", decision="deny", status="exhausted")
             raise ToolLimit
-        self.calls += 1
+        self.budget.tools += 1
 
     async def _dispatch(self, name, arguments, action=None):
-        self._count_call()
         route = self.routes.get(name)
         timing = current.get()
         if not route:
@@ -238,8 +245,7 @@ class Toolbox:
 
         started = None
         if timing:
-            timing.tool_requests += 1
-            label = f"#{timing.tool_requests} {name.replace('__', '.', 1)}"
+            label = f"#{self.calls} {name.replace('__', '.', 1)}"
 
         def log(decision, status):
             nonlocal started

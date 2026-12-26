@@ -53,6 +53,13 @@ async def test_admin_session_guards_reads_changes_and_key_reveal(tmp_path, monke
         large = config_body(character_prompt="x" * (512 * 1024))
         assert (await client.post("/response-settings", json=large, headers=headers)).status == 413
         assert not receiver.settings.response.ready
+        defaults = await (await client.get("/response-settings", headers=headers)).json()
+        assert defaults["task_limits"]["foreground_models"] == 8
+        for limit, status in [(False, 400), (6, 200)]:
+            body = config_body(task_limits={"foreground_models": limit})
+            saved = await client.post("/response-settings", json=body, headers=headers)
+            assert saved.status == status
+        assert (await saved.json())["task_limits"]["foreground_models"] == 6
         assert (await client.post("/logout", json={}, headers=headers)).status == 200
         assert (await client.get("/settings", headers=headers)).status == 401
         monkeypatch.setattr(admin, "LIFETIME", 0)

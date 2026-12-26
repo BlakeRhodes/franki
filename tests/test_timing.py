@@ -135,7 +135,9 @@ async def test_complete_voice_pipeline_measures_real_mcp_and_mocked_provider_req
             ]
         else:
             output = [final_message("I'll remember where the cable is.")]
-        return httpx.Response(200, json=response_output(output))
+        result = response_output(output)
+        result["usage"] = {"input_tokens": 20, "output_tokens": 3, "total_tokens": 23}
+        return httpx.Response(200, json=result)
 
     mock_openai(monkeypatch, handle)
     settings = Settings(tmp_path)
@@ -203,6 +205,10 @@ async def test_complete_voice_pipeline_measures_real_mcp_and_mocked_provider_req
         assert result["metadata"]["recording_seconds"] == 0.1
         stages = result["stages"]
         assert stages["model_requests"]["calls"] == 2
+        resources = result["metadata"]["resources"]
+        assert resources["model_requests"] == len(requests) == 3
+        assert resources["tool_attempts"] == 1
+        assert resources["input_tokens"] == 60 and resources["output_tokens"] == 9
         assert stages["tool_calls"]["calls"] == 1
         assert {
             "transcription_queue",

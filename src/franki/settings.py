@@ -3,12 +3,13 @@
 import json
 import re
 import secrets
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from franki import working
 from franki.destinations import validate_url
 from franki.policy import BUILTIN_SERVERS, external_decision
+from franki.resources import TaskLimits
 from franki.retention import DEFAULTS, validate
 from franki.security import Audit
 from franki.storage import write_private
@@ -46,6 +47,7 @@ class ResponseSettings:
     share_commands: bool = True
     share_memory: bool = True
     share_web: bool = False
+    task_limits: TaskLimits = field(default_factory=TaskLimits)
 
     @property
     def sharing_mask(self):
@@ -66,6 +68,7 @@ class ResponseSettings:
             "share_files": self.share_files,
             "share_commands": self.share_commands,
             "share_memory": self.share_memory,
+            "task_limits": asdict(self.task_limits),
         }
 
 
@@ -106,9 +109,11 @@ class Settings:
     @property
     def response(self) -> ResponseSettings:
         web = self.data.get("web", {})
+        saved = self.data.get("response", {})
         return ResponseSettings(
             **{
-                **self.data.get("response", {}),
+                **saved,
+                "task_limits": TaskLimits().updated(saved.get("task_limits", {})),
                 "share_web": web.get("enabled") is True and web.get("share") is True,
             }
         )
@@ -267,6 +272,7 @@ class Settings:
             raise ValueError("Invalid provider privacy settings.")
         config = ResponseSettings(
             **sharing,
+            task_limits=current.task_limits.updated(body.get("task_limits", {})),
             provider=provider,
             model=model.strip(),
             character_prompt=character,

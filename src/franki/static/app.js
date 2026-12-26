@@ -147,6 +147,26 @@ function logEntries(records, events, pending = null, notices = []) {
       const message = event.component === 'web' ? event.message.replace(/^weather #/, 'National Weather Service #') : event.message;
       log(start + event.elapsed * 1000, event.level, event.component, task + message);
     }
+    const budget = meta.resources;
+    if (budget) {
+      const usage = [
+        'Model requests ' + budget.model_requests + '/' + budget.model_allowance + ' (max ' + budget.max_models + ')',
+        'tool attempts ' + budget.tool_attempts + '/' + budget.tool_allowance + ' (max ' + budget.max_tools + ')',
+        budget.input_tokens + ' input and ' + budget.output_tokens + ' output tokens reported',
+        budget.active_seconds + 's active', budget.promotion,
+        'extensions ' + budget.extensions.model + ' model, ' + budget.extensions.tool + ' tool',
+        budget.stalls + ' stalls', budget.recoveries + ' recovery attempts', budget.reason
+      ];
+      for (const [resource, decision] of Object.entries(budget.extension_decisions || {})) {
+        if (decision !== 'extended') usage.push(resource + ' extension ' + decision);
+      }
+      const total = budget.cumulative;
+      if (total.model_requests > budget.model_requests) {
+        usage.push('including earlier runs ' + total.model_requests + ' requests, ' +
+          total.tool_attempts + ' tools, ' + total.total_tokens + ' tokens');
+      }
+      log(answered, 'INFO', 'agent', usage.join(' · '));
+    }
     const selection = meta.context;
     if (reply?.topic_routing_error) log(ready, 'WARN', 'topic', selection ?
       'Routing failed. Kept eligible recent exchanges.' : 'Routing failed, started fresh context');
@@ -265,8 +285,7 @@ function setupConfigNavigation() {
       if (panel.hidden) button.removeAttribute('aria-current');
       else button.setAttribute('aria-current', 'true');
     }
-    // Model and privacy share a single save action. Keep both drafts in place.
-    field('response-settings').hidden = field('config-model').hidden && field('config-privacy').hidden;
+    field('response-settings').hidden = !['config-model', 'config-privacy', 'config-limits'].includes(id);
     const layout = configMenu.closest('.config-layout');
     if (layout.getBoundingClientRect().top < 0) layout.scrollIntoView();
   }
@@ -276,10 +295,11 @@ function setupConfigNavigation() {
     button.onclick = () => showConfigSection(id);
   }
   configMenu.onchange = () => showConfigSection(configMenu.value);
-  field('config-model').addEventListener('invalid', () => {
-    // Reveal required fields before the browser focuses them on a privacy save.
-    if (field('config-model').hidden) showConfigSection('config-model');
-  }, true);
+  for (const id of ['config-model', 'config-limits']) {
+    field(id).addEventListener('invalid', () => {
+      if (field(id).hidden) showConfigSection(id);
+    }, true);
+  }
 }
 
 function selectTab(selected) {
@@ -764,6 +784,16 @@ field('preview-browser').onclick = async event => {
   finally { button.disabled = false; }
 };
 
+function taskLimits(saved) {
+  const limits = {};
+  for (const input of field('config-limits').querySelectorAll('input')) {
+    const property = input.type === 'checkbox' ? 'checked' : 'valueAsNumber';
+    if (saved) input[property] = saved[input.name];
+    limits[input.name] = input[property];
+  }
+  return limits;
+}
+
 async function loadResponseSettings() {
   loadSounds();
   try {
@@ -773,6 +803,7 @@ async function loadResponseSettings() {
     field('share-files').checked = data.share_files;
     field('share-commands').checked = data.share_commands;
     field('share-memory').checked = data.share_memory;
+    taskLimits(data.task_limits);
     field('save-response').disabled = false;
     field('ollama-url').value = data.ollama_url;
     field('character-prompt').value = data.character_prompt;
@@ -811,6 +842,7 @@ field('response-settings').onsubmit = async event => {
       body:JSON.stringify({provider:field('provider').value, model:field('model').value,
         ollama_url:field('ollama-url').disabled ? undefined : field('ollama-url').value,
         api_key:field('api-key').value,
+        task_limits:taskLimits(),
         share_files:field('share-files').checked, share_commands:field('share-commands').checked,
         share_memory:field('share-memory').checked, clear_api_key:field('clear-api-key').checked, character_prompt:field('character-prompt').value})
     });

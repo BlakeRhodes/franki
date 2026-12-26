@@ -141,7 +141,7 @@ async def details(box, server, tool, args):
     if server == "memory":
         if box.policy.classify(server, "read_memory") is not Decision.ALLOW:
             raise CannotConfirm
-        result = json.loads(await box.call("memory__read_memory", {"memory_id": args["memory_id"]}))
+        result = json.loads(await box.confirmation_entry(args["memory_id"]))
         if not result.get("ok"):
             raise CannotConfirm
         entry = result["result"]

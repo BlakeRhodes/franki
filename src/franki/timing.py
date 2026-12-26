@@ -9,6 +9,7 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
+from franki.resources import TaskBudget
 from franki.storage import write_private
 
 current: ContextVar["TurnTiming | None"] = ContextVar("turn_timing", default=None)
@@ -19,8 +20,7 @@ class TurnTiming:
         self.device_session = None
         self.speaker = None
         self.on_result = None
-        self.model_requests = 0
-        self.tool_requests = 0
+        self.budget = None
         self.recording = recording
         self.started = perf_counter() if started is None else started
         self.saved = False
@@ -41,6 +41,11 @@ class TurnTiming:
             "milestones": {},
             "metadata": {},
         }
+
+    def resources(self, config):
+        if self.budget is None:
+            self.budget = TaskBudget(config.task_limits)
+        return self.budget
 
     @staticmethod
     def read(recording: Path) -> dict | None:
@@ -70,7 +75,7 @@ class TurnTiming:
                 "task": self.task_id,
             }
         )
-        # Leave room for 48 tool calls, their sources and 32 model rounds.
+        # Task totals live separately from this bounded history.
         if len(events) > 512:
             del events[:-512]
             self.data["truncated"] = True
@@ -83,6 +88,8 @@ class TurnTiming:
 
     def save(self, status: str):
         self.data["status"] = status
+        if self.budget and self.budget.started is not None:
+            self.data["metadata"]["resources"] = self.budget.diagnostics("running")
         try:
             previous = self.read(self.recording) if self.saved else None
             if previous and previous.get("attempt") != self.data["attempt"]:

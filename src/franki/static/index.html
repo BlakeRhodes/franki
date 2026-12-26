@@ -116,6 +116,7 @@
         <div class="config-links">
           <button type="button" aria-controls="config-model" aria-current="true">Model &amp; character</button>
           <button type="button" aria-controls="config-privacy">Provider privacy</button>
+          <button type="button" aria-controls="config-limits">Task resource limits</button>
           <button type="button" aria-controls="working-sounds">Working sounds</button>
           <button type="button" aria-controls="retention">Storage and retention</button>
           <button type="button" aria-controls="web-settings">Web research</button>
@@ -168,9 +169,40 @@
             <p class="hint">While memory sharing is on, Franki can use recent exchanges across topics, earlier turns from the selected topic and relevant archive excerpts. The history limit is about 300,000 tokens. Larger requests can increase model charges. See <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">how memory works</a>.</p>
             <p class="hint">Disabling a category also hides older entries that may contain it. External tools require file sharing. Unless both file and command sharing are on, a shell call ends the task with a local reply.</p>
           </fieldset>
+          <div id="config-limits" hidden>
+            <h3>Task resource limits</h3>
+            <p class="hint">Topic selection, verification and the final answer count toward model requests. Each tool attempt counts once, including a request that needs approval. Waiting for your reply stops the clock.</p>
+            <h4>Foreground</h4>
+            <div class="periods">
+              <label>Model requests<input name="foreground_models" type="number" min="1" required></label>
+              <label>Tool attempts<input name="foreground_tools" type="number" min="1" required></label>
+              <label>Active seconds<input name="foreground_seconds" type="number" min="1" required></label>
+            </div>
+            <label class="checkbox"><input name="auto_promote" type="checkbox"> Move productive tasks to the background as they approach a limit</label>
+            <div class="periods">
+              <label>Usage threshold (%)<input name="promotion_percent" type="number" min="1" max="100" required></label>
+              <label>Move after (seconds)<input name="promotion_seconds" type="number" min="1" required></label>
+            </div>
+            <p class="hint">The timer works independently of the usage threshold. Both require a free background slot and no pending approval.</p>
+            <h4>Background</h4>
+            <div class="periods">
+              <label>Initial model requests<input name="background_models" type="number" min="1" required></label>
+              <label>Initial tool attempts<input name="background_tools" type="number" min="1" required></label>
+              <label>Active seconds<input name="background_seconds" type="number" min="1" required></label>
+              <label>Maximum model requests<input name="max_models" type="number" min="1" required></label>
+              <label>Maximum tool attempts<input name="max_tools" type="number" min="1" required></label>
+            </div>
+            <label class="checkbox"><input name="auto_extend" type="checkbox"> Extend allowances when the task makes progress</label>
+            <div class="periods">
+              <label>Extra model requests<input name="model_extension" type="number" min="1" required></label>
+              <label>Extra tool attempts<input name="tool_extension" type="number" min="1" required></label>
+              <label>Extend at (%)<input name="extension_percent" type="number" min="1" max="100" required></label>
+            </div>
+            <p class="hint">Larger allowances can increase provider charges. <a href="/docs/providers.md" target="_blank" rel="noopener noreferrer">Review defaults and examples</a>.</p>
+          </div>
           <div class="config-save">
             <button type="submit" id="save-response" disabled>Save settings</button>
-            <p class="hint">Saves model, character and privacy settings together. Pauses background tasks and clears pending approvals.</p>
+            <p class="hint">Saves model, character, privacy and task limits together. Pauses background tasks and clears pending approvals.</p>
           </div>
           <p id="response-settings-status" role="status"></p>
         </form>
