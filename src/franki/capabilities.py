@@ -55,7 +55,7 @@ class Capabilities:
         self.box, self.flags = box, flags
         self.client, self.config, self.original = client, config, original
         self.jobs, self.submit = jobs, submit
-        self.vault_request = flags.obsidian_specialist and bool(VAULT.search(original))
+        self.vault_request = flags.mcp_subagents and bool(VAULT.search(original))
         self.core = set()
         self.aliases = {}
         self.domains = {}
@@ -95,22 +95,18 @@ class Capabilities:
 
     def _build(self):
         flags = self.flags
-        servers = {server for server, _, _ in self.box.routes.values()}
-        for server in sorted(servers - BUILTIN_SERVERS):
-            if server == "obsidian" and flags.obsidian_specialist:
+        if flags.mcp_subagents:
+            servers = {server for server, _, _ in self.box.routes.values()}
+            for server in sorted(servers - BUILTIN_SERVERS):
                 self.hidden.add(server)
-                self._add(
-                    "obsidian__delegate",
-                    "Find, read, summarize, organize or edit Obsidian notes, projects, links, tags and canvases. Describe the desired outcome.",
-                    domain=server,
-                    core=True,
-                )
-            elif flags.supervisor_tool_selection:
-                self.hidden.add(server)
+                obsidian = server == "obsidian"
                 self._add(
                     tool_alias(server, "delegate"),
-                    f"Delegate a request to the {server} integration.",
-                    domain="external:" + server,
+                    "Find, read, summarize, organize or edit Obsidian notes, projects, links, tags and canvases. Describe the desired outcome."
+                    if obsidian
+                    else f"Delegate a request to the {server} integration. Describe the desired outcome and constraints.",
+                    domain=server if obsidian else "external:" + server,
+                    core=True,
                 )
         if flags.computer_specialist:
             self.hidden.add("computer")

@@ -552,7 +552,7 @@ test('the app has no research banner or stop button', () => {
   assert.doesNotMatch(source, /showResearch|Stop research/);
 });
 
-test('feature flags require all migrations for full exposure and reset together', async () => {
+test('external MCP routing is independent of full exposure and resets with other flags', async () => {
   const {page,field,requests} = memoryPage();
   vm.runInContext(source.slice(source.indexOf('async function manageFlags'), source.indexOf('async function loadWebSettings')),page);
   const pending = page.manageFlags({});
@@ -569,11 +569,17 @@ test('feature flags require all migrations for full exposure and reset together'
   }
   assert.equal(primary.disabled,false);
   primary.checked = true;
+  assert.equal(fields[0].name, 'mcp_subagents');
   fields[0].checked = false;
   fields[0].onchange();
+  assert.equal(primary.checked,true);
+  assert.equal(primary.disabled,false);
+  fields[1].checked = false;
+  fields[1].onchange();
   assert.equal(primary.checked,false);
   const save = field('feature-flags').onsubmit({preventDefault(){}});
   const edit = requests.shift();
+  assert.equal(edit.body.mcp_subagents,false);
   assert.equal(edit.body.web_specialist,true);
   assert.equal(edit.body.supervisor_tool_selection,false);
   edit.resolve(edit.body);

@@ -71,7 +71,7 @@ class LiveTurn:
             "remember_memory",
             "forget_memory",
         }
-        if server == "obsidian" and self.flags.obsidian_specialist and tool in OBSIDIAN_READS:
+        if server == "obsidian" and self.flags.mcp_subagents and tool in OBSIDIAN_READS:
             effect = False
         if server == "computer":
             plan = plan_command(**arguments)

@@ -302,7 +302,7 @@ class Toolbox:
             matches = [
                 name
                 for name, domain in self.capabilities.domains.items()
-                if domain in words and name in eligible
+                if domain.removeprefix("external:").lower() in words and name in eligible
             ]
         else:
             matches = []

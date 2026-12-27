@@ -92,12 +92,12 @@ If a secret was exposed, revoke it with its issuer. Removing a file from a later
 
 Open **Configuration → Feature flags**. Each switch starts off. Save to change how new requests run. **Disable all experimental features** saves the original routing immediately. You do not need to restart Franki. A running report or a request waiting for spoken approval keeps its original routing. The usual permission and privacy checks still apply.
 
-- **Obsidian** gives a vault specialist the allowed tools of the MCP server named `obsidian`. Ask for a note by title or topic. The specialist can search for more tools and read back a change. Each protected edit still needs its own spoken approval.
+- **Use a separate subagent for each external MCP server** gives Franki one delegate per connected integration with permitted tools. Each subagent can use only its own server’s permitted tools. The server named `obsidian` retains its vault-specific guidance. With this switch off, Franki uses permitted MCP tools directly. Existing installations inherit the previous Obsidian switch setting.
 - **Computer** delegates shell work and verification. Commands still run with the host user's access. Delegation provides no operating system sandbox.
 - **Web** gives public queries to a specialist. The Obsidian fetch shortcut is hidden. After retrieving public content, request any vault or computer change in a fresh turn.
 - **Research** adds model-selected background reports alongside automatic report detection. Choose the research method separately under **Web research**. You can ask for progress or cancellation. Only research runs in the background.
 - **Documents** delegates creation and revision to a private writing workflow. Only a verified publication appears in Files. Earlier source excerpts from the same request can be checked during writing.
 - **Memory** combines keyword search and exact entry retrieval. Forgetting still requires confirmation.
-- **Show all primary capabilities** replaces top-level keyword selection. Enable the other switches first. Additional connected MCP servers each get their own delegate. Permissions can still hide unavailable capabilities.
+- **Show all primary capabilities** replaces top-level keyword selection. Enable the built-in workflows first. The external MCP switch works independently. Permissions can still hide unavailable capabilities.
 
 To compare a switch, use the same question and model with it off and on. Check the debug log for the operations Franki actually used. Previous conversations may influence the result. To compare independent requests, temporarily turn off memory sharing under **Provider privacy**, then restore your setting. Keep it enabled for memory tests. Use disposable notes for change tests. A delegated operation can involve more model calls and additional API charges on a cloud provider.

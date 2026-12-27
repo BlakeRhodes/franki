@@ -71,7 +71,7 @@ class ResponseSettings:
 
 @dataclass(frozen=True)
 class FeatureFlags:
-    obsidian_specialist: bool = False
+    mcp_subagents: bool = False
     computer_specialist: bool = False
     web_specialist: bool = False
     research_delegation: bool = False
@@ -86,9 +86,11 @@ class FeatureFlags:
         values = self.public()
         if not all(type(v) is bool for v in values.values()):
             raise ValueError("Feature flags must be boolean.")
+        # External MCP routing is independent of the built-in workflows.
+        values.pop("mcp_subagents")
         if self.supervisor_tool_selection and not all(values.values()):
             raise ValueError(
-                "Enable all specialists and workflows before showing all capabilities."
+                "Enable all built-in specialists and workflows before showing all capabilities."
             )
 
 
@@ -117,6 +119,9 @@ class Settings:
         self.audit = Audit(directory)
         self.path = directory / "settings.json"
         self.data = json.loads(self.path.read_text()) if self.path.exists() else {}
+        flags = self.data.get("feature_flags", {})
+        if "obsidian_specialist" in flags:
+            flags.setdefault("mcp_subagents", flags.pop("obsidian_specialist"))
         if "device_token" not in self.data:
             self.save(secrets.token_urlsafe(32))
 

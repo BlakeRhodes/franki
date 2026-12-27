@@ -141,7 +141,7 @@ async def test_obsidian_isolated_lookup_and_revocation(tmp_path, provider):
         client.openai = client.ollama = provider_call
         settings.data["response"] = {"provider": provider, "model": "test"}
         Capabilities(
-            box, FeatureFlags(obsidian_specialist=True), client, settings.response, "Read Obsidian"
+            box, FeatureFlags(mcp_subagents=True), client, settings.response, "Read Obsidian"
         )
         assert (
             await client.generate(
@@ -336,7 +336,7 @@ async def test_spoken_vault_lookup_cannot_publish_or_search_the_web(tmp_path, fu
         request = (
             "In Obsidian, find the note about online search sourcing. Tell me its first heading."
         )
-        flags = FeatureFlags(**ALL) if full else FeatureFlags(obsidian_specialist=True)
+        flags = FeatureFlags(**ALL) if full else FeatureFlags(mcp_subagents=True)
         Capabilities(
             box, flags, ResponseClient(), settings.response, request, object(), lambda: None
         )
@@ -393,3 +393,71 @@ async def test_internal_narration_repaired_without_repeating_operation(tmp_path,
         assert h.result(t)["text"] == "123"
         assert [r["tool"] for r in h.result(t)["tools_used"]] == ["run_command"]
         assert h.provider.await_args.args[2] is None
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_mcp_flag_inherits_saved_obsidian_choice(tmp_path, enabled):
+    saved = Settings(tmp_path)
+    legacy = dict(OFF, obsidian_specialist=enabled)
+    del legacy["mcp_subagents"]
+    saved.path.write_text(json.dumps({**saved.data, "feature_flags": legacy}))
+    restored = Settings(tmp_path)
+    expected = dict(OFF, mcp_subagents=enabled)
+    assert restored.feature_flags.public() == expected
+    restored.save_feature_flags(expected)
+    assert json.loads(saved.path.read_text())["feature_flags"] == expected
+
+
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("delegate", [False, True])
+async def test_external_servers_are_independent_of_supervisor_selection(tmp_path, full, delegate):
+    settings = Settings(tmp_path)
+    servers = ["calendar", "tickets", "blocked"]
+    registry = MCPRegistry(tmp_path / "memory.sqlite3", settings=settings)
+    sessions = {}
+    async with registry.open() as box:
+        for server in servers:
+            spec = {
+                "name": server,
+                "url": "http://localhost",
+                "permissions": {"lookup": "deny" if server == "blocked" else "allow"},
+            }
+            settings.data.setdefault("mcp_servers", []).append(spec)
+            registry.policy.servers[server] = spec
+            session = sessions[server] = AsyncMock()
+            session.list_tools.return_value = ListToolsResult(
+                tools=[Tool(name="lookup", description="Lookup", inputSchema={"type": "object"})]
+            )
+            session.call_tool.return_value = CallToolResult(
+                content=[TextContent(type="text", text="Found")]
+            )
+            await box.add(server, session)
+        flags = FeatureFlags(**dict(ALL if full else OFF, mcp_subagents=delegate))
+        client = ResponseClient()
+        Capabilities(box, flags, client, settings.response, "Check calendar")
+        box.select_tools("Check calendar")
+        visible = names(box)
+        assert not any(name.startswith("blocked__") for name in box._eligible())
+        if not delegate:
+            assert "calendar__lookup" in box._eligible()
+            assert "calendar__delegate" not in box._eligible()
+            if full:
+                assert {"calendar__lookup", "tickets__lookup"} <= visible
+            return
+        assert {"calendar__delegate", "tickets__delegate"} <= visible
+        assert not json.loads(await box.call("calendar__lookup", {}))["ok"]
+        steps = iter([tool("calendar__lookup", {}), reply("Found")])
+
+        async def provider(messages, config, scope, extra):
+            assert names(scope) == {"calendar__lookup"}
+            assert not json.loads(await scope.call("tickets__lookup", {}))["ok"]
+            return next(steps)
+
+        client.openai = client.ollama = provider
+        assert json.loads(await box.call("calendar__delegate", {"request": "Lookup"}))["ok"]
+        sessions["calendar"].call_tool.assert_awaited_once()
+        sessions["tickets"].call_tool.assert_not_awaited()
+        registry.policy.servers["calendar"]["permissions"]["lookup"] = "deny"
+        box.refresh_tools()
+        assert "calendar__delegate" not in names(box)
+        assert "tickets__delegate" in names(box)

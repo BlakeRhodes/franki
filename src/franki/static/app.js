@@ -1413,20 +1413,20 @@ async function manageFlags(values) {
     const flags = values ? await policyRequest('/feature-flags', values)
       : await readJson(await api('/feature-flags'));
     const labels = {
-      obsidian_specialist:'Delegate vault requests to the Obsidian specialist',
+      mcp_subagents:'Use a separate subagent for each external MCP server',
       computer_specialist:'Delegate computer operations to the computer specialist',
       web_specialist:'Delegate public lookups to the web specialist',
       research_delegation:'Let Franki queue research alongside automatic report routing',
       document_workflow:'Manage document creation and revisions privately',
       memory_consolidation:'Combine memory search and retrieval',
-      supervisor_tool_selection:'Show all primary capabilities to Franki (requires all options above)'
+      supervisor_tool_selection:'Show all primary capabilities to Franki (requires all built-in options above)'
     };
     const list = field('flag-list');
     list.replaceChildren();
     const inputs = {};
     function update() {
       const primary = inputs.supervisor_tool_selection;
-      primary.disabled = Object.values(inputs).some(i => i !== primary && !i.checked);
+      primary.disabled = Object.values(inputs).some(i => i !== primary && i !== inputs.mcp_subagents && !i.checked);
       if (primary.disabled) primary.checked = false;
     }
     for (const [key, label] of Object.entries(labels)) {
