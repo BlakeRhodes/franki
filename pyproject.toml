@@ -21,11 +21,6 @@ dependencies = [
     "tree-sitter-bash>=0.25,<0.26",
     "langchain>=1.7.1,<2",
     "numpy>=1.26,<3",
-    "pydantic>=2.11,<3",
-    "defusedxml>=0.7,<1",
-    "deepagents[video]>=0.7.56,<0.8",
-    "langchain-ollama>=1,<2",
-    "langchain-openai>=1,<2",
 ]
 
 [project.scripts]

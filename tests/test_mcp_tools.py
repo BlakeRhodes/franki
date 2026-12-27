@@ -92,6 +92,7 @@ async def test_http_mcp_auth_discovery_dispatch_and_error_cleanup(tmp_path, monk
         [
             {
                 "name": "obsidian",
+                "headers": {"X-Team": "team"},
                 "url": "https://example.invalid/mcp",
                 "token": "test-token",
                 "permissions": {"search_vault": "allow"},
@@ -104,7 +105,7 @@ async def test_http_mcp_auth_discovery_dispatch_and_error_cleanup(tmp_path, monk
             assert "obsidian__search_vault" in tools.routes
             result = json.loads(await tools.call("obsidian__search_vault", {"query": "example"}))
             assert result == {"ok": True, "result": {"matches": ["Example.md"]}}
-            assert observed["headers"] == {"Authorization": "Bearer test-token"}
+            assert observed["headers"] == {"Authorization": "Bearer test-token", "X-Team": "team"}
             raise ResponseError("Provider failure")
     assert observed["closed"]
 
@@ -193,9 +194,7 @@ async def test_unavailable_external_server_does_not_disable_local_memory(tmp_pat
     )
     async with registry.open() as tools:
         assert tools.errors == ["MCP server devices is unavailable."]
-        assert {t["name"].split("__")[0] for t in tools.tools} == {
-            "computer", "memory", "docs", "files"
-        }
+        assert {t["name"].split("__")[0] for t in tools.tools} == {"computer", "memory", "docs"}
         assert json.loads(await tools.call("memory__search_memory", {"query": ""}))["ok"]
 
 
@@ -262,7 +261,85 @@ def test_invalid_mcp_settings_leave_saved_settings_unchanged(tmp_path, servers):
     assert settings.path.read_bytes() == before
 
 
-async def test_mcp_ui_routes_redact_saved_bearer_token(tmp_path):
+def test_mcp_custom_header_lifecycle_and_live_revocation(tmp_path):
+    settings = Settings(tmp_path)
+    spec = {"name": "external", "url": "https://example.invalid/mcp"}
+    headers = {"x-api-key": "one", "X-Team": "two"}
+    settings.save_mcp_servers([{**spec, "headers": headers}])
+    settings.save_tool_policy(
+        {"server": spec["name"], "url": spec["url"], "permissions": {"lookup": "allow"}}
+    )
+    policy = ToolPolicy(settings.mcp_servers, settings)
+    settings.save_mcp_servers([spec])  # A client predating custom headers.
+    assert settings.mcp_servers[0]["headers"] == headers
+    assert policy.classify("external", "lookup") == "allow"
+    settings.save_mcp_servers([{**spec, "headers": {"X-Api-Key": "", "X-Team": "new"}}])
+    assert Settings(tmp_path).mcp_servers[0]["headers"] == {"X-Api-Key": "one", "X-Team": "new"}
+    assert policy.classify("external", "lookup") == "deny"
+    settings.save_mcp_servers([{**spec, "headers": {"X-Team": ""}}])
+    assert settings.mcp_servers[0]["headers"] == {"X-Team": "new"}
+    settings.save_mcp_servers([{**spec, "headers": {}}])
+    assert not Settings(tmp_path).mcp_servers[0].get("headers")
+
+
+@pytest.mark.parametrize("change", [{"name": "other"}, {"url": "https://other.invalid/mcp"}])
+def test_mcp_headers_never_move_to_a_different_server(tmp_path, change):
+    settings = Settings(tmp_path)
+    spec = {"name": "external", "url": "https://example.invalid/mcp"}
+    settings.save_mcp_servers([{**spec, "headers": {"x-api-key": "private"}}])
+    with pytest.raises(ValueError):
+        settings.save_mcp_servers([{**spec, **change, "headers": {"x-api-key": ""}}])
+    settings.save_mcp_servers([{**spec, **change}])
+    assert not settings.mcp_servers[0].get("headers")
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        None,
+        [],
+        {"": "value"},
+        {"bad name": "value"},
+        {"x-test": 123},
+        {"x-test": "bad\r\nvalue"},
+        {"x-test": " trailing "},
+        {"x-test": ""},
+        {"x-test": "one", "X-Test": "two"},
+        {"hOsT": "example.invalid"},
+        {"Content-Length": "1"},
+        {"Mcp-Session-Id": "test"},
+        {"Authorization": "conflict"},
+    ],
+)
+def test_invalid_mcp_headers_are_rejected_atomically(tmp_path, headers):
+    settings = Settings(tmp_path)
+    before = settings.path.read_bytes()
+    spec = {"name": "external", "url": "https://example.invalid/mcp", "token": "token"}
+    with pytest.raises((TypeError, ValueError)):
+        settings.save_mcp_servers([{**spec, "headers": headers}])
+    assert settings.path.read_bytes() == before
+
+
+async def test_mcp_headers_require_secure_destination_at_save_and_connect(tmp_path, monkeypatch):
+    from franki.mcp_tools import HTTPMCPConnection
+
+    observed = mock_http_server(monkeypatch)
+    settings = Settings(tmp_path)
+    spec = {"name": "exa", "url": "http://example.invalid/mcp", "headers": {"x-api-key": "key"}}
+    with pytest.raises(ValueError, match="HTTPS"):
+        settings.save_mcp_servers([spec])
+    with pytest.raises(ConnectionError):
+        async with HTTPMCPConnection(spec):
+            pytest.fail("Insecure remote connection accepted")
+    assert "headers" not in observed
+    for url in ("https://example.invalid/mcp", "http://127.0.0.1/mcp"):
+        settings.save_mcp_servers([{**spec, "url": url}])
+        async with HTTPMCPConnection(settings.mcp_servers[0]) as conn:
+            await conn.list_tools()
+            assert observed["headers"] == {"x-api-key": "key"}
+
+
+async def test_mcp_ui_routes_redact_saved_credentials(tmp_path):
     from test_responses import request, route
 
     receiver = Receiver(tmp_path)
@@ -275,6 +352,7 @@ async def test_mcp_ui_routes_redact_saved_bearer_token(tmp_path):
                         "name": "notes",
                         "url": "https://example.invalid/mcp",
                         "token": "private-token",
+                        "headers": {"x-api-key": "private-header"},
                     }
                 ]
             },
@@ -286,6 +364,9 @@ async def test_mcp_ui_routes_redact_saved_bearer_token(tmp_path):
     state = await route(app, "GET", "/mcp-settings")(request())
     assert json.loads(state.body)["servers"][0]["token_set"]
     assert "private-token" not in state.text
+    for result in (response, state):
+        assert json.loads(result.body)["servers"][0]["header_names"] == ["x-api-key"]
+        assert "private-header" not in result.text
 
 
 async def test_real_mcp_forget_validation_deletion_and_persistence(tmp_path):

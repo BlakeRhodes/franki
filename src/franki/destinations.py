@@ -6,6 +6,66 @@ from urllib.parse import urlsplit
 
 import httpx
 
+# The transport owns routing, framing, encoding and MCP session negotiation.
+_RESERVED_HEADERS = frozenset(
+    {
+        "accept",
+        "accept-encoding",
+        "connection",
+        "content-encoding",
+        "content-length",
+        "content-type",
+        "expect",
+        "host",
+        "keep-alive",
+        "last-event-id",
+        "mcp-protocol-version",
+        "mcp-session-id",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "proxy-connection",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+    }
+)
+
+
+def mcp_headers(headers, token, *, previous=None):
+    """Validate custom headers and reuse blank values only for the same saved header."""
+    if not isinstance(headers, dict):
+        raise TypeError("Provide custom HTTP headers as name and value pairs.")
+    saved = {key.lower(): value for key, value in (previous or {}).items()}
+    result = {}
+    seen = set()
+    for name, value in headers.items():
+        if not isinstance(name, str) or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9a-zA-Z-]+", name):
+            raise ValueError("Enter a valid HTTP header name without spaces or a colon.")
+        key = name.lower()
+        if key in _RESERVED_HEADERS:
+            raise ValueError("Franki manages this HTTP header. Choose a different name.")
+        if key == "authorization" and token:
+            raise ValueError("Choose either a bearer token or a custom Authorization header.")
+        if key in seen:
+            raise ValueError("Each HTTP header name must be unique, ignoring case.")
+        seen.add(key)
+        if value == "":
+            value = saved.get(key)
+        if not value:
+            raise ValueError("Enter a value for each new or renamed header, or remove it.")
+        if (
+            not isinstance(value, str)
+            or not value.isascii()
+            or not value.isprintable()
+            or value.strip() != value
+        ):
+            raise ValueError(
+                "Use printable ASCII header values without leading or trailing spaces."
+            )
+        result[name] = value
+    return result
+
 
 def validate_url(url, *, bearer=False):
     if (
@@ -43,7 +103,7 @@ def validate_url(url, *, bearer=False):
             raise ValueError("Unsupported service address.")
         local = address.is_loopback
     if bearer and parsed.scheme != "https" and not local:
-        raise ValueError("Remote MCP servers with bearer tokens require HTTPS.")
+        raise ValueError("Remote servers with bearer tokens or custom headers require HTTPS.")
     return url
 
 

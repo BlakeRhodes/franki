@@ -44,7 +44,6 @@
   <nav class="tabs" role="tablist" aria-label="Franki sections">
     <button id="tab-debug" type="button" role="tab" aria-controls="panel-debug" aria-selected="true">Debug log</button>
     <button id="tab-memory" type="button" role="tab" aria-controls="panel-memory" aria-selected="false" tabindex="-1">Memory</button>
-    <button id="tab-files" type="button" role="tab" aria-controls="panel-files" aria-selected="false" tabindex="-1">Files</button>
     <button id="tab-franki" type="button" role="tab" aria-controls="panel-franki" aria-selected="false" tabindex="-1">Franki configuration</button>
     <button id="tab-echo" type="button" role="tab" aria-controls="panel-echo" aria-selected="false" tabindex="-1">ATOM Echo setup</button>
   </nav>
@@ -59,9 +58,7 @@
           <option value="all">All sources</option>
           <option value="recording">Recordings</option>
           <option value="calls">Model and tool calls</option>
-          <option value="reports">Reports</option>
-          <option value="tools">Tools and sources</option>
-          <option value="web">Web research</option>
+          <option value="tools">Tools</option>
           <option value="agent">Agent and working sounds</option>
           <option value="context">Context</option>
           <option value="confirmation">Confirmations</option>
@@ -114,23 +111,6 @@
     </div>
     <div id="memory-results"></div>
   </section>
-  <section id="panel-files" class="tab-panel" role="tabpanel" aria-labelledby="tab-files" hidden>
-    <div class="files-header">
-      <h2>Files</h2>
-      <button type="button" id="files-refresh">Refresh</button>
-    </div>
-    <p id="files-status" class="hint" role="status"></p>
-    <div class="files-layout">
-      <div id="files-list" role="group" aria-label="Saved documents"></div>
-      <div id="file-reader" hidden>
-        <div class="files-header">
-          <h3 id="file-title"></h3>
-          <button type="button" id="file-download">Download .md</button>
-        </div>
-        <article id="file-content" aria-labelledby="file-title" tabindex="0"></article>
-      </div>
-    </div>
-  </section>
   <section id="panel-franki" class="tab-panel" role="tabpanel" aria-labelledby="tab-franki" hidden>
     <h2>Franki configuration</h2>
     <div class="config-layout">
@@ -141,7 +121,6 @@
           <button type="button" aria-controls="working-sounds">Working sounds</button>
           <button type="button" aria-controls="retention">Storage and retention</button>
           <button type="button" aria-controls="feature-flags">Feature flags</button>
-          <button type="button" aria-controls="web-settings">Web research</button>
           <button type="button" aria-controls="config-tools">Memory &amp; MCP tools</button>
         </div>
         <select id="config-section" aria-label="Configuration section"></select>
@@ -184,7 +163,7 @@
           </div>
           <fieldset id="config-privacy" hidden>
             <legend>Provider privacy</legend>
-            <p class="hint">When generating an answer, Franki sends the current request and character prompt to the selected model. Spoken approvals are interpreted locally. Franki can share text from the bundled guides even when file sharing is off.</p>
+            <p class="hint">When generating an answer, Franki sends the current request and character prompt to the selected model. Spoken approvals are interpreted locally. Franki can share text from the documentation even when file sharing is off.</p>
             <label class="checkbox"><input type="checkbox" id="share-files"> Share file contents and external tool results</label>
             <label class="checkbox"><input type="checkbox" id="share-commands"> Share command output with the reply provider</label>
             <label class="checkbox"><input type="checkbox" id="share-memory"> Share saved memories, topic titles and earlier conversation history</label>
@@ -243,63 +222,6 @@
           <button id="save-retention" type="submit" disabled>Save retention settings</button>
           <p role="status" id="retention-status"></p>
         </form>
-        <form id="web-settings" hidden>
-          <h3>Web research</h3>
-          <fieldset id="web-controls" disabled>
-            <legend>Access and privacy</legend>
-            <label class="checkbox"><input type="checkbox" id="web-enabled"> Enable web research</label>
-            <label class="checkbox"><input type="checkbox" id="web-share"> Share web results with the reply model</label>
-            <p class="hint">Both switches are required. Sources receive queries or page requests. Sharing also affects which saved conversations Franki can recall. <a href="/docs/web.md" target="_blank" rel="noopener noreferrer">Review web privacy and setup</a></p>
-            <label>Report research method<select id="web-report_method" aria-describedby="web-method-note">
-              <option value="managed">Franki research graph</option>
-              <option value="hybrid">Hybrid (LangChain research, Franki review)</option>
-              <option value="deepagents">LangChain Deep Research (experimental)</option>
-            </select></label>
-            <p class="hint" id="web-method-note">Applies to new reports on any subject with a direct academic source enabled. All methods use your selected model and sources. Hybrid assigns each subject to a separate researcher. Both LangChain options may make additional model calls. Once Franki queues a report, you can keep talking or disconnect.</p>
-            <label>Research mode<select id="web-mode">
-              <option value="first">Direct sources first</option>
-              <option value="direct">Direct sources only</option>
-              <option value="general">General search only</option>
-            </select></label>
-            <p class="hint" id="web-mode-note"></p>
-            <label>General search provider<select id="web-provider"></select></label>
-            <details>
-              <summary>Result limit and timeouts</summary>
-              <div class="periods">
-                <label>Maximum results<input type="number" id="web-limit" required min="1" max="10"></label>
-                <label>Search timeout (seconds)<input type="number" id="web-search_timeout" required min="1" max="30"></label>
-                <label>Reading timeout (seconds)<input type="number" id="web-read_timeout" required min="1" max="30"></label>
-                <label>Rendering timeout (seconds)<input type="number" id="web-browser_timeout" required min="1" max="60"></label>
-              </div>
-            </details>
-            <h3>Sources and services</h3>
-            <p class="hint">Enable only resources you trust. Add your own services separately. Franki never installs or starts them. Tests contact the saved resource even when voice research is off.</p>
-            <div id="web-resources"></div>
-            <div class="web-add"><label>Resource type<select id="web-kind">
-              <optgroup label="Direct knowledge">
-                <option value="wikipedia">Wikipedia</option>
-                <option value="wikidata">Wikidata</option>
-                <option value="weather">US National Weather Service</option>
-                <option value="crossref">Crossref literature</option>
-                <option value="openalex">OpenAlex</option>
-                <option value="arxiv">arXiv</option>
-                <option value="feed">RSS or Atom feed</option>
-                <option value="docs">Documentation page</option>
-              </optgroup>
-              <optgroup label="General search">
-                <option value="searxng">SearXNG</option>
-                <option value="http">HTTP search</option>
-              </optgroup>
-              <optgroup label="Page services">
-                <option value="browserless">Browserless Chromium</option>
-                <option value="renderer">HTTP renderer</option>
-                <option value="extractor">HTTP extractor</option>
-              </optgroup>
-            </select></label><button type="button" id="web-add">Add resource</button></div>
-            <button type="submit">Save web settings</button>
-          </fieldset>
-          <p role="status" id="web-status"></p>
-        </form>
         <div id="config-tools" hidden>
           <h3>Long-term memory and MCP tools</h3>
           <p class="hint">Read about <a href="/docs/providers.md" target="_blank" rel="noopener noreferrer">provider privacy</a> and <a href="/docs/security.md" target="_blank" rel="noopener noreferrer">security and confirmations</a> before enabling tools.</p>
@@ -313,7 +235,7 @@
           <p id="inventory" class="hint"></p>
           <h3>External servers</h3>
           <form id="mcp-settings">
-            <p class="hint">Save the server, then review its tools. Remote servers with a bearer token require HTTPS. New tools start disabled. Only allow operations you trust to run without confirmation. Changing the server name or URL resets its permissions and saved token.</p>
+            <p class="hint">Use HTTPS for remote servers with a bearer token or custom headers. Changing the server name or URL clears saved credentials and permissions. Save before reviewing tools. New tools start disabled.</p>
             <div id="mcp-servers"></div>
             <button id="add-mcp" type="button">Add MCP server</button>
             <button type="submit">Save MCP servers</button>
@@ -328,7 +250,7 @@
     <p id="echo-transport" role="status">Checking Echo transport…</p>
     <p id="echo-ca" class="hint"></p>
     <p id="echo-button" class="hint"></p>
-    <p>Read the <a href="/docs/firmware.md" target="_blank" rel="noopener noreferrer">firmware guide</a> and <a href="/docs/network.md" target="_blank" rel="noopener noreferrer">pairing and firewall instructions</a>. Flash the Echo with this host’s public CA before connecting. The audio receiver requires TLS 1.3 firmware.</p>
+    <p>Read the <a href="/docs/firmware.md" target="_blank" rel="noopener noreferrer">firmware documentation</a> and <a href="/docs/network.md" target="_blank" rel="noopener noreferrer">pairing and firewall instructions</a>. Flash the Echo with this host’s public CA before connecting. The audio receiver requires TLS 1.3 firmware.</p>
     <h3>Pairing key</h3>
     <form id="settings">
       <label for="key">Device pairing key</label>

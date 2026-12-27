@@ -38,7 +38,7 @@ uv sync --locked
 uv run --no-sync python -m franki.assets
 ```
 
-Expect **Verified Whisper and Piper assets**. This checks Whisper small.en and Piper en_US-lessac-medium. The first recording and reply can still take time while the models load. The firmware guide adds PlatformIO when you need it.
+Expect **Verified Whisper and Piper assets**. This checks Whisper small.en and Piper en_US-lessac-medium. The first recording and reply can still take time while the models load. See the firmware documentation to install PlatformIO when you need it.
 
 ## Start Franki and sign in
 

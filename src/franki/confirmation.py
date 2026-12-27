@@ -220,9 +220,6 @@ class VoiceConfirmations:
             if self.deadline is not None and self.clock() >= self.deadline:
                 reason = "expired"
             self.audit(self.action, reason, "blocked")
-            turn = getattr(self.original, "turn", None)
-            if turn and turn.runner.done():
-                turn.release()
         if self.timer:
             self.timer.cancel()
         self.timer = None

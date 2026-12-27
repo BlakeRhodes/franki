@@ -7,16 +7,14 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | Location | Purpose |
 | --- | --- |
 | `firmware/atom-echo/` | PlatformIO project and ESP32 firmware |
-| `src/franki/capabilities.py`, `tool_selection.py` | Supervisor catalog, domain specialists, source handoff and tool discovery |
+| `src/franki/capabilities.py`, `tool_selection.py` | Supervisor catalog, domain specialists and tool discovery |
 | `src/franki/receiver.py` | Separate device and local administration listeners |
 | `firmware/atom-echo/src/CaptureButton.h`, `src/franki/listening.py` and `transcription.py` | Button gestures, endpoint detection and local transcription |
 | `src/franki/admin.py` | Sign-in, session validation and browser voice tickets |
 | `src/franki/browser_voice.py`, `static/microphone.js` and `static/talk.js` | Browser audio capture, Talk controls and playback |
 | `src/franki/static/` | Host interface and documentation styles |
-| `src/franki/docs/` | Markdown guides bundled in the Python package |
-| `src/franki/documentation.py` | Guide navigation, allowed pages and HTML rendering |
-| `src/franki/files.py`, `drafts.py` | Markdown tools, private drafts, verified publication and viewer endpoints |
-| `src/franki/papers.py` | Isolated Poppler loader, SQLite FTS5 retriever, page citations and retention |
+| `src/franki/docs/` | Markdown documentation in the Python package |
+| `src/franki/documentation.py` | Documentation navigation, allowed pages and HTML rendering |
 | `src/franki/docs_mcp.py` | Read-only search and retrieval for spoken questions |
 | `src/franki/conversation.py` and `memory.py` | Topic selection, SQLite storage, permissions and forgetting |
 | `src/franki/retrieval.py` and `memory_mcp.py` | LangChain message window, archive search and memory tools |
@@ -25,11 +23,9 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | `src/franki/working.py`, `grumbles/` and `speech.py` | Local cues, Piper speech and acknowledged browser and Echo playback |
 | `src/franki/policy.py` and `confirmation.py` | Tool permissions, spoken decisions and checks before approved actions |
 | `src/franki/computer_mcp.py`, `shell.py` and `executor.py` | Shell tool, confirmation checks and direct host execution |
-| `src/franki/web_mcp.py`, `web_sources.py`, `web_settings.py` and `web_http.py` | [Web research](web.md), adapters, grants and bounded public requests |
-| `containers/searxng/` | Optional local search service and upstream engine settings |
 | `tests/` | Python integration tests and JavaScript tests |
 
-Use relative Markdown links between guides. Register each new guide in `GUIDES` and link it from the index. Keep guides under 16 KiB each and use level-two headings to separate searchable sections. The local reader renders the Markdown with raw HTML disabled. Guides are available before sign-in and may be sent to the reply provider. Keep credentials, private examples and machine-specific output out of these files.
+Use relative Markdown links within the documentation. Register new pages in `GUIDES` and link them from the index. Keep pages under 16 KiB each and use level-two headings for search. Raw HTML is disabled. The documentation is public and may be sent to the reply provider. Keep credentials and private examples out of it.
 
 ## Audio capture protocol
 
@@ -43,7 +39,7 @@ SQLite remains the source of truth for [memory](memory.md). The router sees two 
 
 The OpenAI Responses and Ollama adapters keep their native protocols. Each turn exposes permitted MCP tools as LangChain `BaseTool` instances. A `ToolCall` goes through Franki’s policy, [spoken confirmation](security.md) and audit checks. A `ToolMessage` carries the result back with the corresponding call ID. Successful tool names and verified changes to shell targets can be stored in the exchange’s `activity` column. These summaries stay out of the full-text index and diagnostic lines. Franki disables LangSmith tracing for retrieval and tool invocation to keep private data local.
 
-Both providers use the same interruptible conversation loop. Each model response can request tools. Franki returns their results together, checks outstanding shell writes and checks draft publication before speaking. A pending approval keeps the original request and unprocessed calls in memory. Franki validates and executes the approved call once outside the model loop, then continues with its result.
+Both providers use the same interruptible conversation loop. Each model response can request tools. Franki returns their results together and checks outstanding shell writes before speaking. A pending approval keeps the original request and unprocessed calls in memory. Franki validates and executes the approved call once outside the model loop, then continues with its result.
 
 A new recording supersedes the active request. An already dispatched command can finish under its path locks. Franki retains no numbered work queue. Each attempt appends diagnostic events to a private JSON Lines file without an event count limit. The first line identifies the attempt so a late playback cannot add events to a retry. The debug log also reads older inline events. Live timers come from the running host and disappear when a call finishes. Usage metadata measures model and tool activity independently of the event history.
 
@@ -90,14 +86,11 @@ If a secret was exposed, revoke it with its issuer. Removing a file from a later
 
 ## Comparing experimental capabilities
 
-Open **Configuration → Feature flags**. Each switch starts off. Save to change how new requests run. **Disable all experimental features** saves the original routing immediately. You do not need to restart Franki. A running report or a request waiting for spoken approval keeps its original routing. The usual permission and privacy checks still apply.
+Open **Franki configuration → Feature flags**. Each switch starts off. Save to change how new requests run. **Disable all experimental features** saves the original routing immediately. You do not need to restart Franki. A request waiting for spoken approval keeps its original routing. The usual permission and privacy checks still apply.
 
 - **Use a separate subagent for each external MCP server** gives Franki one delegate per connected integration with permitted tools. Each subagent can use only its own server’s permitted tools. The server named `obsidian` retains its vault-specific guidance. With this switch off, Franki uses permitted MCP tools directly. Existing installations inherit the previous Obsidian switch setting.
 - **Computer** delegates shell work and verification. Commands still run with the host user's access. Delegation provides no operating system sandbox.
-- **Web** gives public queries to a specialist. The Obsidian fetch shortcut is hidden. After retrieving public content, request any vault or computer change in a fresh turn.
-- **Research** adds model-selected background reports alongside automatic report detection. Choose the research method separately under **Web research**. You can ask for progress or cancellation. Only research runs in the background.
-- **Documents** delegates creation and revision to a private writing workflow. Only a verified publication appears in Files. Earlier source excerpts from the same request can be checked during writing.
 - **Memory** combines keyword search and exact entry retrieval. Forgetting still requires confirmation.
-- **Show all primary capabilities** replaces top-level keyword selection. Enable the built-in workflows first. The external MCP switch works independently. Permissions can still hide unavailable capabilities.
+- **Show all primary capabilities** replaces top-level keyword selection. Enable computer delegation and combined memory search first. The external MCP switch works independently. Permissions can still hide unavailable capabilities.
 
 To compare a switch, use the same question and model with it off and on. Check the debug log for the operations Franki actually used. Previous conversations may influence the result. To compare independent requests, temporarily turn off memory sharing under **Provider privacy**, then restore your setting. Keep it enabled for memory tests. Use disposable notes for change tests. A delegated operation can involve more model calls and additional API charges on a cloud provider.

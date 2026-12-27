@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from aiohttp import WSMsgType, web
 
-from franki import browser_voice, documentation, echo_tls, files, retention, working
+from franki import browser_voice, documentation, echo_tls, retention, working
 from franki.admin import VOICE_SESSION, Administration
 from franki.confirmation import VoiceConfirmations
 from franki.conversation import Conversations
@@ -29,13 +29,10 @@ from franki.memory import TOPIC_TIMEOUT, MemoryStore
 from franki.policy import BLOCKED, RESTRICTED, external_decision
 from franki.responses import ResponseClient, ResponseError, ResponseWorker
 from franki.settings import ResponseSettings, Settings, validate_ollama_url
-from franki.speech import EchoSpeaker, SpeechError, SpeechWorker
+from franki.speech import EchoSpeaker, SpeechWorker
 from franki.timing import TurnTiming, current
 from franki.transcription import TranscriptionWorker
 from franki.turns import VoiceTurns
-from franki.web_http import Network, Unavailable
-from franki.web_mcp import Research
-from franki.web_sources import weather_location
 
 MAX_SECONDS = 30
 MAX_BYTES = RATE * 2 * MAX_SECONDS
@@ -135,7 +132,7 @@ class Receiver:
         self.transcriptions = transcriptions
         self.responses = responses
         if responses and getattr(responses, "conversations", None):
-            # Local archive access includes web exchanges. Model tools open a separate store.
+            # Local archive access includes older privacy categories. Model tools use a separate store.
             responses.conversations.store.sharing_mask = 7
         self.speaker = speaker or EchoSpeaker()
         self.browser = EchoSpeaker()
@@ -149,9 +146,6 @@ class Receiver:
         self.turns = None
         if speech and responses and responses.conversations:
             self.turns = responses.turns = VoiceTurns(self.settings, self.confirmations)
-        self.research = getattr(responses, "research", None)
-        if self.research:
-            self.research.notify = self.research_finished
         self.echo_ip = echo_ip
         self.connections = MinuteLimit(12)
         self.auth_failures = MinuteLimit(5)
@@ -164,39 +158,6 @@ class Receiver:
             if not self.last_recording.startswith("browser-"):
                 self.speaker.latest_recording = self.last_recording
 
-    async def research_finished(self, record, text, destination):
-        config = self.settings.response
-        if config.share_memory and config.share_files and self.responses.conversations:
-            try:
-                self.responses.conversations.store.finish_research(record)
-            except sqlite3.Error:
-                self.audit.record("service", "research", status="failed")
-        if record["status"] in {"interrupted", "cancelled"}:
-            return
-        speaker, connection = destination
-        if not speaker or speaker.connection is not connection or connection.closed:
-            return  # Status is also available after signing back in.
-        if speaker is self.browser:
-            await connection.send_json({"type": "research", **record, "text": text})
-        if not self.speech or not speaker.supported:
-            return
-        while speaker.connection is connection and not connection.closed:
-            if not (
-                self.confirmations.valid()
-                or self.browser.capturing
-                or self.speaker.capturing
-                or self.browser.playing
-                or self.speaker.playing
-                or any(w.busy or not w.queue.empty() for w in self.workers.values())
-            ):
-                try:
-                    await self.speech.announce(speaker, text)
-                    return
-                except SpeechError as exc:
-                    if exc.status != "superseded":
-                        raise
-            await asyncio.sleep(0.25)
-
     def reset_work(self):
         if self.turns:
             self.turns.disconnect()
@@ -206,8 +167,6 @@ class Receiver:
         outstanding = sum(w.queue.qsize() + int(w.busy) for w in self.workers.values())
         if self.turns:
             outstanding += len(self.turns.running)
-        if self.research:
-            outstanding += len(self.research.jobs)
         if any(w.queue.full() for w in self.workers.values()):
             return "queue"
         if not retention.has_capacity(self.settings, outstanding):
@@ -589,7 +548,6 @@ class Receiver:
             return web.json_response(
                 {
                     "connected": self.connected,
-                    "research": self.research.public() if self.research else [],
                     "tap_to_talk": self.tap_to_talk,
                     "confirmation": self.confirmations.public(),
                     "last_recording": self.last_recording,
@@ -671,12 +629,6 @@ class Receiver:
             self.audit.record("admin", "pairing_key", status="revealed")
             return web.json_response({"device_token": self.settings.token})
 
-        async def cancel_research(request):
-            identifier = request.match_info["identifier"]
-            if not self.research or not self.research.cancel(identifier):
-                return web.json_response({"error": "This report is no longer active."}, status=409)
-            return web.json_response({"status": "stopping"})
-
         async def retry(request):
             try:
                 body = await request.json()
@@ -693,10 +645,6 @@ class Receiver:
                 or self.capacity()
                 or not self.settings.response.ready
                 or path in self.responses.queued
-                or (
-                    self.research
-                    and any(r["recording"] == path.name for r, _ in self.research.jobs.values())
-                )
                 or self.confirmations.valid()
                 or TranscriptionWorker.result(path).get("status") != "completed"
             ):
@@ -731,51 +679,6 @@ class Receiver:
                 except (TypeError, ValueError) as error:
                     return web.json_response({"error": str(error)}, status=400)
             return web.json_response(self.settings.feature_flags.public())
-
-        async def research_settings(request):
-            if request.method == "POST":
-                try:
-                    self.settings.save_research(await request.json())
-                    self.reset_work()
-                except (TypeError, ValueError) as error:
-                    return web.json_response({"error": str(error)}, status=400)
-            return web.json_response(self.settings.research.public())
-
-        async def lookup_weather(request):
-            try:
-                body = await request.json()
-                if not isinstance(body, dict):
-                    raise Unavailable("Enter a ZIP code.")
-                if not self.audit.record("admin", "weather_location", status="started"):
-                    return web.json_response({"error": "Security log unavailable."}, status=503)
-                return web.json_response(await weather_location(Network(), body.get("zip_code")))
-            except Unavailable as error:
-                return web.json_response({"error": str(error)}, status=400)
-            except Exception:  # noqa: BLE001 - No upstream errors or submitted ZIP in logs.
-                return web.json_response(
-                    {"error": "NWS lookup failed. Try again or enter coordinates."}, status=503
-                )
-
-        async def research_test(request):
-            try:
-                body = await request.json()
-                if not isinstance(body, dict) or not isinstance(body.get("name"), str):
-                    raise TypeError
-                if not self.audit.record("admin", "test_web", status="started"):
-                    return web.json_response({"error": "Security log unavailable."}, status=503)
-                config = self.settings.research
-                network = Network(lambda: self.settings.research == config)
-                await Research(config, network).test(body["name"])
-                return web.json_response({"ok": True})
-            except Unavailable as error:
-                return web.json_response({"error": str(error)}, status=400)
-            except Exception:  # noqa: BLE001 - Never expose upstream response text or credentials.
-                return web.json_response(
-                    {
-                        "error": "Connection test failed. Check address, timeout and response format."
-                    },
-                    status=503,
-                )
 
         async def mcp_settings(request):
             if request.method == "POST":
@@ -905,7 +808,6 @@ class Receiver:
                     "response.json",
                     "speech.json",
                     "timing.json",
-                    "research.timing.json",
                 }:
                     path = self.recordings / (stem + ".wav")
                 else:
@@ -921,7 +823,6 @@ class Receiver:
                 else:
                     times.setdefault(path, timestamp)
             paths = sorted(((stamp, path) for path, stamp in times.items()), reverse=True)
-            reports = {r["recording"]: r for r in self.research.public()} if self.research else {}
             selected = paths[offset : offset + limit]
             for captured_at, path in selected:
                 records.append(
@@ -935,8 +836,6 @@ class Receiver:
                         "response": ResponseWorker.result(path),
                         "speech": SpeechWorker.result(path),
                         "timing": TurnTiming.snapshot(path),
-                        "research_timing": TurnTiming.snapshot(path, research=True),
-                        "research": reports.pop(path.name, None),
                     }
                 )
             page = {
@@ -949,18 +848,6 @@ class Receiver:
                     "capturing": True,
                     "timing": self.capturing.live_data(),
                 }
-            # A long report may outlast a full page of subsequent voice requests.
-            # Keep active and recent reports reachable without changing pagination.
-            if not offset and reports:
-                page["other_reports"] = [
-                    {
-                        "recording": path.name,
-                        "research": reports[path.name],
-                        "research_timing": TurnTiming.snapshot(path, research=True),
-                    }
-                    for _, path in paths
-                    if path.name in reports
-                ]
             # Full action details live only while the proposal is active.
             if offset == 0 and (pending := self.confirmations.public()):
                 page["confirmation"] = pending
@@ -974,7 +861,6 @@ class Receiver:
         app.router.add_post("/talk-ticket", admin.voice_ticket)
         app.router.add_get("/talk", talk)
         app.router.add_post("/reveal-key", reveal)
-        app.router.add_post("/research/{identifier}/cancel", cancel_research)
         app.router.add_post("/retry-recording", retry)
         app.router.add_static("/static/", ROOT / "static")
         app.router.add_get("/settings", settings)
@@ -988,15 +874,10 @@ class Receiver:
         app.router.add_get("/models", models)
         app.router.add_get("/feature-flags", feature_flags)
         app.router.add_post("/feature-flags", feature_flags)
-        app.router.add_get("/web-settings", research_settings)
-        app.router.add_post("/web-settings", research_settings)
-        app.router.add_post("/web-test", research_test)
-        app.router.add_post("/web-weather-location", lookup_weather)
         app.router.add_get("/mcp-settings", mcp_settings)
         app.router.add_post("/mcp-settings", mcp_settings)
         app.router.add_post("/tool-policy", tool_policy)
         app.router.add_post("/tool-catalog", tool_catalog)
-        files.register_routes(app, self.settings.directory)
         app.router.add_post("/memory/search", memory)
         app.router.add_post("/memory/read", memory)
         app.router.add_get("/debug-log", debug_log)

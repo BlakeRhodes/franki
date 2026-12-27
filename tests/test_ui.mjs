@@ -245,21 +245,20 @@ test('context lines show the route, rolling history, exact local references and 
   assert.equal(lines().length,1);
 });
 
-test('agent milestones, plan counts and grumbles use the same chronological log', () => {
+test('agent milestones and grumbles use the same chronological log', () => {
   const start = '2026-12-25T12:00:00Z';
   const entries = context.logEntries([{
     recording:'atom-abc123456789.wav', captured_at:start,
     timing:{started_at:start, origin:'capture_end_received', milestones:{}, stages:{},
       events:[
         {elapsed:3, component:'audio', level:'DEBUG', message:'Working sound · muttering-1'},
-        {elapsed:15, component:'agent', task:'8', level:'INFO', message:'Working in the background'},
-        {elapsed:27, component:'plan', task:'8', level:'INFO', message:'2 of 3 steps complete'},
-        {elapsed:35, component:'verify', task:'8', level:'INFO', message:'Checking outstanding work'},
+        {elapsed:15, component:'agent', level:'INFO', message:'Request started'},
+        {elapsed:35, component:'verify', level:'INFO', message:'Checking outstanding work'},
       ]}
   }], []);
-  const job = context.filterEntries(entries, 'agent', 'INFO', '[8]');
-  assert.deepEqual(Array.from(job, e => e.logger), ['agent','plan','verify']);
-  assert.deepEqual(Array.from(job, e => e.time - Date.parse(start)), [15000,27000,35000]);
+  const job = context.filterEntries(entries, 'agent', 'INFO', '');
+  assert.deepEqual(Array.from(job, e => e.logger), ['agent','verify']);
+  assert.deepEqual(Array.from(job, e => e.time - Date.parse(start)), [15000,35000]);
   assert.equal(context.filterEntries(entries, 'all', 'DEBUG', 'muttering').length, 1);
   assert.equal(context.filterEntries(entries, 'all', 'INFO', 'muttering').length, 0);
 });
@@ -270,18 +269,6 @@ test('button instructions match the connected firmware', () => {
   const tap = context.buttonHint({connected:true, tap_to_talk:true});
   assert.match(tap, /Tap and release/);
   assert.match(tap, /tap again to send/);
-});
-
-test('web research filter keeps research diagnostics separate from transcripts', () => {
-  const started_at = '2026-12-25T12:00:00Z';
-  const entries = context.logEntries([{
-    recording:'atom-abc123456789.wav', captured_at:started_at,
-    transcription:{status:'completed',text:'private question'},
-    timing:{started_at, events:[{elapsed:2,level:'INFO',component:'web',message:'http #1 results=3'}]}
-  }], []);
-  const lines = context.filterEntries(entries,'web','INFO','');
-  assert.equal(lines.length,1);
-  assert.match(lines[0].line,/franki\.web.*results=3/);
 });
 
 test('a live approval retains its phase time when other events arrive', () => {
@@ -301,8 +288,8 @@ test('overlapping tools, sources, audit and replies retain sub-millisecond order
   const entry = (elapsed, component, message) => ({elapsed, component, message, level:'INFO'});
   const a = make('aaaaaaaa1', [
     entry(.0001, 'response', 'Generating reply'),
-    entry(.0011, 'tools', '#1 web.search · started'),
-    entry(.0012, 'web', 'Direct lookup · Local weather (National Weather Service) · started'),
+    entry(.0011, 'tools', '#1 example.search · started'),
+    entry(.0012, 'specialist', 'example.delegate started'),
   ]);
   const b = make('aaaaaaaa2', [
     entry(.0002, 'response', 'Generating reply'),
@@ -314,17 +301,15 @@ test('overlapping tools, sources, audit and replies retain sub-millisecond order
   const live = Array.from(select('all'), e => e.line);
   assert.match(live.at(-1), /docs.lookup · completed/);
   assert.equal(select('tools').length, 4);
-  assert.equal(select('web').length, 2);
   assert.equal(select('all', 'aaaaaaaa1').length, 4);
-  a.timing.events.push(entry(.0016, 'web', 'Direct lookup · Local weather · 1 result'),
-    entry(.0017, 'tools', '#1 web.search · completed'));
+  a.timing.events.push(entry(.0016, 'specialist', 'example.delegate returned'),
+    entry(.0017, 'tools', '#1 example.search · completed'));
   a.timing.milestones.response_ready = .0018;
-  a.response = {status:'completed', text:'Forecast', tools_used:[{server:'web', tool:'search', ok:true}]};
+  a.response = {status:'completed', text:'Forecast', tools_used:[{server:'example', tool:'search', ok:true}]};
   const finished = select('all');
   assert.deepEqual(Array.from(finished, e => e.line).slice(0,live.length), live);
   assert.deepEqual(Array.from(finished, e => e.logger),
-    ['receiver','receiver','response','response','tools','web','audit','tools','tools','web','tools','response']);
-  assert.equal(select('web').length, 4);
+    ['receiver','receiver','response','response','tools','specialist','audit','tools','tools','specialist','tools','response']);
   assert.equal(select('tools','aaaaaaaa1').length, 4);
   assert.match(finished.at(-1).line, /Forecast/);
 });
@@ -336,7 +321,7 @@ test('older calls are marked as summaries and an empty trace is explicit', () =>
   }], []), 'tools','INFO','');
   assert.match(reply([])[0].line, /No tool calls recorded/);
   assert.equal(reply(undefined).length, 0);
-  assert.match(reply([{server:'web', tool:'sources', ok:true}])[0].line, /call time unavailable.*web.sources/);
+  assert.match(reply([{server:'example', tool:'sources', ok:true}])[0].line, /call time unavailable.*example.sources/);
 });
 
 test('retry progress excludes playback from a previous attempt and orders a failed response last', () => {
@@ -458,50 +443,32 @@ test('browser acknowledges only finished playback and drops cancelled audio', ()
   assert.equal(events.filter(event => event.type === 'speaker_finished').length,1);
 });
 
-test('a live report keeps all calls, including nested work, past the old event window', () => {
+test('a live request keeps all calls, including nested work, past the old event window', () => {
   const started_at = '2026-01-01T00:00:00Z';
   const events = Array.from({length:1500}, (_, i) => ({
     component:i % 2 ? 'tools' : 'agent', message:'step ' + i, call:true, elapsed:i, level:'INFO'
   }));
-  const job = {id:'job01', status:'running', stage:'collect', started:started_at};
   const record = {
-    recording:'atom-first.wav', captured_at:started_at, research:job,
+    recording:'atom-first.wav', captured_at:started_at,
     transcription:{status:'completed', text:'private transcript'},
-    research_timing:{started_at, events, metadata:{report_id:job.id}, active:[
-      {component:'agent', label:'Model request 44 · research subagent', seconds:125.9},
-      {component:'tools', label:'#15 web.read', seconds:3.5}
+    timing:{started_at, events, active:[
+      {component:'agent', label:'Model request 44 · external specialist', seconds:125.9},
+      {component:'tools', label:'#15 example.read', seconds:3.5}
     ]}
   };
   const rows = context.logEntries([record], []);
-  for (const source of ['reports','calls','web']) {
-    const calls = context.filterEntries(rows, source, 'INFO', 'job01');
+  const calls = context.filterEntries(rows, 'calls', 'INFO', 'step ');
     assert.equal(calls.length, 1500);
     assert.match(calls[0].line, /step 0$/);
     assert.match(calls.at(-1).line, /step 1499$/);
-  }
   const live = context.activityEntries([record]);
   assert.equal(context.filterEntries(live, 'calls', 'INFO', '').length, 2);
-  assert.match(live[0].line, /first.*job01.*collect.*Model request 44.*2m 5s elapsed/);
-  assert.equal(context.filterEntries(live, 'reports', 'INFO', '', 'second').length, 0);
-  assert.equal(context.filterEntries(live, 'web', 'WARN', '').length, 0);
+  assert.match(live[0].line, /first.*Model request 44.*2m 5s elapsed/);
+  assert.equal(context.filterEntries(live, 'calls', 'INFO', '', 'second').length, 0);
+  assert.equal(context.filterEntries(live, 'calls', 'WARN', '').length, 0);
   assert.equal(context.filterEntries(live, 'tools', 'INFO', 'read').length, 1);
-  record.research_timing.active = [];
-  record.research.status = 'completed';
+  record.timing.active = [];
   assert.equal(context.activityEntries([record]).length, 0);
-});
-
-test('queued work and interrupted attempts remain distinct from running operations', () => {
-  const started = '2026-01-01T00:00:00Z';
-  const job = {id:'old', status:'queued', started};
-  const record = {recording:'atom-old.wav', research:job};
-  const live = context.activityEntries([record], Date.parse(started) + 113000);
-  assert.match(live[0].line, /queued.*1m 53s/);
-  job.status = 'interrupted';
-  job.finished = '2026-01-01T00:03:00Z';
-  assert.equal(context.activityEntries([record]).length, 0);
-  const rows = context.logEntries([record], []);
-  assert.equal(rows.length, 2);
-  assert.match(rows.at(-1).line, /WARN.*interrupted/);
 });
 
 test('resource totals survive omitted events and appear in the agent filter', () => {
@@ -516,97 +483,30 @@ test('resource totals survive omitted events and appear in the agent filter', ()
   assert.doesNotMatch(summary.line, /max|extensions|allowance/);
 });
 
-test('Files shows the newest selection and ignores stale previews after leaving', async () => {
-  const nodes = new Map();
-  const node = () => ({
-    children: [], append(child) { this.children.push(child); },
-    replaceChildren() { this.children = []; this.innerHTML = ''; },
-    get firstElementChild() { return this.children[0]; },
-    setAttribute(key, value) { this[key] = value; },
-    click() { return this.onclick(); },
-    querySelector() { return null; },
-    querySelectorAll() { return []; }
+test('MCP header rows submit masked replacements, keep blanks and reject duplicate names', () => {
+  const script = source.slice(source.indexOf('function mcpHeaderValues'), source.indexOf('function addMcpServer'));
+  const read = vm.runInNewContext(script + '\nmcpHeaderValues');
+  const pair = (name, value) => ({
+    querySelector: selector => ({value:selector.includes('header-name') ? name : value})
   });
-  const field = id => {
-    if (!nodes.has(id)) nodes.set(id, node());
-    return nodes.get(id);
-  };
-  const pending = [];
-  const files = ['New', 'Old'].map(title => ({title, filename:title + '.md', size:42, created:1}));
-  const view = vm.createContext({
-    field, document:{createElement:node},
-    policyRequest:async (path, body) => {
-      if (path === '/files/list') return {files};
-      assert.equal(path, '/files/read');
-      return new Promise(resolve => pending.push({filename:body.filename, resolve}));
-    }
-  });
-  vm.runInContext(source.slice(source.indexOf('let filesVersion'), source.indexOf('let memoryVersion')), view);
-  await view.loadFiles();
-  assert.equal(pending[0].filename, 'New.md');
-  const second = field('files-list').children[1].click();
-  assert.equal(pending[1].filename, 'Old.md');
-  pending[1].resolve({html:'<p>Older answer</p>'});
-  await second;
-  assert.equal(field('file-content').innerHTML, '<p>Older answer</p>');
-  assert.equal(field('file-title').textContent, 'Old');
-  view.clearFiles();
-  pending[0].resolve({html:'<p>New answer</p>'});
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(field('file-reader').hidden, true);
-  assert.equal(field('file-content').innerHTML, '');
-  assert.equal(field('file-download').onclick, null);
-  files.length = 0;
-  await view.loadFiles();
-  assert.match(field('files-status').textContent, /No files yet/);
-});
-
-for (const method of ['deepagents', 'hybrid']) {
-  test(`${method} report method loads and saves independently of source mode`, async () => {
-    const html = readFileSync(new URL('../src/franki/static/index.html', import.meta.url), 'utf8');
-    const selector = html.match(/<select id="web-report_method"[^>]*>([\s\S]*?)<\/select>/)[1];
-    assert.match(selector, /value="managed"/);
-    assert.ok(selector.includes(`value="${method}"`));
-    const controls = {};
-    const field = id => controls[id] ??= {addEventListener() {}, children: [], replaceChildren() {}};
-    const settings = {enabled:true, share:true, mode:'direct', report_method:'managed',
-      provider:'', limit:5, search_timeout:5, read_timeout:10, browser_timeout:15, resources:[]};
-    for (const [key, value] of Object.entries(settings)) {
-      field('web-'+key).type = {boolean:'checkbox',number:'number'}[typeof value] || 'select-one';
-      if (typeof value === 'number') field('web-'+key).valueAsNumber = value;
-    }
-    let saved;
-    const ui = vm.createContext({field, Option:class {}, policyRequest:async (path,body) => {
-      assert.equal(path, '/web-settings');
-      saved = body;
-      return body;
-    }});
-    vm.runInContext(source.slice(source.indexOf('const webResources =')), ui);
-    ui.showWebSettings(settings);
-    assert.equal(field('web-report_method').value,'managed');
-    field('web-report_method').value = method;
-    await field('web-settings').onsubmit({preventDefault() {}});
-    assert.equal(saved.report_method,method);
-    assert.equal(saved.mode,'direct');
-    assert.equal(field('web-report_method').value,method);
-  });
-}
-
-test('the app has no research banner or stop button', () => {
-  const html = readFileSync(new URL('../src/franki/static/index.html', import.meta.url), 'utf8');
-  assert.doesNotMatch(html, /id="research-status"/);
-  assert.doesNotMatch(source, /showResearch|Stop research/);
+  const rows = [pair('x-api-key', ''), pair('X-Team', 'new')];
+  const form = {querySelectorAll: () => rows};
+  assert.deepEqual({...read(form)}, {'x-api-key':'', 'X-Team':'new'});
+  rows.push(pair('X-API-KEY', 'secret'));
+  assert.throws(() => read(form), /unique/);
+  rows.length = 0;
+  assert.deepEqual({...read(form)}, {});
 });
 
 test('external MCP routing is independent of full exposure and resets with other flags', async () => {
   const {page,field,requests} = memoryPage();
-  vm.runInContext(source.slice(source.indexOf('async function manageFlags'), source.indexOf('async function loadWebSettings')),page);
+  vm.runInContext(source.slice(source.indexOf('async function manageFlags')),page);
   const pending = page.manageFlags({});
   assert.equal(requests[0].url,'/feature-flags');
   requests.shift().resolve({});
   await pending;
   const fields = field('flag-list').children.map(row=>row.children[0]);
-  assert.equal(fields.length,7);
+  assert.equal(fields.length,4);
   const primary = fields.at(-1);
   assert.equal(primary.disabled,true);
   for (const input of fields.slice(0,-1)) {
@@ -626,7 +526,7 @@ test('external MCP routing is independent of full exposure and resets with other
   const save = field('feature-flags').onsubmit({preventDefault(){}});
   const edit = requests.shift();
   assert.equal(edit.body.mcp_subagents,false);
-  assert.equal(edit.body.web_specialist,true);
+  assert.equal(edit.body.memory_consolidation,true);
   assert.equal(edit.body.supervisor_tool_selection,false);
   edit.resolve(edit.body);
   await save;

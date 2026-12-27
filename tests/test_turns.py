@@ -2,9 +2,7 @@
 
 import asyncio
 import json
-import sqlite3
 from contextlib import asynccontextmanager
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -193,41 +191,22 @@ async def test_new_capture_leaves_a_dispatched_command_to_finish_without_further
         assert h.provider.await_count == 2 and h.speech == ["New answer."]
 
 
-async def test_disconnect_stops_request_and_discards_unpublished_work(tmp_path, monkeypatch):
+async def test_disconnect_stops_live_request(tmp_path, monkeypatch):
     started = asyncio.Event()
 
     async def provider(messages, *_):
-        if len(messages) == 1:
-            return tool("files__start_draft", {"title": "Example", "outline": ["One"]})
         started.set()
         await asyncio.Event().wait()
 
     async with echo(tmp_path, monkeypatch, provider) as h:
-        run = asyncio.create_task(h.say("Write a report"))
+        run = asyncio.create_task(h.say("Check the time"))
         await until(started.is_set)
-        directory = Path(h.manager.foreground.workspace._scratch.name)
-        assert directory.exists()
         h.manager.disconnect(h.speaker.connection)
         turn = await run
         await until(lambda: not h.manager.running)
         assert h.result(turn)["status"] == "superseded"
-        assert not directory.exists()
-        assert not h.speech and not list((tmp_path / "drafts").glob("*.json"))
+        assert not h.speech
         assert not (tmp_path / "tasks.sqlite3").exists()
-
-
-async def test_legacy_drafts_are_preserved_without_restoring_jobs(tmp_path, monkeypatch):
-    key = uuid4().hex
-    path = tmp_path / "drafts" / (key + ".json")
-    path.parent.mkdir(mode=0o700)
-    path.write_text('{"title":"Unfinished"}')
-    with sqlite3.connect(tmp_path / "tasks.sqlite3") as db:
-        db.execute("CREATE TABLE tasks(number INTEGER PRIMARY KEY, data TEXT)")
-        db.execute("INSERT INTO tasks VALUES (1, ?)", (json.dumps({"workspace": key}),))
-    async with echo(tmp_path, monkeypatch, [reply("What report?")]) as h:
-        turn = await h.say("Resume task one")
-        assert h.result(turn)["text"] == "What report?"
-        assert path.exists()
 
 
 async def test_interrupted_writes_recheck_overwrite_after_path_lock(tmp_path, monkeypatch):

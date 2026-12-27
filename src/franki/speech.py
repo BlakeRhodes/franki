@@ -199,12 +199,7 @@ class EchoSpeaker:
                         "speaker_ack",
                         offset + len(chunk),
                     )
-                    if (
-                        offset == 0
-                        and not working
-                        and (timing := current.get())
-                        and timing.data["origin"] != "background_research"
-                    ):
+                    if offset == 0 and not working and (timing := current.get()):
                         timing.duration("audio_start", perf_counter() - delivery_started)
                         timing.mark("first_audio_ack")
                         timing.save("speaking")
@@ -267,19 +262,6 @@ class SpeechWorker:
         except (OSError, ValueError):
             pass
         return {"recording": path.name, "status": "idle"}
-
-    async def announce(self, speaker, text):
-        """Use the normal playback protocol without overwriting any turn's reply."""
-        token = speaker.token
-        path = Path(speaker.latest_recording)
-        with tempfile.TemporaryDirectory(dir=self.output) as directory:
-            audio = Path(directory) / "notice.wav"
-            with CallTrace("speech", "Piper report announcement"):
-                await asyncio.get_running_loop().run_in_executor(
-                    self.executor, self.synthesizer.synthesize, text, audio
-                )
-            speaker.check(path, token)
-            await speaker.play(path, token, audio)
 
     def enqueue(self, path: Path, text: str):
         timing = current.get() or TurnTiming(path, "speech_enqueued")

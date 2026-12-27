@@ -6,9 +6,8 @@ from unittest.mock import AsyncMock
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
-from test_research_graph import SOURCES
 from test_tool_selection import names
-from test_turns import command, echo, reply, tool, until
+from test_turns import command, echo, reply, tool
 
 from franki.capabilities import Capabilities
 from franki.mcp_tools import MCPRegistry
@@ -18,6 +17,36 @@ from franki.settings import FeatureFlags, Settings
 
 OFF = FeatureFlags().public()
 ALL = dict.fromkeys(OFF, True)
+
+
+def test_upgrade_removes_obsolete_configuration_without_changing_integrations(tmp_path):
+    settings = Settings(tmp_path)
+    settings.save_mcp_servers(
+        [
+            {
+                "name": "external",
+                "url": "https://example.invalid/mcp",
+                "headers": {"x-api-key": "private-key"},
+            }
+        ]
+    )
+    settings.commit(
+        {
+            **settings.data,
+            "feature_flags": {
+                "mcp_subagents": True,
+                "document_workflow": True,
+                "web_specialist": True,
+            },
+            "web": {"resources": [{"token": "retired-key"}]},
+        }
+    )
+    upgraded = Settings(tmp_path)
+    assert upgraded.feature_flags == FeatureFlags(mcp_subagents=True)
+    assert upgraded.mcp_servers == settings.mcp_servers
+    assert "retired-key" not in upgraded.path.read_text()
+    assert "web" not in upgraded.data
+    assert upgraded.data["feature_flags"] == {"mcp_subagents": True}
 
 
 async def test_routing_configuration_is_private_atomic_and_persistent(tmp_path):
@@ -50,7 +79,6 @@ async def test_routing_configuration_is_private_atomic_and_persistent(tmp_path):
 
 async def test_supervisor_catalog_and_hidden_tool_dispatch(tmp_path):
     settings = Settings(tmp_path)
-    settings.save_research(SOURCES)
     settings.save_tool_policy({"computer_enabled": True})
     async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open(
         propose=AsyncMock()
@@ -61,20 +89,10 @@ async def test_supervisor_catalog_and_hidden_tool_dispatch(tmp_path):
             ResponseClient(),
             settings.response,
             "Hi",
-            object(),
-            lambda: None,
         )
         box.select_tools("Hi")
         assert names(box) == {
             "computer__delegate",
-            "documents__create",
-            "documents__revise",
-            "documents__find",
-            "documents__read",
-            "knowledge__search",
-            "research__prepare_report",
-            "jobs__cancel",
-            "jobs__status",
             "memory__remember",
             "memory__recall",
             "memory__forget",
@@ -82,17 +100,12 @@ async def test_supervisor_catalog_and_hidden_tool_dispatch(tmp_path):
         }
         for name in (
             "tool_search",
-            "files__start_draft",
             "computer__run_command",
-            "web__search",
             "memory__search_memory",
         ):
             assert not json.loads(await box.call(name, {}))["ok"]
         assert not box.trace
         assert json.loads(await box.call("memory__recall", {"query": "hiking"}))["ok"]
-        box.research_only = True
-        box.refresh_tools()
-        assert names(box) == {"knowledge__search", "documents__create", "docs__lookup"}
 
 
 @pytest.mark.parametrize("provider", ["openai", "ollama"])
@@ -185,100 +198,6 @@ async def test_nested_approvals_survive_flag_change(tmp_path, monkeypatch):
         assert h.provider.await_count == 7
 
 
-async def test_document_workflow_and_readback(tmp_path, monkeypatch):
-    steps = [
-        tool("documents__create", {"request": "Packing checklist"}),
-        tool("files__start_draft", {"title": "Trip", "outline": ["Things"]}),
-        tool(
-            "files__write_section", {"heading": "Things", "content": "# Trip\n\n## Things\n- Socks"}
-        ),
-        tool("files__read_draft", {}),
-        tool("files__publish", {"review": "Reviewed."}),
-        reply("Published."),
-        reply("Your checklist is in Files."),
-    ]
-    async with echo(tmp_path, monkeypatch, steps) as h:
-        h.settings.save_feature_flags(dict(OFF, document_workflow=True))
-        first = await h.say("Create a packing checklist.")
-        assert h.result(first)["text"] == "Your checklist is in Files."
-        content = next((tmp_path / "files").glob("*.md")).read_text()
-        assert "Socks" in content and content.count("# Trip") == content.count("## Things") == 1
-        assert first.turn.workspace.closed
-
-
-async def test_semantic_submission_is_single_and_scoped(tmp_path, monkeypatch):
-    async def provider(messages, config, box, extra):
-        if box.workspace.graph:
-            return reply("Unable to find any sources.")
-        if "research__prepare_report" in names(box):
-            return tool("research__prepare_report", {})
-        return reply("Local only.")
-
-    async with echo(tmp_path, monkeypatch, provider) as h:
-        h.settings.save_feature_flags(dict(OFF, research_delegation=True))
-        h.settings.save_research(SOURCES)
-        local = await h.say("Investigate robotics using only my notes")
-        assert "research" not in h.result(local)
-        turn = await h.say("Investigate robotics and deliver a detailed study.")
-        assert h.result(turn)["research"]["id"]
-        assert len(list((tmp_path / "recordings").glob("*.research.json"))) == 1
-
-
-async def test_web_handoff_readable_only_by_writer(tmp_path, monkeypatch):
-    from franki.web_mcp import Research
-
-    url = "https://example.org/result"
-
-    async def read(self, url, **kwargs):
-        return {"url": url, "title": "Source", "text": "original source text"}
-
-    monkeypatch.setattr(Research, "read", read)
-    calls = iter(
-        [
-            tool("knowledge__search", {"request": "Read the study"}),
-            tool("web__read", {"url": url}),
-            reply("Result on page 1"),
-            tool("documents__create", {"request": "Create a briefing using evidence 1"}),
-            tool("evidence__read", {"id": "1"}),
-            tool("files__start_draft", {"title": "Briefing", "outline": ["Results"]}),
-            tool("files__write_section", {"heading": "Results", "content": f"[Result]({url})"}),
-            tool("files__read_draft", {}),
-            tool("files__publish", {"review": "Verified."}),
-            reply("Publication verified."),
-            reply("Your briefing is ready."),
-        ]
-    )
-
-    def provider(messages, config, box, extra):
-        if box.domain == "documents" and any("original source text" in str(m) for m in messages):
-            assert box.research_only
-        if not box.domain:
-            assert "original source text" not in str(messages)
-            assert "evidence__read" not in names(box)
-            if box.research_only:
-                assert "computer__delegate" not in names(box)
-        result = next(calls)
-        if result.calls:
-            assert result.calls[0].name in names(box)
-        if result.calls and result.calls[0].name == "files__start_draft":
-            assert "original source text" in str(messages)
-        return result
-
-    async with echo(tmp_path, monkeypatch, provider) as h:
-        h.settings.save_feature_flags(ALL)
-        h.settings.save_research(SOURCES)
-        timing = await h.say("Read this and make a briefing.")
-        assert h.result(timing)["text"] == "Your briefing is ready."
-        calls = [e["message"] for e in timing.data["events"] if e.get("call")]
-        assert any("web.read · knowledge.search specialist · started" in m for m in calls)
-        assert any("evidence.read · documents.create specialist · completed" in m for m in calls)
-        assert any("Model request 2 · knowledge.search specialist" in m for m in calls)
-        assert any("documents.create · completed" in m for m in calls)
-        assert "original source text" not in str(calls) and url not in str(calls)
-        assert not timing.turn.workspace.evidence
-        assert url in next((tmp_path / "files").glob("*.md")).read_text()
-
-
 async def test_memory_aliases_search_read_and_confirm_forgetting(tmp_path, monkeypatch):
     async with echo(tmp_path, monkeypatch, []) as h:
         h.settings.save_feature_flags(ALL)
@@ -332,48 +251,6 @@ async def test_delegation_cannot_access_another_domain_or_invent_success(tmp_pat
         timing = await h.say("Check the time.")
         assert h.result(timing)["text"] == "Unable to verify."
         assert not h.result(timing)["tools_used"]
-
-
-@pytest.mark.parametrize("full", [False, True])
-async def test_spoken_vault_lookup_cannot_publish_or_search_the_web(tmp_path, full):
-    settings = Settings(tmp_path)
-    settings.save_research(SOURCES)
-    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as box:
-        request = (
-            "In Obsidian, find the note about online search sourcing. Tell me its first heading."
-        )
-        flags = FeatureFlags(**ALL) if full else FeatureFlags(mcp_subagents=True)
-        Capabilities(
-            box, flags, ResponseClient(), settings.response, request, object(), lambda: None
-        )
-        box.select_tools(request)
-        for name in (
-            "files__start_draft",
-            "documents__create",
-            "web__search",
-            "knowledge__search",
-            "research__prepare_report",
-        ):
-            assert name not in box._eligible()
-            assert not json.loads(await box.call(name, {}))["ok"]
-        assert box.trace == []
-
-
-async def test_research_followup_waits_for_live_turn(tmp_path, monkeypatch):
-    seen = []
-
-    def provider(messages, config, box, extra):
-        seen.append(str(messages))
-        return reply("No evidence.")
-
-    async with echo(tmp_path, monkeypatch, provider) as h:
-        h.settings.save_feature_flags(ALL)
-        h.settings.save_research(SOURCES)
-        t = await h.say("Prepare a report on robotics and then save it to Obsidian.")
-        assert h.result(t)["research"]["follow_up"]
-        path = t.recording.with_suffix(".research.json")
-        await until(lambda: json.loads(path.read_text())["status"] == "failed")
-        assert seen and not any("Obsidian" in msg for msg in seen)
 
 
 async def test_internal_narration_repaired_without_repeating_operation(tmp_path, monkeypatch):

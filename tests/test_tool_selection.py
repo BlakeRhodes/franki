@@ -9,82 +9,17 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from mcp.types import ListToolsResult, Tool
 from test_memory_responses import final_message, mock_openai, response_output
-from test_web import WEB
 
 from franki.mcp_tools import MCPRegistry, Toolbox
 from franki.policy import ToolPolicy
-from franki.responses import ResponseClient, instructions, tool_overhead
-from franki.settings import ResponseSettings, Settings
-from franki.tool_selection import DOCUMENTS, DRAFT, PAPERS
+from franki.responses import ResponseClient
+from franki.settings import ResponseSettings
 
 
 def names(box):
     result = {tool["name"] for tool in box.openai_tools()}
     assert result == {tool["function"]["name"] for tool in box.ollama_tools()}
     return result
-
-
-async def test_automatic_workflows_and_research_boundaries(tmp_path):
-    settings = Settings(tmp_path)
-    settings.save_research(WEB)
-    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as box:
-        full = tool_overhead(settings.response, box)
-        box.select_tools("Hey Franki, how are you?")
-        assert "files__create_markdown" not in names(box)
-        assert {"files__start_draft", "docs__lookup", "tool_search"} <= names(box)
-        assert not names(box) & (
-            (DRAFT - {"files__start_draft"}) | PAPERS | DOCUMENTS | {"computer__run_command"}
-        )
-        assert tool_overhead(settings.response, box) < full * 0.7
-        assert "files__write_section" not in instructions(settings.response, box)
-        box.select_tools("Expand the report with research from papers.")
-        assert (DRAFT - {"files__publish"}) | DOCUMENTS | PAPERS <= names(box)
-        assert "files__start_draft" in instructions(settings.response, box)
-        box.select_tools("Run a shell command.")
-        assert "computer__run_command" in names(box)
-        box.research_only = True
-        box.refresh_tools()
-        assert not names(box) & (DOCUMENTS | {"computer__run_command", "memory__search_memory"})
-        for query in ("computer__run_command", "memory__search_memory", "files__list"):
-            matches = json.loads(await box.call("tool_search", {"query": query}))
-            assert query not in matches.get("result", {}).get("matches", [])
-            box.refresh_tools()
-            assert query not in names(box)
-        box.workspace.data["source"] = "selected.md"
-        box.select_tools("Expand my report.")
-        assert "files__read" in names(box) and "files__list" not in names(box)
-        denied = await box.call("files__read", {"filename": "different.md"})
-        assert json.loads(denied)["error"] == "denied"
-
-
-async def test_publication_is_available_only_after_review(tmp_path):
-    settings = Settings(tmp_path)
-    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as box:
-        box.select_tools("Prepare a report for me on the AI innovations in the year 2026.")
-        assert "files__create_markdown" not in names(box)
-        assert "files__publish" not in names(box)
-        box.workspace.pages["https://example.org/"] = {"url": "https://example.org/"}
-        for tool, args, ready in [
-            ("start_draft", {"title": "AI", "outline": ["Findings", "Implications"]}, False),
-            ("write_section", {"heading": "Findings", "content": "First."}, False),
-            ("read_draft", {}, False),
-            ("write_section", {"heading": "Implications", "content": "Second."}, False),
-            ("read_draft", {}, False),
-            (
-                "write_section",
-                {"heading": "Findings", "content": "[Study](https://example.org/)"},
-                False,
-            ),
-            ("read_draft", {}, True),
-            ("write_section", {"heading": "Implications", "content": "Updated."}, False),
-            ("read_draft", {}, True),
-            ("publish", {"review": "Checked both sections."}, False),
-        ]:
-            assert json.loads(await box.call("files__" + tool, args))["ok"]
-            box.refresh_tools()
-            assert ("files__publish" in names(box)) == ready
-            if tool == "write_section" and not box.workspace.status()["missing"]:
-                assert names(box) == {"files__read_draft"}
 
 
 async def test_local_catalog_ranking_revocation_and_schema_fidelity():
@@ -134,21 +69,21 @@ async def test_local_catalog_ranking_revocation_and_schema_fidelity():
 @pytest.mark.parametrize("provider", ["openai", "ollama"])
 async def test_discover_then_execute_with_real_provider_payloads(provider, tmp_path, monkeypatch):
     requests = []
-    answer = "There are no saved documents."
+    answer = "The command succeeded."
 
     def step(body):
         requests.append(body)
         available = {t.get("function", t)["name"] for t in body["tools"]}
         last = (body.get("messages") or body["input"])[-1]
         if len(requests) == 1:
-            assert "tool_search" in available and "files__list" not in available
-            return "tool_search", {"query": "files__list"}
-        assert DOCUMENTS <= available and not (DRAFT - {"files__start_draft"}) & available
+            assert "tool_search" in available and "computer__run_command" not in available
+            return "tool_search", {"query": "computer__run_command"}
+        assert "computer__run_command" in available
         output = json.loads(last.get("output") or last["content"])["result"]
         if len(requests) == 2:
-            assert output["matches"] == ["files__list"]
-            return "files__list", {}
-        assert output["files"] == []
+            assert output["matches"] == ["computer__run_command"]
+            return "computer__run_command", {"command": "echo example"}
+        assert output["exit_code"] == 0
 
     def openai(request):
         call = step(json.loads(request.content))
@@ -182,7 +117,7 @@ async def test_discover_then_execute_with_real_provider_payloads(provider, tmp_p
         response = await ResponseClient().generate("Look it up please", config, toolbox=box)
         assert response == answer and len(requests) == 3
         assert box.calls == 2
-        assert box.trace == [{"server": "files", "tool": "list", "ok": True}]
+        assert box.trace == [{"server": "computer", "tool": "run_command", "ok": True}]
     async with registry.open() as fresh:
         fresh.select_tools("Hello")
-        assert not DOCUMENTS & names(fresh)
+        assert "computer__run_command" not in names(fresh)

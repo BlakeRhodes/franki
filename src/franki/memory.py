@@ -30,7 +30,7 @@ class MemoryStore:
     def __init__(self, path: Path, clock=time.time):
         self.path = path
         self.clock = clock
-        # Bit 1 permits file/external content, bit 2 command results, bit 4 web research.
+        # Bit 1 permits external content, bit 2 command results.
         # Unclassified legacy entries require both. A provider-facing store
         # receives the narrower mask from the active administration settings.
         self.sharing_mask = 3
@@ -261,28 +261,6 @@ class MemoryStore:
                 ),
             )
 
-    def finish_research(self, record):
-        """Update only the originating acknowledgment, even after a topic change."""
-        tracking = {"tool": "research", "id": record["id"]}
-        result = {**tracking, "status": record["status"]}
-        if record.get("filename"):
-            result["filename"] = record["filename"]
-            if record.get("follow_up"):
-                result["pending"] = "The original note update needs a live request to continue."
-        with self.connection:
-            row = self.connection.execute(
-                "SELECT activity FROM entries WHERE recording=?", (record["recording"],)
-            ).fetchone()
-            if not row or not row[0]:
-                return
-            actions = json.loads(row[0])
-            if tracking in actions:
-                actions[actions.index(tracking)] = result
-                self.connection.execute(
-                    "UPDATE entries SET activity=? WHERE recording=? AND activity=?",
-                    (json.dumps(actions, ensure_ascii=False), record["recording"], row[0]),
-                )
-
     def _archive_topic(self):
         legacy = {"id": ARCHIVE_TOPIC, "title": "Earlier conversations"}
         with self.connection:
@@ -337,12 +315,7 @@ class MemoryStore:
                     transcript["text"],
                     answer,
                     path.stat().st_mtime,
-                    exposure=7
-                    if any(
-                        isinstance(t, dict) and t.get("server") == "web"
-                        for t in (response.get("tools_used") or [])
-                    )
-                    else 3,
+                    exposure=3,
                 )
             except (OSError, ValueError, TypeError, AttributeError):
                 continue

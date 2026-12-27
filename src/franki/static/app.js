@@ -111,41 +111,23 @@ function usageSummary(usage) {
   ].join(' · ');
 }
 
-function reportTag(record) {
-  const id = record.research?.id || record.research_timing?.metadata?.report_id || record.response?.research?.id;
-  return id ? 'Report ' + id : 'Report';
-}
-
 function elapsedLabel(seconds) {
   const whole = Math.max(0, Math.floor(seconds));
   return whole < 60 ? whole + 's' : Math.floor(whole / 60) + 'm ' + whole % 60 + 's';
 }
 
 // Current operations are snapshots, never replayed as new history on each poll.
-function activityEntries(records, now = Date.now()) {
+function activityEntries(records) {
   const rows = [];
   for (const record of records) {
     const id = recordingId(record.recording);
-    const job = record.research;
-    for (const report of [false, true]) {
-      const timing = report ? record.research_timing : record.timing;
-      const active = timing?.active || [];
-      const tag = report ? reportTag(record) + (job?.stage ? ' · ' + job.stage : '') + ' · ' : '';
-      function row(logger, message, call = false) {
-        rows.push({source:'recording', id, logger, report, call,
-          level:'INFO', line:singleLine('[' + id.slice(0,8) + '] ' + tag + message)});
-      }
-      for (const {component, label, seconds} of active) {
-        if (component === 'response' && active.length > 1) continue;
-        if (component === 'context' && active.some(item => item.component === 'agent')) continue;
-        row(component, label + ' · ' + elapsedLabel(seconds) + ' elapsed',
-          ['agent','tools','stt','speech'].includes(component));
-      }
-      if (!report || active.length || !['queued','running','stopping'].includes(job?.status)) continue;
-      const last = timing?.events?.at(-1);
-      const since = eventTime(timing?.started_at || job.started) + (last?.elapsed || 0) * 1000;
-      const age = Number.isFinite(since) ? ' · ' + elapsedLabel((now - since) / 1000) + ' since last update' : '';
-      row('research', job.status + (last ? ' · ' + last.message : '') + age);
+    const active = record.timing?.active || [];
+    for (const {component, label, seconds} of active) {
+      if (component === 'response' && active.length > 1) continue;
+      if (component === 'context' && active.some(item => item.component === 'agent')) continue;
+      rows.push({source:'recording', id, logger:component, level:'INFO',
+        call:['agent','tools','stt','speech'].includes(component),
+        line:singleLine('[' + id.slice(0,8) + '] ' + label + ' · ' + elapsedLabel(seconds) + ' elapsed')});
     }
   }
   return rows;
@@ -153,43 +135,23 @@ function activityEntries(records, now = Date.now()) {
 
 function logEntries(records, events, pending = null, notices = []) {
   const entries = [];
-  function add(time, level, source, id, logger, message, live = false, report = false, call = false) {
+  function add(time, level, source, id, logger, message, live = false, call = false) {
     const stamp = logTime(time);
     const context = ' --- [' + singleLine(id || 'host').slice(0, 8).padEnd(8) + '] ';
     const component = ('franki.' + logger).padEnd(15);
     const body = singleLine(message);
     const parts = [stamp, ' ' + level.padStart(5), context, component, ' : ' + body];
-    entries.push({time, level, source, id, logger, live, report, call, parts, line:parts.join('')});
+    entries.push({time, level, source, id, logger, live, call, parts, line:parts.join('')});
   }
   for (const record of records) {
     const {recording, transcription:stt, response:reply, speech, timing} = record;
     const id = recordingId(recording);
-    const research = record.research_timing;
-    const job = record.research;
-    if (research || job) {
-      const began = eventTime(research?.started_at || job?.started);
-      const report = (time, level, logger, message, call = false) =>
-        add(time, level, 'recording', id, logger, reportTag(record) + ' · ' + message, false, true, call);
-      const events = research?.events || [];
-      if (research?.truncated) report(began, 'WARN', 'research', 'Earlier events omitted by an older host');
-      if (!research?.metadata?.report_id) report(began, 'INFO', 'research', 'Queued' + (job?.method ? ' · ' + job.method : ''));
-      for (const event of events) {
-        report(began + event.elapsed * 1000, event.level, event.component, event.message, event.call);
-      }
-      if (job?.status === 'interrupted' && job.finished && research?.status !== 'research_interrupted') {
-        report(eventTime(job.finished), 'WARN', 'research', 'Host restarted · report interrupted');
-      }
-      const usage = research?.metadata?.resources;
-      if (usage && usage.reason !== 'running') {
-        report(began + (events.at(-1)?.elapsed || 0) * 1000, 'INFO', 'agent', usageSummary(usage));
-      }
-    }
     if (!record.captured_at && !timing) continue;
     const start = eventTime(timing?.started_at);
     if (record.capturing) {
       add(start, 'INFO', 'recording', id, 'receiver', 'Recording started');
       for (const event of timing.events || []) {
-        add(start + event.elapsed * 1000, event.level, 'recording', id, event.component, event.message, false, false, event.call);
+        add(start + event.elapsed * 1000, event.level, 'recording', id, event.component, event.message, false, event.call);
       }
       continue;
     }
@@ -224,9 +186,7 @@ function logEntries(records, events, pending = null, notices = []) {
     if (reply?.topic?.title) log(has('response') ? answered : ready, 'INFO', 'topic', reply.topic.title);
     if (timing?.truncated) log(start, 'WARN', 'timing', 'Earlier events omitted by an older host');
     for (const event of timeline) {
-      const task = event.task ? '[' + event.task.slice(0, 8) + '] ' : '';
-      const message = event.component === 'web' ? event.message.replace(/^weather #/, 'National Weather Service #') : event.message;
-      add(start + event.elapsed * 1000, event.level, 'recording', id, event.component, task + message, false, false, event.call);
+      add(start + event.elapsed * 1000, event.level, 'recording', id, event.component, event.message, false, event.call);
     }
     const usage = meta.resources;
     if (usage && usage.reason !== 'running') log(answered, 'INFO', 'agent', usageSummary(usage));
@@ -327,14 +287,10 @@ function filterEntries(entries, source, level, search, request = '') {
   return entries.filter(entry =>
     (!request || (entry.source === 'recording' && entry.id === request)) &&
     (source === 'all' || entry.source === source || (source === 'confirmation' && entry.logger === 'confirm') ||
-      (source === 'reports' && entry.report) ||
       (source === 'calls' && (entry.call || entry.logger === 'tools' ||
-        (['agent','research'].includes(entry.logger) && /model request \d+/i.test(entry.line)))) ||
-      (source === 'tools' && ['tools','web','mcp','research','capability','specialist'].includes(entry.logger)) ||
-      (source === 'web' && (entry.report || ['web', 'research'].includes(entry.logger) ||
-        (entry.logger === 'tools' && /\bweb\./.test(entry.line)) ||
-        (entry.logger === 'mcp' && entry.line.includes('web research')))) ||
-      (source === 'agent' && ['agent', 'audio', 'plan', 'verify', 'capability', 'specialist'].includes(entry.logger)) ||
+        (entry.logger === 'agent' && /model request \d+/i.test(entry.line)))) ||
+      (source === 'tools' && ['tools','mcp','capability','specialist'].includes(entry.logger)) ||
+      (source === 'agent' && ['agent', 'audio', 'verify', 'capability', 'specialist'].includes(entry.logger)) ||
       (source === 'context' && ['topic', 'context'].includes(entry.logger))) &&
     levels.indexOf(entry.level) >= levels.indexOf(level) &&
     (!query || entry.line.toLowerCase().includes(query)));
@@ -371,8 +327,6 @@ function selectTab(selected) {
     if (following) loadDebugLog(0);
     requestAnimationFrame(fitLog);
   } else clearLiveProposal();
-  if (selected.id === 'tab-files') loadFiles();
-  else if (!field('panel-files').hidden) clearFiles();
   if (selected.id === 'tab-memory') loadMemory();
   else if (!field('panel-memory').hidden) {
     ++memoryVersion;
@@ -459,10 +413,9 @@ function requestOptions(records, offset) {
   if (!offset && records.length) choices.push(['latest', 'Latest request']);
   for (const record of records) {
     const id = recordingId(record.recording);
-    const time = logTime(eventTime(record.captured_at || record.timing?.started_at || record.research?.started)).slice(11,19);
+    const time = logTime(eventTime(record.captured_at || record.timing?.started_at)).slice(11,19);
     const text = singleLine(record.capturing ? 'Recording…' : record.transcription?.text || record.transcription?.status || '');
-    const report = record.research || record.research_timing ? reportTag(record) : '';
-    choices.push([id, [report, time, id.slice(0,8), text.slice(0,60)].filter(Boolean).join(' · ')]);
+    choices.push([id, [time, id.slice(0,8), text.slice(0,60)].filter(Boolean).join(' · ')]);
   }
   // Do not close an open menu on each poll.
   if (select.options.length === choices.length && choices.every(([id, label], i) =>
@@ -549,116 +502,6 @@ function renderSecurity(data) {
     (data.used_bytes / 1048576).toFixed(1) + ' / ' + data.retention.storage_mib + ' MiB',
     ...queues
   ].join(' · ');
-}
-
-let filesVersion = 0;
-function clearFiles() {
-  ++filesVersion;
-  field('files-list').replaceChildren();
-  field('file-reader').hidden = true;
-  field('file-content').replaceChildren();
-  field('file-title').textContent = '';
-  field('file-download').onclick = null;
-  field('files-status').textContent = '';
-}
-
-async function loadFiles() {
-  clearFiles();
-  const version = filesVersion;
-  const status = field('files-status');
-  status.textContent = 'Loading files…';
-  try {
-    const {files} = await policyRequest('/files/list', {});
-    if (version !== filesVersion) return;
-    if (!files.length) {
-      status.textContent = 'No files yet. Try saying “Make a packing checklist for a camping trip.”';
-      return;
-    }
-    const list = field('files-list');
-    for (const file of files) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = file.title;
-      const meta = document.createElement('small');
-      const size = file.size < 1024 ? file.size + ' B' : (file.size / 1024).toFixed(1) + ' KiB';
-      meta.textContent = new Date(file.created * 1000).toLocaleString() + ' · ' + size;
-      button.append(meta);
-      button.onclick = () => showFile(file, button);
-      list.append(button);
-    }
-    list.firstElementChild.click();
-  } catch (error) {
-    if (version === filesVersion) status.textContent = error.message;
-  }
-}
-
-async function showFile({filename, title}, button) {
-  const version = ++filesVersion;
-  const status = field('files-status');
-  const content = field('file-content');
-  const download = field('file-download');
-  for (const item of field('files-list').children) {
-    item.setAttribute('aria-pressed', String(item === button));
-  }
-  field('file-reader').hidden = true;
-  status.textContent = 'Opening document…';
-  try {
-    const {html} = await policyRequest('/files/read', {filename});
-    if (version !== filesVersion) return;
-    // The server renders Markdown with raw HTML and images disabled.
-    content.innerHTML = html;
-    for (const link of content.querySelectorAll('a')) {
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-    }
-    const heading = content.querySelector(':scope > h1:first-child');
-    if (heading) {
-      field('file-title').replaceChildren(...heading.childNodes);
-      heading.remove();
-    } else field('file-title').textContent = title;
-    for (const item of content.querySelectorAll('li')) {
-      const first = item.firstChild;
-      if (first?.nodeType !== Node.TEXT_NODE || !/^\[[ xX]\] /.test(first.data)) continue;
-      const check = document.createElement('input');
-      check.type = 'checkbox';
-      check.checked = first.data[1] !== ' ';
-      check.disabled = true;
-      first.deleteData(0, 4);
-      item.prepend(check);
-      item.classList.add('task-item');
-    }
-    download.disabled = false;
-    download.onclick = () => downloadFile(filename, version);
-    field('file-reader').hidden = false;
-    content.scrollTop = 0;
-    status.textContent = '';
-  } catch (error) {
-    if (version === filesVersion) status.textContent = error.message;
-  }
-}
-
-async function downloadFile(filename, version) {
-  const download = field('file-download');
-  const status = field('files-status');
-  status.textContent = '';
-  download.disabled = true;
-  try {
-    const response = await api('/files/download', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({filename})
-    });
-    if (!response.ok) await readJson(response);
-    const blob = await response.blob();
-    if (version !== filesVersion) return;
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = filename;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  } catch (error) {
-    if (version === filesVersion) status.textContent = error.message;
-  } finally {
-    if (version === filesVersion) download.disabled = false;
-  }
 }
 
 let memoryVersion = 0;
@@ -777,7 +620,7 @@ async function loadDebugLog(offset, manual = false) {
     historyOffset = offset;
     nextOffset = page.next_offset;
     const pending = !offset && !field('panel-debug').hidden ? page.confirmation : null;
-    const records = [...page.recordings, ...(page.other_reports || [])];
+    const records = [...page.recordings];
     if (page.capture) records.unshift(page.capture);
     requestOptions(records, offset);
     activity = activityEntries(records);
@@ -809,7 +652,6 @@ async function refresh() {
     talk.update(data);
     latestRecording = data.last_recording;
     retryAvailable = latestRecording && !data.confirmation && data.transcription?.status === 'completed' &&
-      !data.research?.some(r => r.recording === latestRecording && ['queued','running','stopping'].includes(r.status)) &&
       !['pending','generating'].includes(data.response?.status);
     field('retry').disabled = !following || !retryAvailable;
     if (!data.confirmation) clearLiveProposal();
@@ -1102,6 +944,20 @@ async function reviewTools(row) {
   } catch (error) { panel.textContent = error.message; }
 }
 
+function mcpHeaderValues(row) {
+  const headers = Object.create(null);
+  const names = new Set();
+  for (const pair of row.querySelectorAll('.mcp-header')) {
+    const name = pair.querySelector('[data-field="header-name"]').value;
+    if (names.has(name.toLowerCase())) {
+      throw new Error('Each HTTP header name must be unique, ignoring case.');
+    }
+    names.add(name.toLowerCase());
+    headers[name] = pair.querySelector('[data-field="header-value"]').value;
+  }
+  return headers;
+}
+
 function addMcpServer(server = {}) {
   const row = document.createElement('fieldset');
   row.innerHTML = `<legend>MCP server</legend>
@@ -1110,17 +966,65 @@ function addMcpServer(server = {}) {
     <label>Bearer token<input data-field="token" type="password" autocomplete="off" placeholder="Optional; blank keeps the saved token"></label>
     <p data-field="token-status" class="hint"></p>
     <label class="checkbox"><input data-field="clear" type="checkbox"> Remove saved token</label>
+    <div class="mcp-headers">
+      <strong>Custom HTTP headers</strong>
+      <p class="hint">For API keys, enter the header name the service requires, such as x-api-key. Leave a saved value blank to keep it.</p>
+      <div data-field="headers"></div>
+      <button data-field="add-header" type="button">Add header</button>
+    </div>
     <button data-field="remove" type="button">Remove server</button>
     <button data-field="review" type="button">Review tools</button>
     <div data-field="permissions"></div>`;
-  row.querySelector('[data-field="name"]').value = server.name || '';
-  row.querySelector('[data-field="url"]').value = server.url || '';
+  const name = row.querySelector('[data-field="name"]');
+  const url = row.querySelector('[data-field="url"]');
+  name.value = server.name || '';
+  url.value = server.url || '';
   row.querySelector('[data-field="token-status"]').textContent = server.token_set ? 'Token saved. Re-enter the token if the name or URL changes.' : 'No token saved.';
   row.querySelector('[data-field="remove"]').onclick = () => row.remove();
-  row.querySelector('[data-field="review"]').onclick = () => reviewTools(row);
-  for (const input of row.querySelectorAll('input')) {
-    input.oninput = () => row.querySelector('[data-field="permissions"]').replaceChildren();
+  const review = row.querySelector('[data-field="review"]');
+  review.onclick = () => reviewTools(row);
+  review.disabled = !server.name;
+  const pairs = row.querySelector('[data-field="headers"]');
+  function updateHeader(pair) {
+    const key = pair.querySelector('[data-field="header-name"]');
+    const value = pair.querySelector('[data-field="header-value"]');
+    const saved = name.value === server.name && url.value === server.url &&
+      key.value.toLowerCase() === pair.dataset.savedName;
+    value.required = !saved;
+    value.placeholder = saved ? 'Saved' : pair.dataset.savedName ? 'Re-enter value' : 'Enter value';
   }
+  function changed() {
+    row.querySelector('[data-field="permissions"]').replaceChildren();
+    review.disabled = true;
+    for (const pair of pairs.children) updateHeader(pair);
+  }
+  function addHeader(savedName) {
+    const pair = document.createElement('div');
+    pair.className = 'mcp-header';
+    pair.innerHTML = `<label>Header name<input data-field="header-name" required autocomplete="off" spellcheck="false" placeholder="x-api-key"></label>
+      <label>Header value<input data-field="header-value" type="password" autocomplete="off"></label>
+      <button type="button">Remove header</button>`;
+    const key = pair.querySelector('[data-field="header-name"]');
+    if (savedName) {
+      key.value = savedName;
+      pair.dataset.savedName = savedName.toLowerCase();
+      updateHeader(pair);
+    }
+    pair.querySelector('button').onclick = () => {
+      pair.remove();
+      changed();
+    };
+    pairs.append(pair);
+    if (!savedName) {
+      changed();
+      key.focus();
+    }
+  }
+  for (const savedName of server.header_names || []) addHeader(savedName);
+  row.querySelector('[data-field="add-header"]').onclick = () => addHeader();
+  row.oninput = event => {
+    if (event.target.matches('input')) changed();
+  };
   field('mcp-servers').append(row);
 }
 
@@ -1138,7 +1042,7 @@ async function loadMcpSettings() {
     field('mcp-servers').replaceChildren();
     renderInventory(data.servers);
     data.servers.forEach(addMcpServer);
-    const conflict = data.servers.find(s => ['web', 'docs', 'files'].includes(s.name));
+    const conflict = data.servers.find(s => s.name === 'docs');
     if (conflict) {
       field('mcp-status').textContent = 'The name ' + conflict.name + ' is reserved. Rename the disabled external server and review its permissions.';
     }
@@ -1156,6 +1060,7 @@ field('mcp-settings').onsubmit = async event => {
       url:row.querySelector('[data-field="url"]').value,
       token:row.querySelector('[data-field="token"]').value,
       clear_token:row.querySelector('[data-field="clear"]').checked,
+      headers:mcpHeaderValues(row),
     }));
     await readJson(await api('/mcp-settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({servers})}));
     await loadMcpSettings();
@@ -1266,7 +1171,6 @@ field('retry').onclick = async () => {
     notice('Retry queued without tool access.');
   } catch (error) { notice(error.message, 'ERROR'); }
 };
-field('files-refresh').onclick = loadFiles;
 field('logout').onclick = async () => {
   try { await policyRequest('/logout', {}); }
   finally { lockPage(); }
@@ -1295,199 +1199,12 @@ field('login').onsubmit = async event => {
     poll();
     loadResponseSettings();
     loadMcpSettings();
-    loadWebSettings();
     manageFlags();
   } catch (error) { field('login-status').textContent = error.message; }
 };
 window.addEventListener('pageshow', event => {
   if (event.persisted || Date.now() >= expiration) lockPage();
 });
-
-const webResources = field('web-resources');
-const webKeys = ['enabled','share','report_method','mode','provider','limit','search_timeout','read_timeout','browser_timeout'];
-const webSearchKinds = ['searxng','http'];
-
-function updateWebProviders(selected = field('web-provider').value) {
-  const picker = field('web-provider');
-  picker.replaceChildren(new Option('No general search', ''));
-  for (const row of webResources.children) {
-    if (webSearchKinds.includes(row.dataset.kind) && row.querySelector('[name=enabled]').checked) {
-      const name = row.querySelector('[name=name]').value.trim();
-      if (name) picker.add(new Option(name, name));
-    }
-  }
-  picker.value = selected;
-  if (picker.selectedIndex < 0) picker.selectedIndex = 0;
-  picker.disabled = field('web-mode').value === 'direct';
-  field('web-mode-note').textContent = picker.disabled
-    ? 'Limit page reads and redirects to the exact domains of enabled direct sources. Browserless is unavailable in this mode.'
-    : 'Allows reading public URLs. Only the selected provider receives general searches.';
-}
-
-function webValue(input) {
-  if (input.type === 'checkbox') return input.checked;
-  if (input.type === 'number') return input.valueAsNumber;
-  if (input.dataset?.list) return input.value.split(',').map(x => x.trim()).filter(Boolean);
-  return input.value.trim();
-}
-
-function addWebResource(resource) {
-  const kind = resource.kind;
-  const type = field('web-kind').querySelector('[value="'+kind+'"]').textContent;
-  const row = document.createElement('details');
-  row.dataset.kind = kind;
-  row.open = !resource.name;
-  const summary = document.createElement('summary');
-  row.append(summary);
-  function input(name, label, format = 'text', parent = row) {
-    const wrapper = document.createElement('label');
-    const control = document.createElement(format === 'textarea' ? 'textarea' : 'input');
-    control.name = name;
-    if (format === 'list') control.dataset.list = 'true';
-    else if (format !== 'textarea') control.type = format;
-    if (format === 'checkbox') {
-      wrapper.className = 'checkbox';
-      control.checked = Boolean(resource[name]);
-      wrapper.append(control, ' '+label);
-    } else {
-      control.value = format === 'list' ? (resource[name] || []).join(', ') : resource[name] ?? '';
-      wrapper.append(label, control);
-      control.autocomplete = 'off';
-    }
-    parent.append(wrapper);
-    return control;
-  }
-  const enabled = input('enabled','Enabled','checkbox');
-  const name = input('name','Name');
-  name.required = true;
-  name.maxLength = 60;
-  if (!resource.name) name.value = type;
-  const service = webSearchKinds.includes(kind) || ['browserless','renderer','extractor'].includes(kind);
-  if (service || ['feed','docs'].includes(kind)) {
-    const url = input('url',service ? 'Full service endpoint' : 'Public URL','url');
-    url.required = true;
-    if (kind === 'searxng') url.placeholder = 'http://127.0.0.1:8080/search';
-  }
-  if (!service) {
-    const priority = input('priority','Priority (1 runs first)','number');
-    Object.assign(priority,{required:true,min:1,max:99,value:resource.priority ?? 1});
-    input('topics','Matching topics, comma separated','list');
-    input('domains','Additional permitted domains, comma separated','list');
-    if (kind === 'docs') input('page_only','Only this page (no redirects or additional domains)','checkbox');
-    if (kind === 'weather') {
-      const zip = input('zip_code','US ZIP code (optional)');
-      Object.assign(zip,{inputMode:'numeric',pattern:'[0-9]{5}',maxLength:5});
-      const lookup = document.createElement('button');
-      lookup.type = 'button';
-      lookup.textContent = 'Look up ZIP with NWS';
-      const location = document.createElement('p');
-      location.className = 'hint';
-      location.setAttribute('role','status');
-      location.textContent = 'Look up a ZIP code to fill in coordinates, or enter coordinates manually. Only the ZIP is sent for lookup.';
-      row.append(lookup,location);
-      const lat = input('latitude','Latitude','number');
-      const lon = input('longitude','Longitude','number');
-      for (const control of [lat,lon]) {
-        const max = control === lat ? 90 : 180;
-        Object.assign(control,{step:'any',required:true,min:-max,max});
-        control.oninput = () => {
-          zip.value = '';
-          zip.setCustomValidity('');
-          location.textContent = 'Using manually entered coordinates.';
-        };
-      }
-      zip.oninput = () => {
-        zip.setCustomValidity(zip.value ? 'Look up this ZIP before saving.' : '');
-        location.textContent = zip.value ? 'Look up the new ZIP to update coordinates.' : 'Using the coordinates below.';
-      };
-      lookup.onclick = async () => {
-        const code = zip.value;
-        if (!/^[0-9]{5}$/.test(code)) {
-          location.textContent = 'Enter a five-digit US ZIP code.';
-          return;
-        }
-        lookup.disabled = true;
-        location.textContent = 'Checking with the National Weather Service…';
-        try {
-          const result = await policyRequest('/web-weather-location',{zip_code:code});
-          if (code !== zip.value) return;
-          lat.value = result.latitude;
-          lon.value = result.longitude;
-          zip.setCustomValidity('');
-          location.textContent = (result.location || code)+' · Save web settings to use these coordinates.';
-          row.oninput();
-        } catch (error) { location.textContent = error.message; }
-        finally { lookup.disabled = false; }
-      };
-    }
-  } else {
-    if (kind === 'searxng') input('engines','Reviewed engine names, comma separated','list').required = true;
-    if (webSearchKinds.includes(kind)) input('language','Language code').value = resource.language || 'en';
-    const token = input('token','Optional bearer token','password');
-    if (resource.token_set) {
-      token.placeholder = 'Saved. Changing the name or endpoint clears it.';
-      input('clear_token','Remove saved token','checkbox');
-    }
-    if (['browserless','renderer'].includes(kind)) {
-      const warning = document.createElement('p');
-      warning.className = 'hint';
-      warning.textContent = 'Use an isolated renderer that blocks private networks, redirects to private hosts, downloads and persistent profiles. It receives requested URLs.';
-      row.append(warning);
-    }
-  }
-  const review = document.createElement('details');
-  const title = document.createElement('summary');
-  title.textContent = 'Sourcing record';
-  review.append(title);
-  for (const [key,label] of Object.entries({operator:'Operator',hosting:'Hosting',upstream:'Upstream dependencies',
-      financial:'Financial relationship',disclosure:'Data disclosed',notes:'Review notes',reviewed:'Last reviewed'})) {
-    input(key,label,key === 'reviewed' ? 'date' : key === 'notes' ? 'textarea' : 'text',review);
-  }
-  row.append(review);
-  const remove = document.createElement('button');
-  remove.type = 'button';
-  remove.textContent = 'Remove';
-  remove.onclick = () => { row.remove(); updateWebProviders(); };
-  const test = document.createElement('button');
-  test.type = 'button';
-  test.textContent = 'Test saved connection';
-  const status = document.createElement('p');
-  status.setAttribute('role','status');
-  test.disabled = !resource.enabled;
-  test.onclick = async () => {
-    test.disabled = true;
-    status.textContent = 'Testing…';
-    try {
-      await policyRequest('/web-test',{name:resource.name});
-      status.textContent = 'Connected.';
-    } catch (error) { status.textContent = error.message; }
-    finally { test.disabled = false; }
-  };
-  row.append(remove,test,status);
-  const describe = () => {
-    summary.textContent = (name.value || type)+' · '+type+' · '+(enabled.checked ? 'enabled' : 'off');
-  };
-  row.oninput = () => {
-    describe();
-    updateWebProviders();
-    test.disabled = true;
-    status.textContent = 'Save and enable this resource before testing.';
-  };
-  describe();
-  webResources.append(row);
-}
-
-function showWebSettings(data) {
-  webResources.replaceChildren();
-  data.resources.forEach(addWebResource);
-  for (const key of webKeys) {
-    const control = field('web-'+key);
-    if (control.type === 'checkbox') control.checked = data[key];
-    else control.value = data[key];
-  }
-  updateWebProviders(data.provider);
-  field('web-controls').disabled = false;
-}
 
 async function manageFlags(values) {
   const controls = field('flag-controls');
@@ -1500,9 +1217,6 @@ async function manageFlags(values) {
     const labels = {
       mcp_subagents:'Use a separate subagent for each external MCP server',
       computer_specialist:'Delegate computer operations to the computer specialist',
-      web_specialist:'Delegate public lookups to the web specialist',
-      research_delegation:'Let Franki queue research alongside automatic report routing',
-      document_workflow:'Manage document creation and revisions privately',
       memory_consolidation:'Combine memory search and retrieval',
       supervisor_tool_selection:'Show all primary capabilities to Franki (requires all built-in options above)'
     };
@@ -1535,31 +1249,3 @@ async function manageFlags(values) {
   } catch (error) { status.textContent = error.message; }
   finally { controls.disabled = !field('flag-list').childElementCount; }
 }
-
-async function loadWebSettings() {
-  try { showWebSettings(await readJson(await api('/web-settings'))); }
-  catch (error) { field('web-status').textContent = error.message; }
-}
-field('web-mode').onchange = () => updateWebProviders();
-field('web-add').onclick = () => {
-  addWebResource({kind:field('web-kind').value});
-  updateWebProviders();
-};
-field('web-settings').addEventListener('invalid', event => {
-  for (let parent = event.target.closest('details'); parent; parent = parent.parentElement.closest('details')) parent.open = true;
-}, true);
-field('web-settings').onsubmit = async event => {
-  event.preventDefault();
-  const body = Object.fromEntries(webKeys.map(key => [key,webValue(field('web-'+key))]));
-  body.resources = [...webResources.children].map(row => {
-    const resource = {kind:row.dataset.kind};
-    for (const input of row.querySelectorAll('[name]')) resource[input.name] = webValue(input);
-    return resource;
-  });
-  field('web-controls').disabled = true;
-  try {
-    showWebSettings(await policyRequest('/web-settings',body));
-    field('web-status').textContent = body.enabled && body.share ? 'Saved. Web research enabled.' : 'Saved. Voice research is off.';
-  } catch (error) { field('web-status').textContent = error.message; }
-  finally { field('web-controls').disabled = false; }
-};

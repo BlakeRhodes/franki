@@ -4,7 +4,7 @@ The host runs local tools under the Linux user running Franki. Speak through the
 
 ## How Franki chooses tools
 
-Franki checks connected tools and permissions at the start of a request. She sends the model a small set of common tools plus likely matches for your request. Naming an integration, such as “Search my Obsidian vault for garden notes,” helps narrow the selection. Related tools for a workflow such as revising a report can load together.
+Franki checks connected tools and permissions at the start of a request. She sends the model a small set of common tools plus likely matches for your request. Naming an integration, such as “Search my Obsidian vault for garden notes,” helps narrow the selection.
 
 If a tool is missing, Franki can use `tool_search` to search the permitted catalog locally. Each search uses one tool attempt and returns up to five matches. The model can use them on its next request. Discovery never runs the selected actions or changes their permissions. Searches can add a round trip.
 
@@ -12,46 +12,11 @@ In **Debug log**, look for the available tool count at connection time and the s
 
 See [Feature flags](development.md) for specialist routing and comparisons.
 
-## Ask Franki about the guides
+## Ask Franki about the documentation
 
-With a tool-capable model, Franki can use `docs__lookup` during a live conversation. She can list the guides, search for up to three matching sections or read a whole guide. The tool can only read the bundled guides. It cannot check your current settings or follow links.
+With a tool-capable model, Franki can use `docs__lookup` during a live conversation to list documentation pages, find up to three matching sections or read a page. The tool cannot check your current settings or follow links.
 
-Try “Check your documentation for the Echo button controls.” This works with computer tools and all three sharing options off. The selected model can receive the guide text. Look for `docs.lookup` in **Debug log** to check whether Franki consulted the guides.
-
-## Managed research reports
-
-Try “Prepare a report for me on the AI innovations in the year 2026.” Enable web research, result sharing and at least one of **OpenAlex**, **arXiv** or **Crossref** in a direct search mode. Franki recognizes common English requests for new reports on any subject. Ordinary questions, revisions, recognized source-specific requests and general-search-only configurations keep the usual tool selection.
-
-In **Web research → Report research method**, select a method and click **Save web settings**. Wait for publication before changing methods. All three methods use the selected reply model, enabled sources, private workspace, citation checks and readback before publication.
-
-**Hybrid** gives each subject to a fresh LangChain researcher. Franki matches quotes to sources and checks each section before publication. The checker can look up missing evidence, recalculate comparisons and correct or remove individual claims. It can still miss errors. Both LangChain methods can increase API charges.
-
-**LangChain Deep Research (experimental)** uses LangChain Deep Agents. The editor delegates questions to researchers, reviews their findings and writes the report. The editor decides when to seek more evidence. The research tools use the same rules for abstract filtering and duplicate formats described below.
-
-**Franki research graph** is the default and follows these stages.
-
-1. Franki plans distinct subjects from the request. A focused question may need only one. For each subject, Franki sends public keywords to the highest-priority enabled resource of each supported kind in parallel. These are OpenAlex, arXiv, Crossref and Wikipedia. Date bounds apply to OpenAlex and arXiv. This step makes no automatic general search.
-2. Franki can follow links, select a named source for a narrower query or read PDF passages. A failed source leaves the other results available. After a search returns HTTP 429, the graph skips further direct searches of that source for this request.
-3. Franki uses paper titles and links for discovery. Academic search abstracts and recognized abstract pages stay out of the report context. Only retrieved page text and PDF passages can support findings. A paper’s own abstract remains part of its text. For each identifiable work, the first format that returns readable text (HTML or PDF) is used throughout the request. A failed download or empty extraction leaves the other format available. Matching uses known source links, redirects, DOIs and arXiv IDs. Unlinked copies can escape detection.
-4. The graph requires a new search with different keywords when a subject has no support, fewer than two distinct works beyond Wikipedia, or only opening PDF pages (pages 1–2) beyond Wikipedia. It carries earlier findings forward. Several pages of one PDF count as one work. These checks flag possible gaps. Page numbers alone cannot identify a results section.
-5. Franki checks the findings and limitations for each subject against the original request. She can revisit a weak subject or add a missing one before writing. There is no fixed paper count. Any weakness left after follow-up requires a visible explanation. A report needs at least one supported finding.
-6. The host starts a private document from the approved plan. Multi-subject reports normally include a synthesis. Ask “Use one section” to combine findings in the Franki research graph or Hybrid mode. Franki reads back the full text after each revision and checks for missing references. Citation checks cannot establish that every claim is true or that two publications are independent.
-
-The host queues reports individually. After acknowledgment you can keep talking or disconnect. Ask “Is my report ready?” to check progress. Franki announces completion on the original connection when idle. Read the finished report in **Files**.
-
-## Save an answer in Files
-
-Ask “Make a Markdown checklist for a weekend camping trip.” Franki can also save detailed comparisons, instructions, reports and code automatically. The model decides when a document would help. For a spoken explanation, say “Explain it aloud without making a file.”
-
-After saving, Franki gives a short spoken answer. Sign in on the host and open **Files** to read the newest document, select an older one or **Download .md** for the original Markdown. Use **Refresh** if the tab was open when Franki finished. The preview disables raw HTML and image loading. Review links before following them, especially in research results.
-
-Each request has its own private temporary directory. Franki writes sections there and reads back the assembled Markdown before publishing it. She clears the temporary files after publication or when the request ends, including after an interruption. Only the finished document appears in Files. Each document can be up to 1 MiB. These tools work with computer tools off and never overwrite an existing document.
-
-With file sharing enabled, ask “Find my report on camping stoves. Expand the fuel comparison and save a new revision.” Franki can search by title across conversations and read the selected document in parts. Each revision gets a new file. Franki selects the original before starting web research.
-
-For deep research, enable [web research](web.md). Ask “Investigate recent work on speech recognition. Read the original papers and compare their methods and limitations.” Franki can download permitted PDF papers, search their text and cite retrieved pages. You can also ask to download an individual paper. Franki saves a short source note in Files. Follow the original link to see figures and check the text against the paper.
-
-Look for caveats alongside the findings they affect. See [storage and recovery](operations.md) for retention.
+Try “Check your documentation for the Echo button controls.” This works with computer tools and all three sharing options off. The model can receive documentation text. Look for `docs.lookup` in **Debug log** to verify the lookup.
 
 ## Working sounds and why Franki grumbles
 
@@ -63,9 +28,9 @@ Under **Franki configuration → Working sounds**, switch grumbling on or off, s
 
 ## Follow or interrupt a long request
 
-Keep the browser voice tab open or the Echo connected for foreground requests. **Debug log → Tools and sources** shows source lookups. Check the report for supporting links and limitations.
+Keep the browser voice tab open or the Echo connected. **Debug log → Tools** shows calls to integrations and their outcomes.
 
-A new recording replaces the foreground request. Queued reports continue. Closing the voice session or saving provider or permission settings can interrupt work. An action already dispatched can finish. Check Files and any changes before asking again. Only finished documents appear in Files.
+A new recording replaces the current request. Closing the voice session or changing provider settings or permissions can interrupt work. An action already dispatched can finish. Check for changes before asking again.
 
 ## Enable or disable computer access
 
@@ -75,7 +40,7 @@ Open **Franki configuration → Memory & MCP tools → Enable computer tools**. 
 
 ## What you can ask
 
-Franki has one built-in computer tool. The model calls `computer__run_command` and the log shows `computer.run_command`. It passes the command unchanged to your shell. You can ask for a particular command, a script or a result. Settings, saved memories, bundled guides and separately connected MCP services have their own interfaces.
+Franki has one built-in computer tool. The model calls `computer__run_command` and the log shows `computer.run_command`. It passes the command unchanged to your shell. You can ask for a particular command, a script or a result. Settings, saved memories, documentation and separately connected MCP services have their own interfaces.
 
 | Request | Example command | When it runs |
 | --- | --- | --- |
@@ -108,15 +73,15 @@ Franki retains up to 32 KiB each of standard output and standard error. [Provide
 
 ## Connect an external MCP server
 
-Franki includes the `memory`, `computer`, `docs`, `files` and optional [web research](web.md) servers. To add another service, set up its MCP server separately and get its Streamable HTTP endpoint.
+Franki includes the `memory`, `computer` and `docs` servers. To add another service, get its Streamable HTTP endpoint.
 
-1. Under **Memory & MCP tools**, choose **Add MCP server**. Enter a unique name, final Streamable HTTP endpoint and optional bearer token. The names `computer`, `memory`, `docs`, `files` and `web` are reserved.
-2. Use HTTPS for remote services. Bearer tokens require HTTPS outside loopback. Credentials in URLs, query strings and redirects are unsupported. Select **Save MCP servers**.
-3. Choose **Review tools**. Read the descriptions and set each permission. **Deny** is the default. **Confirm** requires a separate spoken approval. **Allow** permits immediate calls. Choose **Save permissions** and check **Enabled external tools**.
+1. In **Memory & MCP tools → Add MCP server**, enter a unique name and final Streamable HTTP URL. Built-in names are reserved. Omit credentials and query strings. Redirects are unsupported.
+2. For authentication, enter a **Bearer token** or choose **Add header** for each custom HTTP header. For Exa, use `https://mcp.exa.ai/mcp`, enter `x-api-key` and paste the API key as its value. Both methods require HTTPS outside loopback.
+3. Choose **Save MCP servers → Review tools**. Check each description. **Deny** is the default. **Confirm** requires spoken approval. **Allow** permits immediate calls. Choose **Save permissions** and check **Enabled external tools**.
 
 Permissions apply to each server and tool name. On every external server, Franki blocks `activate_tool` and `activate_tools`. It requires at least **Confirm** for `fetch`, `run_command`, `write_file`, `move_file`, `trash_file` and `forget_memory`. Other tools can change or delete data immediately if you choose **Allow**. Review what each tool does before granting access.
 
-Changing a server’s name or URL clears its grants and requires re-entering the token. For an unchanged endpoint a blank token field preserves the saved token unless explicitly removed. Turning off [file sharing](providers.md) pauses external tools.
+Changing a server’s name or URL resets grants and credentials. Otherwise, blank values keep saved secrets for matching names. To delete a header, choose **Remove header** and save. Turning off [file sharing](providers.md) pauses external tools.
 
 ### Example with an external Obsidian MCP server
 

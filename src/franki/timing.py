@@ -47,9 +47,8 @@ class TurnTiming:
             "metadata": {},
         }
 
-        prefix = ".research" if origin == "background_research" else ""
-        self.summary = recording.with_suffix(prefix + ".timing.json")
-        self.journal = recording.with_suffix(prefix + ".events.jsonl")
+        self.summary = recording.with_suffix(".timing.json")
+        self.journal = recording.with_suffix(".events.jsonl")
         self.written = 0
         self.active = {}
         _live[self.data["attempt"]] = self
@@ -77,14 +76,13 @@ class TurnTiming:
         return data
 
     @staticmethod
-    def snapshot(recording, *, research=False):
-        return TurnTiming.read(recording, research=research, live=True)
+    def snapshot(recording):
+        return TurnTiming.read(recording, live=True)
 
     @staticmethod
-    def read(recording: Path, *, research=False, events=True, live=False) -> dict | None:
-        prefix = ".research" if research else ""
+    def read(recording: Path, *, events=True, live=False) -> dict | None:
         try:
-            data = json.loads(recording.with_suffix(prefix + ".timing.json").read_text())
+            data = json.loads(recording.with_suffix(".timing.json").read_text())
             if not isinstance(data, dict):
                 return None
         except (OSError, ValueError):
@@ -96,7 +94,7 @@ class TurnTiming:
         # Older recordings have inline events. A retry replaces both files,
         # so check the journal header before attaching any entries.
         if events and "events" not in data:
-            journal = recording.with_suffix(prefix + ".events.jsonl")
+            journal = recording.with_suffix(".events.jsonl")
             try:
                 if journal.is_symlink():
                     return data
@@ -148,7 +146,6 @@ class TurnTiming:
             if self.saved:
                 previous = self.read(
                     self.recording,
-                    research=self.data["origin"] == "background_research",
                     events=False,
                 )
                 if not previous or previous.get("attempt") != self.data["attempt"]:
@@ -249,18 +246,6 @@ class CallTrace:
             self.failed(error)
         else:
             self.finish("returned")
-
-
-async def wait_for_voice(idle):
-    if idle is None or idle.is_set():
-        return
-    timing = current.get()
-    if timing:
-        timing.event("research", "Waiting for the voice request to finish")
-    with stage("voice_wait", ("research", "Waiting for the voice request")):
-        await idle.wait()
-    if timing:
-        timing.event("research", "Voice request finished · resuming report")
 
 
 def metadata(**values):

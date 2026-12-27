@@ -16,7 +16,6 @@ GUIDES = {
     "providers.md": "Models and privacy",
     "security.md": "Security",
     "tools.md": "Computer and MCP tools",
-    "web.md": "Web research",
     "memory.md": "Memory",
     "operations.md": "Storage and recovery",
     "troubleshooting.md": "Logs and troubleshooting",
@@ -72,10 +71,10 @@ async def guide(request):
   <link rel="stylesheet" href="/static/docs.css">
 </head>
 <body>
-  <a class="skip" href="#guide">Skip to guide</a>
+  <a class="skip" href="#guide">Skip to content</a>
   <header><a href="/docs/">Franki <span>/ Docs</span></a><a href="/">Open Franki</a></header>
   <div class="layout">
-    <nav aria-label="Guides">{"".join(links)}</nav>
+    <nav aria-label="Documentation">{"".join(links)}</nav>
     <main id="guide">{body}</main>
   </div>
 </body>

@@ -7,9 +7,7 @@ Treat both a signed-in browser and the paired Echo as controllers for your Linux
 - If you use an Echo, keep it and the host on a network you control. [Restrict the firewall and reserve both addresses](network.md) before opening the audio listener.
 - Run Franki as a regular user. The shell inherits that account’s permissions, including access to hidden files, account credentials, desktop services and the network. A dedicated Linux account can limit this access.
 - Under **Franki configuration → Memory & MCP tools**, clear **Enable computer tools** if you only need conversations. It starts enabled.
-- Franki can save [Markdown answers](tools.md) without confirmation even when computer tools are off. Everyone signed in on the host can read and download them.
 - Review [provider sharing](providers.md) and [retention](operations.md). All three sharing options start enabled and retention defaults to indefinite.
-- [Web research](web.md) starts off. Its switches apply to the built-in web tools. The shell and external MCP servers can still contact the network independently.
 - Keep serial output, log exports, recordings, backups and the entire data directory private. Use a private terminal for keys.
 
 ## Connections and credentials
@@ -19,7 +17,7 @@ Treat both a signed-in browser and the paired Echo as controllers for your Linux
 | `127.0.0.1:8766` | Admin page, browser voice and documentation | A browser on the host |
 | `wss://HOST:8765/audio` | Encrypted microphone, playback, button events and pairing credentials | One reserved Echo IP with the correct pairing key |
 | `http://192.168.4.1/` | Temporary device setup portal | A device joined to the password-protected Franki-Echo network |
-| Outbound requests | Model downloads, reply provider, MCP services, [web research](web.md) and any network activity of shell commands | Review the commands and services you trust |
+| Outbound requests | Model downloads, reply provider, MCP services and any network activity of shell commands | Review the commands and services you trust |
 
 The Echo authenticates the host against the private CA provisioned over USB. The certificate name is `franki.home.arpa` regardless of the configured destination IP. No DNS record for that name is required. The device checks the certificate chain, name and validity dates before sending the pairing key. The host checks the Echo IP and key. No plaintext fallback is available.
 
@@ -29,7 +27,7 @@ Time checks rely on the host clock and the Echo’s NTP source. The default publ
 
 TLS covers the Echo audio connection. The setup portal still uses HTTP on its temporary Wi-Fi network, and the admin page uses HTTP on loopback. Prefer [USB key provisioning](firmware.md). Protect physical access to the device, USB cable and host. A person with the board can reset or reprogram it. The Echo stores its pairing key across reboots.
 
-The admin page checks the local peer, host and browser origin. The sign-in page, its assets and the bundled guides are readable locally before login. Status, recordings, settings, key reveal and changes require a session. Sessions are tab-local, last 30 minutes and end on reload, sign-out or restart. Changes require an additional request token.
+The admin page checks the local peer, host and browser origin. The sign-in page, its assets and the documentation are readable locally before login. Status, recordings, settings, key reveal and changes require a session. Sessions are tab-local, last 30 minutes and end on reload, sign-out or restart. Changes require an additional request token.
 
 **Talk has the same tool permissions as the paired Echo.** Sign out before leaving the computer unattended. Microphone permission allows audio capture. It does not identify the speaker. The browser opens a loopback audio connection with a short-lived, single-use ticket from the signed-in tab. Sign-out or session expiry closes it. Browser recordings use the same retention and sharing controls as Echo recordings.
 
@@ -38,7 +36,7 @@ The admin page checks the local peer, host and browser origin. The sign-in page,
 | `.local/admin.key` | Signs into the host only. See [admin recovery](operations.md) if lost or exposed. |
 | Device pairing key | [Rotate it over USB](firmware.md). To revoke a lost device immediately, use **ATOM Echo setup → Generate new key → Save pairing key**. Saving disconnects the old session. |
 | Setup Wi-Fi password | Generated and stored on the Echo. Read it over USB. Protect physical access and serial output. |
-| Provider key and MCP tokens | Stored in `.local/settings.json` alongside the device key. Replace or revoke exposed credentials with the issuing service as well as updating Franki. |
+| Provider key, MCP tokens and custom header values | Stored in `.local/settings.json` alongside the device key. Replace or revoke exposed credentials with the issuing service as well as updating Franki. |
 
 Franki uses owner-only files for sensitive settings. Anyone controlling that account can still read or alter them. The files are not encrypted by Franki.
 
@@ -66,7 +64,7 @@ Approval applies to one action. With result sharing enabled, Franki returns the 
 
 Franki interprets your decision locally. The recording, transcript and reply can still be saved. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
 
-A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool, web or retention settings also clears it. Adjusting **Working sounds** leaves it intact. UI retries and startup recovery have no tool session.
+A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool or retention settings also clears it. Adjusting **Working sounds** leaves it intact. UI retries and startup recovery have no tool session.
 
 ## Stop access and investigate
 

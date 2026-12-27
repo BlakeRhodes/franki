@@ -21,9 +21,6 @@ RESPONSES = (
     ".speech.json",
     ".timing.json",
     ".events.jsonl",
-    ".research.events.jsonl",
-    ".research.json",
-    ".research.timing.json",
 )
 
 

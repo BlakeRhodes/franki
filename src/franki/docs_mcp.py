@@ -1,4 +1,4 @@
-"""In-process MCP access to Franki's bundled guides."""
+"""In-process MCP access to Franki's documentation."""
 
 import re
 from collections import Counter
@@ -19,7 +19,7 @@ def lookup(guide=None, query=""):
         try:
             return {"guide": guide, "title": GUIDES[guide], "text": read_guide(guide)}
         except (KeyError, OSError, ValueError):
-            raise ValueError("Guide unavailable.") from None
+            raise ValueError("Documentation page unavailable.") from None
 
     keywords = set(re.findall(r"\w+", query)) - COMMON_WORDS
     matches = []
@@ -60,8 +60,8 @@ def create_server():
                 name="lookup",
                 description=(
                     "Look up Franki's bundled documentation. Supply a few keywords in query "
-                    "for the three best matching sections, optionally within one guide. "
-                    "Supply only guide to read it in full, or no arguments to list guides."
+                    "for the three best matching sections, optionally within one page. "
+                    "Supply only guide to read it in full, or no arguments to list documentation pages."
                 ),
                 inputSchema={
                     "type": "object",

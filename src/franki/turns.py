@@ -1,13 +1,10 @@
 """Keep one live voice request interruptible, including across spoken approvals."""
 
 import asyncio
-import json
-import sqlite3
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from franki import papers
 from franki.confirmation import CannotConfirm
 from franki.resources import action_signature
 from franki.shell import plan_command
@@ -46,17 +43,7 @@ class LiveTurn:
         self.flags = manager.settings.feature_flags
         self.effects = set()
         self.in_flight = None
-        self.workspace = None
         self.superseded = False
-
-    def release(self):
-        if not self.workspace or self.workspace.closed:
-            return
-        try:
-            self.workspace.close()
-            papers.collect(self.manager.settings.directory, finished=self.workspace.key)
-        except (OSError, sqlite3.Error):
-            self.manager.settings.audit.record("service", "cleanup", status="failed")
 
     def valid(self):
         return not self.superseded and self.manager.voice.fresh(self.timing, self.text)
@@ -67,7 +54,7 @@ class LiveTurn:
     @asynccontextmanager
     async def dispatch(self, server, tool, arguments):
         targets = []
-        effect = server not in {"computer", "docs", "memory", "web", "files"} or tool in {
+        effect = server not in {"computer", "docs", "memory"} or tool in {
             "remember_memory",
             "forget_memory",
         }
@@ -105,23 +92,6 @@ class VoiceTurns:
         self.foreground = None
         self.running = set()
         self.locks = WeakValueDictionary()
-        directory = settings.directory
-        if (directory / "research").exists():
-            # Preserve drafts and paper references from pre-upgrade checkpoints.
-            legacy = directory / "tasks.sqlite3"
-            try:
-                active = set()
-                if legacy.exists():
-                    with closing(
-                        sqlite3.connect(legacy.resolve().as_uri() + "?mode=ro", uri=True)
-                    ) as db:
-                        active = {
-                            json.loads(row[0]).get("workspace")
-                            for row in db.execute("SELECT data FROM tasks")
-                        }
-                papers.collect(directory, active=active)
-            except (OSError, sqlite3.Error, ValueError, AttributeError):
-                settings.audit.record("service", "cleanup", status="failed")
 
     @asynccontextmanager
     async def lock_paths(self, targets):
@@ -182,8 +152,6 @@ class VoiceTurns:
                 timing.quiet()
                 timing.event("agent", "Worker could not finish request", "ERROR")
                 self.settings.audit.record("service", "response", status="failed")
-            if getattr(self.voice.original, "turn", None) is not turn:
-                turn.release()
 
         turn.runner.add_done_callback(finished)
         try:

@@ -1,58 +1,9 @@
 import json
 
-import pytest
 from test_responses import config_body
 from test_turns import echo, reply, tool
 
 from franki.settings import Settings
-
-
-@pytest.mark.parametrize("provider", ["ollama", "openai"])
-async def test_uninterrupted_report_with_review_and_rewrite(tmp_path, monkeypatch, provider):
-    from unittest.mock import AsyncMock
-
-    from franki import responses
-    from franki.files import list_files, read_file
-
-    monkeypatch.setattr(responses, "ollama_context_length", AsyncMock(return_value=16384))
-
-    def doc(name, **args):
-        return tool("files__" + name, args)
-
-    steps = [
-        doc("start_draft", title="Trial", outline=["Evidence", "Recommendation"]),
-        doc("write_section", heading="Evidence", content="The trial showed a benefit."),
-        doc("write_section", heading="Recommendation", content="Adopt the change."),
-        doc("read_draft"),
-        doc(
-            "write_section",
-            heading="Evidence",
-            content="The estimate was 12%, but the trial had no control group.",
-        ),
-        doc(
-            "write_section",
-            heading="Recommendation",
-            content="Run a controlled trial before adoption.",
-        ),
-        doc("read_draft"),
-        doc("publish", review="Revised conclusion to account for the missing control."),
-        reply("Run a controlled trial first. See Files for the analysis."),
-    ]
-    # The request stays live even when review repeats without a file change.
-    steps[4:4] = [doc("read_draft") for _ in range(16)]
-    async with echo(tmp_path, monkeypatch, steps, provider=provider) as h:
-        turn = await h.say("Write a report in the background.")
-        result = h.result(turn)
-        assert result["status"] == "completed"
-        assert h.speech == [result["text"]]
-        assert turn.usage.models == len(steps) and turn.usage.tools == len(steps) - 1
-        assert not (tmp_path / "tasks.sqlite3").exists()
-        report = read_file(tmp_path, list_files(tmp_path)[0]["filename"])
-        assert (
-            "12%" in report
-            and "Run a controlled trial" in report
-            and "Adopt the change" not in report
-        )
 
 
 def test_old_limits_are_ignored_on_load_and_removed_on_save(tmp_path):

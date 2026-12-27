@@ -11,11 +11,7 @@ Franki stores private state in `.local/` under its working directory by default.
 | `settings.json` | Pairing and service credentials, model, prompt, permissions, working sounds and retention |
 | `network.json` | Optional reserved address pair for LAN audio |
 | `recordings/` | Browser (`browser-*.wav`) and Echo (`atom-*.wav`) recordings, transcript text and JSON, response text and JSON, speech status and timings |
-| `recordings/*.events.jsonl` | Timestamped events for voice requests and background reports. These follow response retention and count toward recording storage. |
-| `recordings/*.research.json` and `*.research.timing.json` | Report tracking IDs, status, file references and diagnostics. These follow response retention. |
-| `files/` | [Markdown answers](tools.md) shown in **Files**. Recording retention, recording storage limits and forgetting conversations leave these documents in place. |
-| `research/papers/` | Downloaded PDFs used by active requests or cited by published documents |
-| `research/research.sqlite3` | Publication metadata, page text, search index and citations |
+| `recordings/*.events.jsonl` | Timestamped events for voice requests. These follow response retention and count toward recording storage. |
 | `speech/` | Synthesized reply WAVs |
 | `memory.sqlite3` | Topics, notes, archived conversations, completed tool summaries with eligible file paths and forgotten-recording markers |
 | `security.sqlite3` | Security events |
@@ -23,12 +19,6 @@ Franki stores private state in `.local/` under its working directory by default.
 | `platformio8/` | Firmware toolchain under the checkout’s `.local/` when using the documented build commands |
 
 For a custom directory, pass `--data-dir` with the same private path on every start. The receiver looks for keys, network configuration, recordings and models there. Use the same `--data-dir` for `python -m franki.echo_tls` and `scripts/pair-echo.py`. The standalone asset command uses `.local/` in the current directory. With a custom location, the receiver can download models there on first use.
-
-## Research storage
-
-Papers remain available while a request is active. On completion or cancellation, Franki removes uncited downloads and index entries unless another request or published report uses them. Standalone source notes also retain cited papers. Removing a report on the host releases its references on the next startup. Keep reports, research data and memory together when backing up and restoring.
-
-Individual papers are limited to 25 MiB and 500 pages. The PDF collection has a separate 2 GiB limit. Existing papers stay in place when the limit is reached. The search database also needs free disk space.
 
 ## Set retention before accumulating recordings
 
@@ -87,8 +77,6 @@ For a lost, compromised or expiring CA, stop Franki, move the old `tls/` directo
 
 ## What resumes after a restart
 
-The host runs managed reports in its own process. Disconnecting or signing out leaves research running. Restarting the host interrupts unfinished reports and clears temporary workspaces. Franki restores recent statuses without resending requests to a provider. Ask again to start an interrupted report.
-
 Check the [debug log](troubleshooting.md) after recovery. Franki can finish pending transcriptions and generate replies for them. She also checks the newest recording for an unanswered transcript. A configured provider can receive these transcripts. Startup recovery has no tool access. Recovered browser replies appear in the log without playback. If reply generation was interrupted, Franki marks the latest attempt as an error and waits for an explicit retry.
 
-Earlier versions may have left a `tasks.sqlite3` database and associated private drafts. Franki preserves those files but no longer resumes that work. No approval survives a restart. If a command may already have run, check its effects before giving a new request.
+No approval survives a restart. If a command may already have run, check its effects before giving a new request.

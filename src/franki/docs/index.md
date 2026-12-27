@@ -25,7 +25,7 @@ If a step is missing, [find the stopping point](troubleshooting.md). For help by
 
 ## Talk in the browser
 
-Use **Talk** from any section, or focus it and use Space or Enter. **Cancel**, Escape or hiding the tab discards an active recording. You can switch sections within Franki while recording. Keep the tab open after sending to hear the reply. Closing it interrupts foreground requests. [Managed reports](tools.md#managed-research-reports) continue after acknowledgment.
+Use **Talk** from any section, or focus it and use Space or Enter. **Cancel**, Escape or hiding the tab discards an active recording. You can switch sections within Franki while recording. Keep the tab open after sending to hear the reply. Closing it interrupts the current request.
 
 One browser voice connection and one Echo can stay connected. Finish the current exchange on one before using the other. Tap during a wordless working sound to interrupt and start again. Wait for spoken replies to finish.
 
@@ -41,9 +41,9 @@ Open **Franki configuration** on the signed-in host.
 | [Provider privacy](providers.md) | Control sharing of memory, file contents and command results. All three start enabled. Use **Save settings** for this section and the model. |
 | [Working sounds](tools.md) | Adjust the delay, frequency and volume of grumbles. These changes save automatically. **Preview in browser** works without a microphone or Echo. |
 | [Storage and retention](operations.md) | Set the recording storage limit and choose when data expires. Zero days keeps a category indefinitely. |
-| [Web research](web.md) | Choose direct sources, general search and optional services. Web research and result sharing both start off. |
+| [Feature flags](development.md) | Choose how Franki delegates work and selects tools. |
 | [Memory & MCP tools](tools.md) | Switch computer access on or off immediately, connect external servers and review tool permissions. Use the separate **Memory** tab to search the archive. |
 
 For backups and upgrades, see [storage and recovery](operations.md). For the source map and test commands, see [development](development.md).
 
-The **Documentation** link opens the bundled guides in another tab. You can read them without signing in or connecting to the internet. External links require internet access.
+Open **Documentation** in another tab to read it offline without signing in. External links require internet access.

@@ -10,7 +10,7 @@ Use the sidebar or the menu at the top on smaller screens to switch to **Provide
 2. Select **OpenAI** and a model your API project can access. The dropdown is a list built into Franki. Its default is `gpt-6.3-astra`. Selecting a name does not confirm account access.
 3. Enter the key in **OpenAI API key**. On later saves, leaving this blank preserves it. To clear it, select **Remove saved API key** and save.
 
-Franki uses the Responses API. Topic selection and answering can make separate requests, with additional requests for tool results, research and verification. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
+Franki uses the Responses API. Topic selection and answering can make separate requests, with additional requests for tool results and verification. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
 
 ## Ollama
 
@@ -29,7 +29,7 @@ For local inference use a locally installed model on the host. A remote server o
 
 ## Long requests
 
-Both providers can continue researching, writing and reviewing a report in one conversation. Franki sets no overall deadline or allowance for model requests and tool calls. Provider context windows, individual tool timeouts and storage limits still apply. For a billed provider, check your account settings before extended use. A new recording interrupts the foreground request. Changing model or research settings can interrupt queued and running reports.
+Both providers can make multiple model requests and tool calls in one conversation. Provider context windows and individual tool timeouts apply. For a billed provider, check your account settings before extended use. Starting a new recording or changing models interrupts the current request.
 
 ## Decide what the provider may receive
 
@@ -41,11 +41,7 @@ Both providers can continue researching, writing and reviewing a report in one c
 | Share command output with the reply provider | Keeps command results out of the model request, later history and retrieval. Command output can reach the model only when both file and command sharing are enabled. |
 | Share saved memories, topic titles and earlier conversation history | Omits the router preview, earlier exchanges, past tool summaries and automatic archive matches. Disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
 
-The separate [Web research](web.md) controls start **off**. Both web switches must be on before the model can request and receive web content.
-
-File sharing lets Franki send document titles and selected text from **Files** to the reply provider across conversations. With web research and web sharing on, Franki can send retrieved passages from downloaded papers during that request. Searching papers retained by earlier reports additionally requires file sharing. File sharing controls reading existing reports. The model can still write a new answer with sharing off.
-
-Franki can send text from the [bundled guides](tools.md) to the model even when all three options are off. She interprets spoken approvals locally. Those exchanges can still be archived and later shared as eligible conversation history.
+Franki can send text from the [documentation](tools.md) to the model even when all three options are off. She interprets spoken approvals locally. Those exchanges can still be archived and later shared as eligible conversation history.
 
 If either file or command sharing is off, a shell call ends the request with a local response. Franki cannot pass its output back to the model for further steps or verification.
 

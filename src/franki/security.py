@@ -9,8 +9,6 @@ import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
-from franki.drafts import DRAFT_TOOLS
-from franki.papers import PAPER_TOOLS
 from franki.timing import current
 
 _KEY = secrets.token_bytes(32)
@@ -80,22 +78,6 @@ class Audit:
         if (
             (server == "computer" and tool == "run_command")
             or (server == "memory" and tool in MEMORY)
-            or (
-                server == "web"
-                and tool
-                in PAPER_TOOLS
-                | {
-                    "scope",
-                    "coverage",
-                    "research",
-                    "analyze",
-                    "sources",
-                    "search",
-                    "read",
-                    "browse",
-                }
-            )
-            or (server == "files" and tool in DRAFT_TOOLS | {"read", "list"})
             or (server == "docs" and tool == "lookup")
         ):
             category, operation = server, tool

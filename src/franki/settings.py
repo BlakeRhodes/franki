@@ -7,12 +7,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from franki import working
-from franki.destinations import validate_url
+from franki.destinations import mcp_headers, validate_url
 from franki.policy import BUILTIN_SERVERS, external_decision
 from franki.retention import DEFAULTS, validate
 from franki.security import Audit
 from franki.storage import write_private
-from franki.web_settings import WebSettings
 
 OPENAI_MODELS = (
     "gpt-6.3-astra",
@@ -45,11 +44,10 @@ class ResponseSettings:
     share_files: bool = True
     share_commands: bool = True
     share_memory: bool = True
-    share_web: bool = False
 
     @property
     def sharing_mask(self):
-        return int(self.share_files) | (int(self.share_commands) << 1) | (int(self.share_web) << 2)
+        return int(self.share_files) | (int(self.share_commands) << 1)
 
     @property
     def ready(self) -> bool:
@@ -73,9 +71,6 @@ class ResponseSettings:
 class FeatureFlags:
     mcp_subagents: bool = False
     computer_specialist: bool = False
-    web_specialist: bool = False
-    research_delegation: bool = False
-    document_workflow: bool = False
     memory_consolidation: bool = False
     supervisor_tool_selection: bool = False
 
@@ -90,7 +85,7 @@ class FeatureFlags:
         values.pop("mcp_subagents")
         if self.supervisor_tool_selection and not all(values.values()):
             raise ValueError(
-                "Enable all built-in specialists and workflows before showing all capabilities."
+                "Enable computer delegation and combined memory search before showing all capabilities."
             )
 
 
@@ -122,6 +117,12 @@ class Settings:
         flags = self.data.get("feature_flags", {})
         if "obsidian_specialist" in flags:
             flags.setdefault("mcp_subagents", flags.pop("obsidian_specialist"))
+        # Discard retired settings when upgrading an existing installation.
+        supported = FeatureFlags().public()
+        if "web" in self.data or flags.keys() - supported.keys():
+            self.data.pop("web", None)
+            self.data["feature_flags"] = {k: v for k, v in flags.items() if k in supported}
+            self.commit(self.data)
         if "device_token" not in self.data:
             self.save(secrets.token_urlsafe(32))
 
@@ -149,24 +150,9 @@ class Settings:
 
     @property
     def response(self) -> ResponseSettings:
-        web = self.data.get("web", {})
         saved = self.data.get("response", {}).copy()
         saved.pop("task_limits", None)  # Older installations stored limits here.
-        return ResponseSettings(
-            **{
-                **saved,
-                "share_web": web.get("enabled") is True and web.get("share") is True,
-            }
-        )
-
-    @property
-    def research(self):
-        return WebSettings.model_validate(self.data.get("web", {}))
-
-    def save_research(self, body):
-        config = self.research.updated(body)
-        self.commit({**self.data, "web": config.model_dump()})
-        self.audit.record("admin", "web", status="saved")
+        return ResponseSettings(**saved)
 
     @property
     def mcp_servers(self) -> list[dict]:
@@ -211,6 +197,7 @@ class Settings:
                 "name": s["name"],
                 "url": s["url"],
                 "token_set": bool(s.get("token")),
+                "header_names": list(s.get("headers", {})),
                 "enabled": {
                     name: external_decision(name, s["permissions"])
                     for name in s.get("permissions", {})
@@ -259,12 +246,18 @@ class Settings:
             if prior.get("url") != url:
                 prior = {}
             credential = "" if clear else token or prior.get("token", "")
-            validate_url(url, bearer=bool(credential))
+            # Older clients omit headers. An explicit empty mapping removes all of them.
+            previous_headers = prior.get("headers", {})
+            headers = mcp_headers(
+                server.get("headers", previous_headers), credential, previous=previous_headers
+            )
+            validate_url(url, bearer=bool(credential or headers))
             saved.append(
                 {
                     "name": name,
                     "url": url,
                     "token": credential,
+                    **({"headers": headers} if headers else {}),
                     "permissions": prior.get("permissions", {}),
                 }
             )
@@ -320,5 +313,4 @@ class Settings:
             api_key="" if clear_key else key or current.api_key,
         )
         response = asdict(config)
-        del response["share_web"]
         self.commit({**self.data, "response": response})
