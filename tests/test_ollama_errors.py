@@ -126,3 +126,58 @@ async def test_ollama_failures_reach_ui_without_exception_groups_or_private_fiel
         assert "ResponseError" in logged and "ExceptionGroup" not in logged
     finally:
         memory.close()
+
+
+@pytest.mark.parametrize(
+    "error, expected",
+    [
+        (
+            "the prompt is longer than the context length currently available to the model",
+            "4,096 tokens",
+        ),
+        ("model private-marker does not support tools", "does not support tool calls"),
+        ("model private-marker not found", "Model not found"),
+        ("unknown private-marker", "server log"),
+        ("context length " + "x" * 9000, "server log"),
+    ],
+)
+async def test_ollama_http_failure_diagnostics(tmp_path, error, expected):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    async def chat(request):
+        return web.json_response({"error": error + " private-marker"}, status=400)
+
+    async def loaded(request):
+        return web.json_response({"models": [{"name": "qwen4:latest", "context_length": 4096}]})
+
+    app = web.Application()
+    app.router.add_post("/api/chat", chat)
+    app.router.add_get("/api/ps", loaded)
+    async with TestServer(app) as server:
+        settings = Settings(tmp_path)
+        settings.save_response(
+            config_body(
+                provider="ollama",
+                model="qwen4:latest",
+                api_key="",
+                ollama_url=str(server.make_url("/")),
+            )
+        )
+        path = transcript(tmp_path)
+        memory = MemoryStore(tmp_path / "memory.sqlite3")
+        worker = ResponseWorker(tmp_path, settings, conversations=Conversations(memory))
+        try:
+            await worker.start()
+            await asyncio.wait_for(worker.queue.join(), timeout=5)
+            result = worker.result(path)
+            assert result["status"] == "error"
+            assert "HTTP 400" in result["error"] and expected in result["error"]
+            diagnostic = TurnTiming.read(path)
+            assert any(
+                "topic selection returned HTTP 400" in e["message"] for e in diagnostic["events"]
+            )
+            assert "private-marker" not in json.dumps([result, diagnostic])
+        finally:
+            await worker.close()
+            memory.close()

@@ -62,6 +62,7 @@ class Connection:
 def connected(path):
     speaker = EchoSpeaker()
     connection = Connection(speaker)
+    connection.closed = False
     speaker.connect(connection)
     speaker.latest_recording = path.name
     speaker.receive({"type": "hello", "protocol": 2, "playback": True})

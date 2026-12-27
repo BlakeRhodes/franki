@@ -3,11 +3,13 @@
 import asyncio
 import re
 from contextlib import contextmanager
+from datetime import date
 from time import perf_counter
 
 from mcp.server import Server
 from mcp.types import Tool
 
+from franki import papers
 from franki.timing import current
 from franki.web_http import Network, Unavailable, resolve
 from franki.web_settings import RENDER, SEARCH, SERVICES, page_url
@@ -150,7 +152,7 @@ class Research:
             return next((r for r in self.direct if r.kind == "wikipedia" and not r.topics), None)
         return None
 
-    async def lookup(self, r, query):
+    async def lookup(self, r, query, period=None):
         cfg = self.config
         action = general if r.kind in SEARCH else direct
         label = (
@@ -161,7 +163,8 @@ class Research:
             label += " · statements" if statements else " · entity search"
         with lookup_events(label) as start:
             async with asyncio.timeout(cfg.search_timeout):
-                rows = await action(self.net, r, query, cfg.limit, cfg.search_timeout)
+                options = {"period": period} if period else {}
+                rows = await action(self.net, r, query, cfg.limit, cfg.search_timeout, **options)
         count = len(rows)
         event(
             f"{label} · {count} result{'s' if count != 1 else ''} · {perf_counter() - start:.3f}s"
@@ -175,11 +178,21 @@ class Research:
             )
         return response
 
-    async def search(self, query, source="", expand=False):
+    async def search(self, query, source="", expand=False, start_date=None, end_date=None):
         key = " ".join(query.lower().split())
         if not key:
             raise Unavailable("Supply a search query.")
         match = self.match(query, source)
+        if start_date or end_date:
+            if not match or match.kind not in {"arxiv", "openalex"} or expand:
+                raise Unavailable("For date filters choose arXiv or OpenAlex explicitly.")
+            try:
+                start, end = date.fromisoformat(start_date), date.fromisoformat(end_date)
+                if start > end:
+                    raise ValueError
+            except (ValueError, TypeError):
+                raise Unavailable("Provide both inclusive dates in YYYY-MM-DD order.") from None
+            return await self.lookup(match, query, (start, end))
         if match and match.kind in SEARCH:
             if expand:
                 raise Unavailable("Choose the general provider or expand a direct lookup.")
@@ -342,10 +355,16 @@ class Research:
             )
 
 
-def create_server(config, valid):
+def create_server(config, valid, workspace=None):
     server = Server("Franki web research")
     research = Research(config, Network(valid))
     search_fields = {"query": TEXT}
+    if any(r.kind in {"arxiv", "openalex"} for r in research.direct):
+        for key in ("start_date", "end_date"):
+            search_fields[key] = {
+                "type": "string",
+                "description": "Use both YYYY-MM-DD bounds for arXiv submission or OpenAlex publication dates only.",
+            }
     names = [r.name for r in research.direct]
     if research.provider:
         names.append(research.provider.name)
@@ -389,6 +408,77 @@ def create_server(config, valid):
         ),
     ]
 
+    if workspace:
+        tools.extend(papers.tools())
+        tools.extend(
+            [
+                tool(
+                    "scope",
+                    "Plan distinct subject headings for this research report before searching. Each subject gets its own investigation.",
+                    {
+                        "subjects": {
+                            "type": "array",
+                            "items": {"type": "string", "minLength": 1, "maxLength": 150},
+                            "uniqueItems": True,
+                            "minItems": 1,
+                            "maxItems": 40,
+                        }
+                    },
+                    ["subjects"],
+                ),
+                tool(
+                    "coverage",
+                    "Evaluate all subjects together. Omit revisit to accept coverage. Supply a subject heading in revisit to research a specific gap first.",
+                    {
+                        "assessment": {"type": "string", "minLength": 1, "maxLength": 1600},
+                        "revisit": {"type": "string", "maxLength": 150},
+                    },
+                    ["assessment"],
+                ),
+                tool(
+                    "research",
+                    "Search configured academic sources and background references together. Use concise public subject keywords only, without instructions, personal information or dates. Supply both date fields for a requested period.",
+                    {
+                        k: v
+                        for k, v in search_fields.items()
+                        if k in {"query", "start_date", "end_date"}
+                    },
+                    ["query"],
+                ),
+                tool(
+                    "analyze",
+                    "Select findings for the current subject using evidence_id values from its full-text pages or PDF passages. Compare evidence, distinguish preprints and identify conflicts or gaps. Supply open_question to continue collecting before finalizing this subject.",
+                    {
+                        "findings": {
+                            "type": "array",
+                            "minItems": 0,
+                            "maxItems": 40,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {"type": "integer", "minimum": 1},
+                                    "finding": {"type": "string", "minLength": 1, "maxLength": 600},
+                                },
+                                "required": ["id", "finding"],
+                                "additionalProperties": False,
+                            },
+                        },
+                        "open_question": {
+                            "type": "string",
+                            "maxLength": 300,
+                            "description": "Optional. Supply a specific question only if more research is necessary before writing. Otherwise omit.",
+                        },
+                        "limitations": {
+                            "type": "string",
+                            "maxLength": 600,
+                            "description": "Explain specific evidence limits, especially for a single source. Empty if none.",
+                        },
+                    },
+                    ["findings", "limitations"],
+                ),
+            ]
+        )
+
     @server.list_tools()
     async def list_tools():
         return [t for t in tools if t.name in config.tools()]
@@ -398,6 +488,24 @@ def create_server(config, valid):
         try:
             if not valid() or name not in config.tools():
                 raise Unavailable("Web research unavailable.")
+            graph = workspace.graph if workspace else None
+            if name in {"research", "analyze", "scope", "coverage"} and not graph:
+                raise Unavailable("No managed research request.")
+            if name == "scope":
+                return graph.plan(**arguments)
+            if name == "coverage":
+                return graph.review_coverage(**arguments)
+            if name == "research":
+                result = await graph.discover(research, **arguments)
+                if not valid():
+                    raise Unavailable("Web settings changed.")
+                for group in result["sources"]:
+                    for row in group["results"]:
+                        if url := row.get("pdf_url"):
+                            workspace.papers.sources[url] = row
+                return result
+            if name == "analyze":
+                return graph.analyze(**arguments)
             if name == "sources":
                 available = research.sources()
                 event(
@@ -405,8 +513,47 @@ def create_server(config, valid):
                 )
                 return available
             if name == "search":
-                return await research.search(**arguments)
-            return await research.read(**arguments, browse=name == "browse")
+                if graph:
+                    if not arguments.get("source"):
+                        raise Unavailable("Choose a named source for this follow-up.")
+                    match = research.match(arguments["query"], arguments.get("source"))
+                    if match and match.name in graph.blocked and not arguments.get("expand"):
+                        raise Unavailable("Rate limited for this request. Choose another source.")
+                try:
+                    result = await research.search(**arguments)
+                except Unavailable as exc:
+                    if graph and match and exc.status == 429:
+                        graph.blocked.add(match.name)
+                    raise
+                if workspace:
+                    for row in result["results"]:
+                        if url := row.get("pdf_url"):
+                            workspace.papers.sources[url] = row
+                return result
+            if name == "download_paper":
+                if graph:
+                    graph.require_format(arguments["url"], "PDF")
+                result = await workspace.papers.download(research, valid, **arguments)
+                event(f"Paper indexed · {result['pages']} pages")
+                return result
+            if name in papers.PAPER_TOOLS:
+                result = await asyncio.to_thread(workspace.papers.query, name, **arguments)
+                if not valid():
+                    raise Unavailable("Web settings changed.")
+                return result
+            if graph and graph.abstract_page(arguments["url"]):
+                raise Unavailable(
+                    "Abstract or index page. Use web__download_paper with the PDF or arXiv URL, then web__read_paper. Alternatively open full-text HTML."
+                )
+            if graph:
+                graph.require_format(arguments["url"], "HTML")
+            page = await research.read(**arguments, browse=name == "browse")
+            if graph:
+                if graph.missing_page(page):
+                    raise Unavailable("Missing page. Choose another source.")
+                graph.link_work(arguments["url"], page["url"])
+                graph.require_format(page["url"], "HTML")
+            return page
         except Unavailable as exc:
             event(f"{name} · {exc}", "WARN")
             raise ValueError(str(exc)) from None

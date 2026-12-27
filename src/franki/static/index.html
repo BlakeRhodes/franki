@@ -41,9 +41,11 @@
     <a class="docs-link" href="/docs/" target="_blank" rel="noopener noreferrer">Documentation ↗</a>
   </form>
   <div id="console" hidden>
+  <div id="research-status" role="status" hidden></div>
   <nav class="tabs" role="tablist" aria-label="Franki sections">
     <button id="tab-debug" type="button" role="tab" aria-controls="panel-debug" aria-selected="true">Debug log</button>
     <button id="tab-memory" type="button" role="tab" aria-controls="panel-memory" aria-selected="false" tabindex="-1">Memory</button>
+    <button id="tab-files" type="button" role="tab" aria-controls="panel-files" aria-selected="false" tabindex="-1">Files</button>
     <button id="tab-franki" type="button" role="tab" aria-controls="panel-franki" aria-selected="false" tabindex="-1">Franki configuration</button>
     <button id="tab-echo" type="button" role="tab" aria-controls="panel-echo" aria-selected="false" tabindex="-1">ATOM Echo setup</button>
   </nav>
@@ -109,6 +111,23 @@
     </div>
     <div id="memory-results"></div>
   </section>
+  <section id="panel-files" class="tab-panel" role="tabpanel" aria-labelledby="tab-files" hidden>
+    <div class="files-header">
+      <h2>Files</h2>
+      <button type="button" id="files-refresh">Refresh</button>
+    </div>
+    <p id="files-status" class="hint" role="status"></p>
+    <div class="files-layout">
+      <div id="files-list" role="group" aria-label="Saved documents"></div>
+      <div id="file-reader" hidden>
+        <div class="files-header">
+          <h3 id="file-title"></h3>
+          <button type="button" id="file-download">Download .md</button>
+        </div>
+        <article id="file-content" aria-labelledby="file-title" tabindex="0"></article>
+      </div>
+    </div>
+  </section>
   <section id="panel-franki" class="tab-panel" role="tabpanel" aria-labelledby="tab-franki" hidden>
     <h2>Franki configuration</h2>
     <div class="config-layout">
@@ -116,9 +135,9 @@
         <div class="config-links">
           <button type="button" aria-controls="config-model" aria-current="true">Model &amp; character</button>
           <button type="button" aria-controls="config-privacy">Provider privacy</button>
-          <button type="button" aria-controls="config-limits">Task resource limits</button>
           <button type="button" aria-controls="working-sounds">Working sounds</button>
           <button type="button" aria-controls="retention">Storage and retention</button>
+          <button type="button" aria-controls="feature-flags">Feature flags</button>
           <button type="button" aria-controls="web-settings">Web research</button>
           <button type="button" aria-controls="config-tools">Memory &amp; MCP tools</button>
         </div>
@@ -162,55 +181,36 @@
           </div>
           <fieldset id="config-privacy" hidden>
             <legend>Provider privacy</legend>
-            <p class="hint">When generating an answer, Franki sends the current request and character prompt to the selected model. Spoken approvals and task controls are interpreted locally. Franki can share text from the bundled guides even when file sharing is off.</p>
+            <p class="hint">When generating an answer, Franki sends the current request and character prompt to the selected model. Spoken approvals are interpreted locally. Franki can share text from the bundled guides even when file sharing is off.</p>
             <label class="checkbox"><input type="checkbox" id="share-files"> Share file contents and external tool results</label>
             <label class="checkbox"><input type="checkbox" id="share-commands"> Share command output with the reply provider</label>
             <label class="checkbox"><input type="checkbox" id="share-memory"> Share saved memories, topic titles and earlier conversation history</label>
             <p class="hint">While memory sharing is on, Franki can use recent exchanges across topics, earlier turns from the selected topic and relevant archive excerpts. The history limit is about 300,000 tokens. Larger requests can increase model charges. See <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">how memory works</a>.</p>
-            <p class="hint">Disabling a category also hides older entries that may contain it. External tools require file sharing. Unless both file and command sharing are on, a shell call ends the task with a local reply.</p>
+            <p class="hint">Disabling a category also hides older entries that may contain it. External tools require file sharing. Unless both file and command sharing are on, a shell call ends the request with a local reply.</p>
           </fieldset>
-          <div id="config-limits" hidden>
-            <h3>Task resource limits</h3>
-            <p class="hint">Topic selection, verification and the final answer count toward model requests. Each tool attempt counts once, including a request that needs approval. Waiting for your reply stops the clock.</p>
-            <h4>Foreground</h4>
-            <div class="periods">
-              <label>Model requests<input name="foreground_models" type="number" min="1" required></label>
-              <label>Tool attempts<input name="foreground_tools" type="number" min="1" required></label>
-              <label>Active seconds<input name="foreground_seconds" type="number" min="1" required></label>
-            </div>
-            <label class="checkbox"><input name="auto_promote" type="checkbox"> Move productive tasks to the background as they approach a limit</label>
-            <div class="periods">
-              <label>Usage threshold (%)<input name="promotion_percent" type="number" min="1" max="100" required></label>
-              <label>Move after (seconds)<input name="promotion_seconds" type="number" min="1" required></label>
-            </div>
-            <p class="hint">The timer works independently of the usage threshold. Both require a free background slot and no pending approval.</p>
-            <h4>Background</h4>
-            <div class="periods">
-              <label>Initial model requests<input name="background_models" type="number" min="1" required></label>
-              <label>Initial tool attempts<input name="background_tools" type="number" min="1" required></label>
-              <label>Active seconds<input name="background_seconds" type="number" min="1" required></label>
-              <label>Maximum model requests<input name="max_models" type="number" min="1" required></label>
-              <label>Maximum tool attempts<input name="max_tools" type="number" min="1" required></label>
-            </div>
-            <label class="checkbox"><input name="auto_extend" type="checkbox"> Extend allowances when the task makes progress</label>
-            <div class="periods">
-              <label>Extra model requests<input name="model_extension" type="number" min="1" required></label>
-              <label>Extra tool attempts<input name="tool_extension" type="number" min="1" required></label>
-              <label>Extend at (%)<input name="extension_percent" type="number" min="1" max="100" required></label>
-            </div>
-            <p class="hint">Larger allowances can increase provider charges. <a href="/docs/providers.md" target="_blank" rel="noopener noreferrer">Review defaults and examples</a>.</p>
-          </div>
           <div class="config-save">
             <button type="submit" id="save-response" disabled>Save settings</button>
-            <p class="hint">Saves model, character, privacy and task limits together. Pauses background tasks and clears pending approvals.</p>
+            <p class="hint">Saves model, character and privacy together. Interrupts the current request and clears pending approvals.</p>
           </div>
           <p id="response-settings-status" role="status"></p>
+        </form>
+        <form id="feature-flags" hidden>
+          <fieldset id="flag-controls" disabled>
+            <legend>Experimental capabilities</legend>
+            <p class="hint">Changes apply to new requests. Active work and spoken approvals keep their original routing. Tool permissions still apply.</p>
+            <div id="flag-list"></div>
+            <div class="config-save">
+              <button type="submit">Save feature flags</button>
+              <button type="button" id="disable-flags">Disable all experimental features</button>
+            </div>
+          </fieldset>
+          <p id="flag-status" role="status"></p>
         </form>
         <form id="working-sounds" hidden>
           <fieldset id="sound-controls" disabled>
             <legend>Working sounds</legend>
             <label class="checkbox"><input type="checkbox" id="sound-enabled"> Let Franki grumble while she works</label>
-            <p class="hint">The delay starts when recording ends. During a grumble, tap Talk or the Echo button to interrupt and start a new recording. Wait for Listening… or the red light before speaking. <a href="/docs/tools.md" target="_blank" rel="noopener noreferrer">Background tasks</a> use spoken progress updates.</p>
+            <p class="hint">The delay starts when recording ends. During a grumble, tap Talk or the Echo button to interrupt and start a new recording. Wait for Listening… or the red light before speaking.</p>
             <div class="periods">
               <label>Volume · <output id="sound-percent" for="sound-volume">40%</output>
                 <input id="sound-volume" type="range" min="0" max="100" value="40"></label>
@@ -247,6 +247,12 @@
             <label class="checkbox"><input type="checkbox" id="web-enabled"> Enable web research</label>
             <label class="checkbox"><input type="checkbox" id="web-share"> Share web results with the reply model</label>
             <p class="hint">Both switches are required. Sources receive queries or page requests. Sharing also affects which saved conversations Franki can recall. <a href="/docs/web.md" target="_blank" rel="noopener noreferrer">Review web privacy and setup</a></p>
+            <label>Report research method<select id="web-report_method" aria-describedby="web-method-note">
+              <option value="managed">Franki research graph</option>
+              <option value="hybrid">Hybrid (LangChain research, Franki review)</option>
+              <option value="deepagents">LangChain Deep Research (experimental)</option>
+            </select></label>
+            <p class="hint" id="web-method-note">Applies to new reports on any subject with a direct academic source enabled. All methods use your selected model and sources. Hybrid assigns each subject to a separate researcher. Both LangChain options may make additional model calls. Once Franki queues a report, you can keep talking or disconnect.</p>
             <label>Research mode<select id="web-mode">
               <option value="first">Direct sources first</option>
               <option value="direct">Direct sources only</option>

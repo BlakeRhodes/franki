@@ -19,20 +19,20 @@ from uuid import uuid4
 
 from aiohttp import WSMsgType, web
 
-from franki import browser_voice, documentation, echo_tls, retention, working
+from franki import browser_voice, documentation, echo_tls, files, retention, working
 from franki.admin import VOICE_SESSION, Administration
 from franki.confirmation import VoiceConfirmations
 from franki.conversation import Conversations
-from franki.jobs import TaskManager
 from franki.listening import RATE, TapEndpoint
 from franki.mcp_tools import HTTPMCPConnection, discover
 from franki.memory import TOPIC_TIMEOUT, MemoryStore
 from franki.policy import BLOCKED, RESTRICTED, external_decision
 from franki.responses import ResponseClient, ResponseError, ResponseWorker
 from franki.settings import ResponseSettings, Settings, validate_ollama_url
-from franki.speech import EchoSpeaker, SpeechWorker
+from franki.speech import EchoSpeaker, SpeechError, SpeechWorker
 from franki.timing import TurnTiming, current
 from franki.transcription import TranscriptionWorker
+from franki.turns import VoiceTurns
 from franki.web_http import Network, Unavailable
 from franki.web_mcp import Research
 from franki.web_sources import weather_location
@@ -146,11 +146,12 @@ class Receiver:
         for worker in (speech, transcriptions, responses):
             if worker is not None:
                 worker.confirmations = self.confirmations
-        self.jobs = None
+        self.turns = None
         if speech and responses and responses.conversations:
-            self.jobs = responses.jobs = TaskManager(self.settings, speech, self.confirmations)
-            self.jobs.speakers.append(self.browser)
-            self.jobs.forget_removed(responses.conversations.store)
+            self.turns = responses.turns = VoiceTurns(self.settings, self.confirmations)
+        self.research = getattr(responses, "research", None)
+        if self.research:
+            self.research.notify = self.research_finished
         self.echo_ip = echo_ip
         self.connections = MinuteLimit(12)
         self.auth_failures = MinuteLimit(5)
@@ -162,15 +163,50 @@ class Receiver:
             if not self.last_recording.startswith("browser-"):
                 self.speaker.latest_recording = self.last_recording
 
+    async def research_finished(self, record, text, destination):
+        config = self.settings.response
+        if config.share_memory and config.share_files and self.responses.conversations:
+            try:
+                self.responses.conversations.store.finish_research(record)
+            except sqlite3.Error:
+                self.audit.record("service", "research", status="failed")
+        if record["status"] in {"interrupted", "cancelled"}:
+            return
+        speaker, connection = destination
+        if not speaker or speaker.connection is not connection or connection.closed:
+            return  # Status is also available after signing back in.
+        if speaker is self.browser:
+            await connection.send_json({"type": "research", **record, "text": text})
+        if not self.speech or not speaker.supported:
+            return
+        while speaker.connection is connection and not connection.closed:
+            if not (
+                self.confirmations.valid()
+                or self.browser.capturing
+                or self.speaker.capturing
+                or self.browser.playing
+                or self.speaker.playing
+                or any(w.busy or not w.queue.empty() for w in self.workers.values())
+            ):
+                try:
+                    await self.speech.announce(speaker, text)
+                    return
+                except SpeechError as exc:
+                    if exc.status != "superseded":
+                        raise
+            await asyncio.sleep(0.25)
+
     def reset_work(self):
-        if self.jobs:
-            self.jobs.disconnect()
+        if self.turns:
+            self.turns.disconnect()
         self.confirmations.reset()
 
     def capacity(self):
         outstanding = sum(w.queue.qsize() + int(w.busy) for w in self.workers.values())
-        if self.jobs:
-            outstanding += len(self.jobs.running)
+        if self.turns:
+            outstanding += len(self.turns.running)
+        if self.research:
+            outstanding += len(self.research.jobs)
         if any(w.queue.full() for w in self.workers.values()):
             return "queue"
         if not retention.has_capacity(self.settings, outstanding):
@@ -183,7 +219,7 @@ class Receiver:
             or self.speaker.capturing
             or self.browser.capturing
             or self.confirmations.valid()
-            or (self.jobs and self.jobs.running)
+            or (self.turns and self.turns.running)
             or any(w.busy or not w.queue.empty() for w in self.workers.values())
         ):
             return
@@ -355,8 +391,8 @@ class Receiver:
                             if browser_client:
                                 browser_client.begin()
                             endpoint = None
-                            if self.jobs:
-                                self.jobs.new_capture()
+                            if self.turns:
+                                self.turns.new_capture()
                             self.confirmations.begin(ws)
                             speaker.begin_capture()
                             started = asyncio.get_running_loop().time()
@@ -467,8 +503,8 @@ class Receiver:
                     break
         finally:
             reset_capture()
-            if self.jobs:
-                self.jobs.disconnect(ws)
+            if self.turns:
+                self.turns.disconnect(ws)
             speaker.feedback.stop()
             if browser:
                 # A later tab must not inherit a reply still being generated for this one.
@@ -547,6 +583,7 @@ class Receiver:
             return web.json_response(
                 {
                     "connected": self.connected,
+                    "research": self.research.public() if self.research else [],
                     "tap_to_talk": self.tap_to_talk,
                     "confirmation": self.confirmations.public(),
                     "last_recording": self.last_recording,
@@ -628,6 +665,12 @@ class Receiver:
             self.audit.record("admin", "pairing_key", status="revealed")
             return web.json_response({"device_token": self.settings.token})
 
+        async def cancel_research(request):
+            identifier = request.match_info["identifier"]
+            if not self.research or not self.research.cancel(identifier):
+                return web.json_response({"error": "This report is no longer active."}, status=409)
+            return web.json_response({"status": "stopping"})
+
         async def retry(request):
             try:
                 body = await request.json()
@@ -644,6 +687,10 @@ class Receiver:
                 or self.capacity()
                 or not self.settings.response.ready
                 or path in self.responses.queued
+                or (
+                    self.research
+                    and any(r["recording"] == path.name for r, _ in self.research.jobs.values())
+                )
                 or self.confirmations.valid()
                 or TranscriptionWorker.result(path).get("status") != "completed"
             ):
@@ -670,6 +717,14 @@ class Receiver:
             except ResponseError as error:
                 return web.json_response({"error": str(error)}, status=503)
             return web.json_response({"models": names})
+
+        async def feature_flags(request):
+            if request.method == "POST":
+                try:
+                    self.settings.save_feature_flags(await request.json())
+                except (TypeError, ValueError) as error:
+                    return web.json_response({"error": str(error)}, status=400)
+            return web.json_response(self.settings.feature_flags.public())
 
         async def research_settings(request):
             if request.method == "POST":
@@ -871,6 +926,7 @@ class Receiver:
                         "response": ResponseWorker.result(path),
                         "speech": SpeechWorker.result(path),
                         "timing": TurnTiming.read(path),
+                        "research_timing": TurnTiming.read(path, research=True),
                     }
                 )
             page = {
@@ -890,6 +946,7 @@ class Receiver:
         app.router.add_post("/talk-ticket", admin.voice_ticket)
         app.router.add_get("/talk", talk)
         app.router.add_post("/reveal-key", reveal)
+        app.router.add_post("/research/{identifier}/cancel", cancel_research)
         app.router.add_post("/retry-recording", retry)
         app.router.add_static("/static/", ROOT / "static")
         app.router.add_get("/settings", settings)
@@ -901,6 +958,8 @@ class Receiver:
         app.router.add_get("/response-settings", response_settings)
         app.router.add_post("/response-settings", response_settings)
         app.router.add_get("/models", models)
+        app.router.add_get("/feature-flags", feature_flags)
+        app.router.add_post("/feature-flags", feature_flags)
         app.router.add_get("/web-settings", research_settings)
         app.router.add_post("/web-settings", research_settings)
         app.router.add_post("/web-test", research_test)
@@ -909,6 +968,7 @@ class Receiver:
         app.router.add_post("/mcp-settings", mcp_settings)
         app.router.add_post("/tool-policy", tool_policy)
         app.router.add_post("/tool-catalog", tool_catalog)
+        files.register_routes(app, self.settings.directory)
         app.router.add_post("/memory/search", memory)
         app.router.add_post("/memory/read", memory)
         app.router.add_get("/debug-log", debug_log)

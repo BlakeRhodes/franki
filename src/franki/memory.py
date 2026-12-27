@@ -112,21 +112,6 @@ class MemoryStore:
         ).fetchall()
         return [dict(row) for row in rows]
 
-    def request_for_recording(self, recording, mask):
-        row = self.connection.execute(
-            "SELECT user_text FROM entries WHERE recording=? AND (exposure & ~?)=0",
-            (recording, mask),
-        ).fetchone()
-        return row["user_text"] if row else None
-
-    def forgotten(self, recording):
-        return (
-            self.connection.execute(
-                "SELECT 1 FROM forgotten_recordings WHERE recording=?", (recording,)
-            ).fetchone()
-            is not None
-        )
-
     def current_topic(self) -> dict | None:
         row = self.connection.execute(
             """
@@ -275,6 +260,28 @@ class MemoryStore:
                     recording,
                 ),
             )
+
+    def finish_research(self, record):
+        """Update only the originating acknowledgment, even after a topic change."""
+        tracking = {"tool": "research", "id": record["id"]}
+        result = {**tracking, "status": record["status"]}
+        if record.get("filename"):
+            result["filename"] = record["filename"]
+            if record.get("follow_up"):
+                result["pending"] = "The original note update needs a live request to continue."
+        with self.connection:
+            row = self.connection.execute(
+                "SELECT activity FROM entries WHERE recording=?", (record["recording"],)
+            ).fetchone()
+            if not row or not row[0]:
+                return
+            actions = json.loads(row[0])
+            if tracking in actions:
+                actions[actions.index(tracking)] = result
+                self.connection.execute(
+                    "UPDATE entries SET activity=? WHERE recording=? AND activity=?",
+                    (json.dumps(actions, ensure_ascii=False), record["recording"], row[0]),
+                )
 
     def _archive_topic(self):
         legacy = {"id": ARCHIVE_TOPIC, "title": "Earlier conversations"}

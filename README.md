@@ -45,15 +45,50 @@ When the light is green, tap the front button and wait for red before speaking. 
 | Goal | Try it |
 | --- | --- |
 | Check how Franki works | Ask “Check your documentation for the Echo light colors.” Look for `docs.lookup` under **Debug log → Tools and sources**. |
+| Save a detailed answer | Ask “Compare three types of camping stoves in a table.” Franki can speak the takeaway and put the full Markdown document in [**Files**](src/franki/docs/tools.md#save-an-answer-in-files). |
+| Expand a report | With file sharing on, ask “Expand my camping stove report into a detailed comparison.” Open **Files** for the new revision. [Full-text PDF research](src/franki/docs/web.md) requires Poppler utilities, Bubblewrap and util-linux. |
 | Recall a preference | With [memory sharing](src/franki/docs/memory.md) enabled, say “Remember that I prefer green tea.” Search for “tea” in **Memory**. |
 | Research a question | [Enable a direct source](src/franki/docs/web.md) such as Wikipedia, then ask “Look up Ada Lovelace on Wikipedia.” Web research starts off. General search, extraction and headless Chromium use separate, optional services. |
-| Keep working during a longer request | Add “in the background” to the request. Wait for a task number, then ask “What are you working on?” See [background tasks and MCP tools](src/franki/docs/tools.md). |
+| Review a research report | Ask Franki to compare the evidence, explain when its recommendation would change and cite the original sources. Keep the voice session open until the answer arrives. See [reports and interruption](src/franki/docs/tools.md). |
 
 For general search, you can [run SearXNG locally with Podman](src/franki/docs/web.md#run-local-searxng-with-podman). The example configuration forwards queries to DuckDuckGo.
 
 While Franki is working, you may hear a short grumble. Tap during a grumble to interrupt the current request and start another. Commands already running may finish.
 
 When Franki asks for approval, review **Debug log → Confirmations**. After the prompt finishes, use the same browser tab or Echo to say “Yes” or “Cancel” within 60 seconds. Check [what needs confirmation](src/franki/docs/security.md) before enabling tools.
+
+## Managed research reports
+
+Ask “Prepare a report on AI innovations in 2026.” Enable [web research and result sharing](src/franki/docs/web.md#managed-research-reports) and configure at least one academic source in a direct search mode. Under **Web research → Report research method**, choose **Franki research graph** (default), **Hybrid** or **LangChain Deep Research (experimental)** and select **Save web settings**. All three support Ollama and OpenAI. To compare them, keep the model and sources unchanged and repeat the same request after switching methods. Wait for the first file before switching.
+
+[LangChain Deep Research](src/franki/deep_research.py) uses the Deep Agents SDK to delegate questions and synthesize a report using Franki’s research tools. It can make additional model calls. All three methods run on the host and use the same private review and publication checks. In **Hybrid**, Franki plans the subjects and assigns each to a fresh LangChain researcher. Researchers save findings with exact passages as they read. Franki matches quotes to their sources and requests follow-up research for gaps. Before publication, a separate model pass checks the sentences in each section against the evidence. It can retrieve missing details, calculate percentage changes, correct individual claims and citations, or remove unsupported claims. Edits reopen that section and the synthesis for checking. Model review can still miss errors.
+
+Franki acknowledges a managed report request and frees the voice channel. You can keep talking, disconnect or sign back in later. The host processes one report at a time and gives conversation priority between model calls. Ask “Is my report ready?” or check the report ID and stage above the tabs. Choose **Stop** to cancel an active or queued report. Franki announces completion on the original connection when idle. **Open** shows the verified document in **Files**. Host restarts interrupt unfinished reports.
+
+The diagram shows the [Franki research graph](src/franki/research_graph.py).
+
+```mermaid
+flowchart TD
+    A[Plan subjects from the request] --> B[Choose next subject]
+    B --> C[Search enabled sources in parallel]
+    C --> D[Read pages and PDF passages]
+    D --> E[Record supported findings and limitations]
+    E -->|Open question| D
+    E --> K{Check source breadth and passage depth}
+    K -->|Weak first pass| L[Change keywords and seek stronger evidence]
+    L --> C
+    K -->|Unresolved after follow-up| M[Document the remaining gap]
+    K -->|Supported| N{More subjects?}
+    M --> N
+    N -->|Yes| B
+    N -->|No| J[Review overall coverage]
+    J -->|Revisit or add a subject| B
+    J -->|Ready| F[Write sections and synthesis privately]
+    F --> G[Read back the full report]
+    G -->|Missing citation or weak section| F
+    G -->|Review passed| H[Publish and verify one file]
+    H --> I[Clear workspace and notify Franki]
+```
 
 ## Where your data goes
 

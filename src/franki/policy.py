@@ -2,6 +2,7 @@
 
 from enum import StrEnum
 
+from franki.drafts import DRAFT_TOOLS
 from franki.shell import plan_command
 
 
@@ -11,7 +12,7 @@ class Decision(StrEnum):
     DENY = "deny"
 
 
-BUILTIN_SERVERS = frozenset({"memory", "computer", "docs", "web"})
+BUILTIN_SERVERS = frozenset({"memory", "computer", "docs", "web", "files"})
 
 # Apply these limits to every external server, regardless of its name.
 BLOCKED = frozenset({"activate_tool", "activate_tools"})
@@ -61,6 +62,10 @@ class ToolPolicy:
             if self.web and tool in self.web.tools() and self.settings.research == self.web:
                 return Decision.ALLOW
             return Decision.DENY
+        if server == "files":
+            if tool in {"list", "read"} and self.privacy and not self.privacy.share_files:
+                return Decision.DENY
+            return Decision.ALLOW if tool in DRAFT_TOOLS | {"list", "read"} else Decision.DENY
         if server == "docs":
             return Decision.ALLOW if tool == "lookup" else Decision.DENY
         if server == "memory":

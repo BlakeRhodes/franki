@@ -46,7 +46,19 @@ class Page(HTMLParser):
     """Extract readable text and ordinary navigation targets, never executable content."""
 
     hidden = frozenset(
-        {"script", "style", "template", "noscript", "svg", "iframe", "nav", "footer"}
+        {
+            "script",
+            "style",
+            "template",
+            "noscript",
+            "svg",
+            "iframe",
+            "nav",
+            "footer",
+            "del",
+            "s",
+            "strike",
+        }
     )
 
     def __init__(self, text, base="", plain=False):
@@ -246,16 +258,25 @@ async def wikidata_item(get, identifier):
 
 
 # The arXiv API permits one concurrent request and one request every three
-# seconds. Share this limit across foreground, background and connection tests.
+# seconds. Share this limit across requests and connection tests.
 _arxiv_lock = asyncio.Lock()
 _arxiv_next = 0.0
 
 
-async def arxiv_search(network, source, query, limit, timeout):
+async def arxiv_search(network, source, query, limit, timeout, period=None):
     global _arxiv_next
     params = {"search_query": "all:" + query, "max_results": limit}
     if re.search(r"\b(latest|recent|new)\b", query, re.IGNORECASE):
         params.update(sortBy="submittedDate", sortOrder="descending")
+    if period:
+        start, end = period
+        terms = re.findall(r"[\w-]+", query)[:16]
+        if not terms:
+            raise Unavailable("Supply paper keywords.")
+        params["search_query"] = (
+            " AND ".join(f"all:{word}" for word in terms)
+            + f" AND submittedDate:[{start:%Y%m%d}0000 TO {end:%Y%m%d}2359]"
+        )
     async with _arxiv_lock:
         await asyncio.sleep(max(0, _arxiv_next - monotonic()))
         _arxiv_next = monotonic() + 3
@@ -279,13 +300,14 @@ async def arxiv_search(network, source, query, limit, timeout):
                 node.findtext("{*}summary"),
                 node.findtext("{*}published"),
                 authors=[x.text[:100] for x in node.findall("{*}author/{*}name")[:6] if x.text],
+                pdf_url=url.replace("/abs/", "/pdf/"),
                 content="arXiv preprint abstract, peer review not established",
             )
         )
     return items
 
 
-async def direct(network, source, query, limit, timeout):
+async def direct(network, source, query, limit, timeout, period=None):
     kind = source.kind
 
     async def get(url, **params):
@@ -366,13 +388,18 @@ async def direct(network, source, query, limit, timeout):
             if WIKIDATA_ID.fullmatch(x["id"])
         ]
     if kind == "arxiv":
-        return await arxiv_search(network, source, query, limit, timeout)
+        return await arxiv_search(network, source, query, limit, timeout, period)
     if kind == "openalex":
         data = await get(
             "https://api.openalex.org/works",
+            **(
+                {"filter": f"from_publication_date:{period[0]},to_publication_date:{period[1]}"}
+                if period
+                else {}
+            ),
             search=query,
             per_page=limit,
-            select="id,title,doi,publication_date,authorships,cited_by_count",
+            select="id,title,doi,publication_date,authorships,cited_by_count,best_oa_location",
         )
         items = []
         for work in data["results"][:limit]:
@@ -390,6 +417,7 @@ async def direct(network, source, query, limit, timeout):
                     published=work.get("publication_date"),
                     authors=authors,
                     doi=work.get("doi"),
+                    pdf_url=(work.get("best_oa_location") or {}).get("pdf_url"),
                     citations=work.get("cited_by_count"),
                     content="OpenAlex bibliographic metadata only",
                 )

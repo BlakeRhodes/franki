@@ -123,6 +123,7 @@ class Resource(StrictModel):
 class WebSettings(StrictModel):
     enabled: bool = False
     share: bool = False
+    report_method: Literal["managed", "deepagents", "hybrid"] = "managed"
     mode: Literal["first", "direct", "general"] = "first"
     provider: str = ""
     limit: int = Field(default=5, ge=1, le=10)
@@ -147,7 +148,19 @@ class WebSettings(StrictModel):
     def tools(self):
         if not self.enabled or not self.share:
             return set()
-        result = {"sources", "read", "search"}
+        result = {
+            "sources",
+            "read",
+            "search",
+            "list_papers",
+            "read_paper",
+            "download_paper",
+            "search_papers",
+        }
+        if self.mode != "general" and any(
+            r.enabled and r.kind in {"openalex", "arxiv", "crossref"} for r in self.resources
+        ):
+            result.update({"scope", "coverage", "research", "analyze"})
         if any(
             r.enabled and r.kind in RENDER and (self.mode != "direct" or r.kind != "browserless")
             for r in self.resources

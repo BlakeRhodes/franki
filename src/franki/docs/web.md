@@ -2,12 +2,16 @@
 
 A tool-capable OpenAI or Ollama model can research public information, read articles and follow links. **Web research and result sharing start off.** Franki installs no search engine, browser or extraction service. The built-in reader uses HTTPX on the host. Direct sources work without a separate search service.
 
+## Managed research reports
+
+For new reports on any subject Franki can search configured research sources together, select evidence, write privately and check citations before publication. See [managed research reports](tools.md#managed-research-reports) for setup, workflow and limitations.
+
 ## Try a direct source
 
 1. Open **Franki configuration → Web research**. Choose **Direct sources only** to limit lookups and page reads to reviewed domains.
 2. Select **Wikipedia** under Resource type, choose **Add resource**, and check **Enabled**. Use a short descriptive name. Open **Sourcing record** to record who runs it, where data goes, upstream providers, costs, review notes and review date. These are local notes, not enforced limits.
 3. Choose **Save web settings**. Expand the saved source and use **Test saved connection**. This contacts the enabled source even with voice research off. Tests use a sample query, the configured weather point, the feed or documentation URL, sample HTML, or a rendering probe.
-4. Check **Enable web research** and **Share web results with the reply model**, then save. Saving pauses background work and clears pending approvals. Ask “Look up Ada Lovelace on Wikipedia.” Ask for the source if you want to check it.
+4. Check **Enable web research** and **Share web results with the reply model**, then save. Saving interrupts the active request and clears pending approvals. Ask “Look up Ada Lovelace on Wikipedia.” Ask for the source if you want to check it.
 
 ## Choose a research mode
 
@@ -114,9 +118,11 @@ The selected model can receive public text, links and search results. Franki ask
 
 The web tools expose no form submissions, logins, purchases, JavaScript execution commands or file operations. Public page reads use HTTP or HTTPS on standard ports. Franki checks DNS answers, pins the connection to a checked address and checks each redirect. Services are separate administrator-selected destinations and can be local. Responses must use the expected content type, identity encoding and at most 2 MiB.
 
-Pages can contain misleading instructions. After a research lookup or page retrieval starts, Franki restricts further tool calls in that turn to web research and the bundled guides. Give unrelated commands in a separate request. [Shell access](tools.md) and external MCP grants are independent and can themselves allow network access. Turning off web research does not disable them.
+For full-text PDF research install Poppler utilities, Bubblewrap and util-linux on the host (Debian or Ubuntu packages `poppler-utils`, `bubblewrap` and `util-linux`). Franki downloads public HTTPS PDFs within the web access rules. It extracts text in an isolated process. Scans, encryption, formatting and missing tools can prevent extraction. Check original figures and tables. Paper citations count PDF pages from one, including cover sheets. See [storage limits](operations.md).
 
-Franki does not archive raw web responses. Your transcript, answer and ordinary conversation history can contain information from them. Turning off either web switch excludes exchanges saved while web sharing was enabled from model recall. Local [Memory](memory.md) access remains available. Paused tasks require matching sharing settings to resume. No browser state is saved in checkpoints.
+Pages and papers can contain misleading instructions. After a research lookup or page retrieval starts, Franki restricts further tool calls in that turn to web research, the bundled guides and the [document workflow](tools.md) including the previously selected revision source. Give unrelated commands in a separate request. [Shell access](tools.md) and external MCP grants are independent and can themselves allow network access. Turning off web research does not disable them.
+
+Franki does not archive raw web responses. Your transcript, answer and ordinary conversation history can contain information from them. Turning off either web switch excludes exchanges saved while web sharing was enabled from model recall. Local [Memory](memory.md) access remains available.
 
 ## Troubleshoot and measure
 
@@ -124,4 +130,4 @@ Under **Debug log → Web research**, follow calls and lookups in time order. `w
 
 Choose recognizable resource names without secrets. Tool and source events omit arguments, queries, page URLs and response bodies. Transcripts and spoken replies in the same log may contain sensitive information. If tools are missing, check both switches, the reply model's tool support and the selected mode. Rename any older external MCP server called `web` and review its permissions again.
 
-For repeatable comparisons, use the same host and questions and record median and 95th-percentile retrieval time, failed requests and whether sources supported the answer. Compare direct, search, ordinary reading and rendered reading separately. Model and speech time are additional. Check service resource use on its own host. Keep longer investigations in [background tasks](tools.md).
+For repeatable comparisons, use the same host and questions and record median and 95th-percentile retrieval time, failed requests and whether sources supported the answer. Compare direct, search, ordinary reading and rendered reading separately. Model and speech time are additional. Check service resource use on its own host.

@@ -2,57 +2,70 @@
 
 The host runs local tools under the Linux user running Franki. Speak through the paired Echo or use **Talk** in a signed-in browser on the host. The administration page stays on the host.
 
+## How Franki chooses tools
+
+Franki checks connected tools and permissions at the start of a request. She sends the model a small set of common tools plus likely matches for your request. Naming an integration, such as “Search my Obsidian vault for garden notes,” helps narrow the selection. Related tools for a workflow such as revising a report can load together.
+
+If a tool is missing, Franki can use `tool_search` to search the permitted catalog locally. Each search uses one tool attempt and returns up to five matches. The model can use them on its next request. Discovery never runs the selected actions or changes their permissions. Searches can add a round trip.
+
+In **Debug log**, look for the available tool count at connection time and the selected count on each model request. The selected count includes discovery when present. Schema token counts are local estimates. They exclude the conversation, instructions and tool results.
+
+See [Feature flags](development.md) for specialist routing and comparisons.
+
 ## Ask Franki about the guides
 
 With a tool-capable model, Franki can use `docs__lookup` during a live conversation. She can list the guides, search for up to three matching sections or read a whole guide. The tool can only read the bundled guides. It cannot check your current settings or follow links.
 
 Try “Check your documentation for the Echo button controls.” This works with computer tools and all three sharing options off. The selected model can receive the guide text. Look for `docs.lookup` in **Debug log** to check whether Franki consulted the guides.
 
+## Managed research reports
+
+Try “Prepare a report for me on the AI innovations in the year 2026.” Enable web research, result sharing and at least one of **OpenAlex**, **arXiv** or **Crossref** in a direct search mode. Franki recognizes common English requests for new reports on any subject. Ordinary questions, revisions, recognized source-specific requests and general-search-only configurations keep the usual tool selection.
+
+In **Web research → Report research method**, select a method and click **Save web settings**. Wait for publication before changing methods. All three methods use the selected reply model, enabled sources, private workspace, citation checks and readback before publication.
+
+**Hybrid** gives each subject to a fresh LangChain researcher. Franki matches quotes to sources and checks each section before publication. The checker can look up missing evidence, recalculate comparisons and correct or remove individual claims. It can still miss errors. Both LangChain methods can increase API charges.
+
+**LangChain Deep Research (experimental)** uses LangChain Deep Agents. The editor delegates questions to researchers, reviews their findings and writes the report. The editor decides when to seek more evidence. The research tools use the same rules for abstract filtering and duplicate formats described below.
+
+**Franki research graph** is the default and follows these stages.
+
+1. Franki plans distinct subjects from the request. A focused question may need only one. For each subject, Franki sends public keywords to the highest-priority enabled resource of each supported kind in parallel. These are OpenAlex, arXiv, Crossref and Wikipedia. Date bounds apply to OpenAlex and arXiv. This step makes no automatic general search.
+2. Franki can follow links, select a named source for a narrower query or read PDF passages. A failed source leaves the other results available. After a search returns HTTP 429, the graph skips further direct searches of that source for this request.
+3. Franki uses paper titles and links for discovery. Academic search abstracts and recognized abstract pages stay out of the report context. Only retrieved page text and PDF passages can support findings. A paper’s own abstract remains part of its text. For each identifiable work, the first format that returns readable text (HTML or PDF) is used throughout the request. A failed download or empty extraction leaves the other format available. Matching uses known source links, redirects, DOIs and arXiv IDs. Unlinked copies can escape detection.
+4. The graph requires a new search with different keywords when a subject has no support, fewer than two distinct works beyond Wikipedia, or only opening PDF pages (pages 1–2) beyond Wikipedia. It carries earlier findings forward. Several pages of one PDF count as one work. These checks flag possible gaps. Page numbers alone cannot identify a results section.
+5. Franki checks the findings and limitations for each subject against the original request. She can revisit a weak subject or add a missing one before writing. There is no fixed paper count. Any weakness left after follow-up requires a visible explanation. A report needs at least one supported finding.
+6. Franki uses the planned subjects as headings and adds a synthesis for multi-subject reports when space permits. She writes in private, reads back the full text and checks for missing references. Revisions require another readback. The checks establish that selected sources are cited. They cannot establish that every claim is true or that two publications are independent.
+
+The host queues reports individually. After acknowledgment you can keep talking or disconnect. Ask “Is my report ready?” or follow its ID above the tabs. Use **Stop** to cancel. Franki announces completion on the original connection when idle. After reconnecting, use **Open** to read the report in **Files**.
+
+## Save an answer in Files
+
+Ask “Make a Markdown checklist for a weekend camping trip.” Franki can also save detailed comparisons, instructions, reports and code automatically. The model decides when a document would help. For a spoken explanation, say “Explain it aloud without making a file.”
+
+After saving, Franki gives a short spoken answer. Sign in on the host and open **Files** to read the newest document, select an older one or **Download .md** for the original Markdown. Use **Refresh** if the tab was open when Franki finished. The preview disables raw HTML and image loading. Review links before following them, especially in research results.
+
+Each request has its own private temporary directory. Franki writes sections there and reads back the assembled Markdown before publishing it. She clears the temporary files after publication or when the request ends, including after an interruption. Only the finished document appears in Files. Each document can be up to 1 MiB. These tools work with computer tools off and never overwrite an existing document.
+
+With file sharing enabled, ask “Find my report on camping stoves. Expand the fuel comparison and save a new revision.” Franki can search by title across conversations and read the selected document in parts. Each revision gets a new file. Franki selects the original before starting web research.
+
+For deep research, enable [web research](web.md). Ask “Investigate recent work on speech recognition. Read the original papers and compare their methods and limitations.” Franki can download permitted PDF papers, search their text and cite retrieved pages. You can also ask to download an individual paper. Franki saves a short source note in Files. Follow the original link to see figures and check the text against the paper.
+
+Look for caveats alongside the findings they affect. See [storage and recovery](operations.md) for retention.
+
 ## Working sounds and why Franki grumbles
 
-Franki may play a short, wordless grumble while you wait for a live reply. The default delay is **three seconds from the end of recording**. Grumbles stop for a reply, a confirmation, a new recording or a switch to background work. The clips play locally and stay out of the transcript.
+Franki may play a short, wordless grumble while you wait for a live reply. The default delay is **three seconds from the end of recording**. Grumbles stop for a reply, a confirmation or a new recording. The clips play locally and stay out of the transcript.
 
-To interrupt Franki during a grumble, tap **Talk** in the browser or the front button on the Echo. The same tap starts a recording. Wait for **Listening…** or the red light before speaking. A new recording replaces the current foreground request. A command already running can finish, but Franki stops taking further steps on that request. Wait for spoken replies and announcements to finish.
+To interrupt Franki during a grumble, tap **Talk** in the browser or the front button on the Echo. The same tap starts a recording. Wait for **Listening…** or the red light before speaking. A new recording replaces the current foreground request. A command already running can finish, but Franki stops taking further steps on that request. Wait for spoken replies to finish.
 
 Under **Franki configuration → Working sounds**, switch grumbling on or off, set the volume (default 40%) and choose a delay of 1–30 seconds. **Frequency** sets the gap between clips. Choose **Normal** (6–12 seconds), **Occasionally** (12–22 seconds) or **Often** (4–7 seconds). Changes save automatically. Choose **Preview in browser** to hear a clip at the selected volume without connecting an Echo or granting microphone access. **Preview on Echo** plays on an idle Echo with [compatible firmware](firmware.md).
 
-## Run a task in the background
+## Follow or interrupt a long request
 
-Include the goal and **“in the background”** in one request. Try “Count the files in my home folder in the background.” You can also say “as a background task” or “as a background job”. Wait for the task number before asking another question. Starting another recording sooner can interrupt a foreground request.
+Keep the browser voice tab open or the Echo connected for foreground requests. **Debug log → Tools and sources** shows source lookups. Check the report for supporting links and limitations.
 
-Franki can also move a live request into the background automatically. By default, new results or verified changes can trigger a move at **six model requests or nine tool attempts**. An unfinished request can also move about **15 seconds after recording ends**. No approval can be pending. The task keeps its original goal, previous results, resource use and outstanding checks. Once it moves, you can ask another question.
-
-Up to **two** tasks can be active, including tasks waiting for approval. If both slots are busy, an ordinary request stays in the foreground. For an explicit background request, Franki asks you to pause a task or try later.
-
-Background tasks use spoken progress updates instead of grumbles. Franki checks progress about once a minute and announces changes on the device that started the task when voice is idle. A result can replace a queued update. Short tasks may finish before you hear a task number. Look under **Debug log → Agent and working sounds** for task numbers, plan counts and checks.
-
-A productive investigation can earn more model requests or tool attempts. Repeating the same result or rewriting a plan alone does not earn more attempts. You can change the thresholds under [Task resource limits](providers.md).
-
-If Franki runs out of room or stops making progress, listen for a summary of what remains. When she gives you a resume command, you can continue with a fresh background allowance. Usage from previous runs stays in the task totals. A partial reply without a resume command means you should check the results before requesting more work.
-
-## Check progress, pause, resume or cancel a task
-
-Use the paired Echo or the **Talk** button in the browser header with a reply provider configured. Franki handles these controls locally. Replace “one” with the number Franki gave you.
-
-| Say | What happens |
-| --- | --- |
-| “What are you working on?” | Hear task numbers, states and progress. |
-| “What’s the status of task one?” | Hear progress for one task. |
-| “Pause task one.” | Pause before the next step. An active command can finish. |
-| “Resume task one.” | Check the saved request and observed progress before continuing. |
-| “Cancel task one.” | Stop further work and interrupt a running shell command. Changes already made can remain. |
-
-With one task, “Pause it” or “Cancel that” works. With several, give the task number. A pending [confirmation](security.md) takes priority over task controls. Approving one step lets Franki continue the original request and check the result when sharing allows. Each additional destructive action needs its own approval. Declining cancels the pending action and ends that task.
-
-## Resume a background task after a restart
-
-When a browser voice session or Echo disconnects, Franki pauses its background work and clears its pending approvals. A host restart affects both devices. Saving provider, pairing, tool, web or retention settings has the same effect. Changing **Working sounds** alone leaves both intact.
-
-1. Reconnect and ask “List my tasks.” A paused task stays paused until you explicitly resume it.
-2. Say “Resume task one.” Franki needs [memory sharing](providers.md), the original archived request and the same file, command and web sharing settings. She checks the saved progress before continuing. Any remaining destructive action needs fresh approval.
-3. If a step was interrupted and may have run, Franki will refuse to resume it. Check the affected files or service, cancel the old task and give a new request for any remaining work.
-
-[Retry latest](troubleshooting.md) generates a new answer without tool access or conversation history. For a browser recording, read the result in the log. Use the voice controls above to resume work. See [storage and recovery](operations.md) for what survives a restart.
+A new recording replaces the foreground request. Queued reports continue. Closing the voice session or saving provider or permission settings can interrupt work. An action already dispatched can finish. Check Files and any changes before asking again. Only finished documents appear in Files.
 
 ## Enable or disable computer access
 
@@ -89,15 +102,15 @@ The shell operates on the original files. Host file watchers see changes as they
 
 For scripts, the model can supply up to 32 literal output paths in `write_paths` on the same shell call. Franki uses these for overwrite checks and to track observed changes. With result sharing on, Franki looks for a separate read of detected new or modified files before reporting success. For example, she can count the characters in the new emoji file. A successful read still needs to match the request. Calculated filenames and unfamiliar commands can escape detection.
 
-The default timeout is 30 seconds, adjustable from 1 to 3,600 seconds per call within the task deadline. A timeout or cancellation stops the command’s process group. Prior changes can remain, and detached jobs can continue. Check the result before repeating a command.
+The default timeout is 30 seconds, adjustable from 1 to 3,600 seconds per call. A timeout or cancellation stops the command’s process group. Prior changes can remain, and detached jobs can continue. Check the result before repeating a command.
 
 Franki retains up to 32 KiB each of standard output and standard error. [Provider privacy](providers.md) controls whether the model can receive command output. Franki can speak up to 500 characters of private output locally.
 
 ## Connect an external MCP server
 
-Franki includes the `memory`, `computer`, `docs` and optional [web research](web.md) servers. To add another service, set up its MCP server separately and get its Streamable HTTP endpoint.
+Franki includes the `memory`, `computer`, `docs`, `files` and optional [web research](web.md) servers. To add another service, set up its MCP server separately and get its Streamable HTTP endpoint.
 
-1. Under **Memory & MCP tools**, choose **Add MCP server**. Enter a unique name, final Streamable HTTP endpoint and optional bearer token. The names `computer`, `memory`, `docs` and `web` are reserved.
+1. Under **Memory & MCP tools**, choose **Add MCP server**. Enter a unique name, final Streamable HTTP endpoint and optional bearer token. The names `computer`, `memory`, `docs`, `files` and `web` are reserved.
 2. Use HTTPS for remote services. Bearer tokens require HTTPS outside loopback. Credentials in URLs, query strings and redirects are unsupported. Select **Save MCP servers**.
 3. Choose **Review tools**. Read the descriptions and set each permission. **Deny** is the default. **Confirm** requires a separate spoken approval. **Allow** permits immediate calls. Choose **Save permissions** and check **Enabled external tools**.
 

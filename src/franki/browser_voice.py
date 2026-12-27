@@ -22,6 +22,8 @@ class BrowserVoice:
             return
         # Only displayable fields from sidecars, never tool arguments or live prompts.
         event = {key: result[key] for key in ("status", "text", "error") if key in result}
+        if kind == "reply" and result.get("research"):
+            event["research_id"] = result["research"]["id"]
         try:
             async with asyncio.timeout(1):
                 await self.socket.send_json({"type": kind, "recording": recording, **event})

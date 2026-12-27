@@ -25,7 +25,7 @@ If a step is missing, [find the stopping point](troubleshooting.md). For help by
 
 ## Talk in the browser
 
-Use **Talk** from any section, or focus it and use Space or Enter. **Cancel**, Escape or hiding the tab discards an active recording. You can switch sections within Franki while recording. Keep the tab open after sending to hear replies and task announcements. Closing it pauses that browser’s background tasks.
+Use **Talk** from any section, or focus it and use Space or Enter. **Cancel**, Escape or hiding the tab discards an active recording. You can switch sections within Franki while recording. Keep the tab open after sending to hear the reply. Closing it interrupts foreground requests. [Managed reports](tools.md#managed-research-reports) continue after acknowledgment.
 
 One browser voice connection and one Echo can stay connected. Finish the current exchange on one before using the other. Tap during a wordless working sound to interrupt and start again. Wait for spoken replies to finish.
 

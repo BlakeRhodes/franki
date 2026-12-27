@@ -9,7 +9,7 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
-from franki.resources import TaskBudget
+from franki.resources import Usage
 from franki.storage import write_private
 
 current: ContextVar["TurnTiming | None"] = ContextVar("turn_timing", default=None)
@@ -20,15 +20,12 @@ class TurnTiming:
         self.device_session = None
         self.speaker = None
         self.on_result = None
-        self.budget = None
+        self.usage = Usage()
         self.recording = recording
         self.started = perf_counter() if started is None else started
         self.saved = False
         self.feedback = None
-        self.background = False
-        self.task_id = None
-        self.job = None
-        self.control_reply = self.resume_goal = None
+        self.turn = None
         # Align events with the audit clock even when capture started the timer earlier.
         origin_time = datetime.now(UTC) - timedelta(seconds=perf_counter() - self.started)
         self.data = {
@@ -42,15 +39,11 @@ class TurnTiming:
             "metadata": {},
         }
 
-    def resources(self, config):
-        if self.budget is None:
-            self.budget = TaskBudget(config.task_limits)
-        return self.budget
-
     @staticmethod
-    def read(recording: Path) -> dict | None:
+    def read(recording: Path, *, research=False) -> dict | None:
         try:
-            data = json.loads(recording.with_suffix(".timing.json").read_text())
+            suffix = ".research.timing.json" if research else ".timing.json"
+            data = json.loads(recording.with_suffix(suffix).read_text())
             return data if isinstance(data, dict) else None
         except (OSError, ValueError):
             return None
@@ -72,10 +65,9 @@ class TurnTiming:
                 "component": component,
                 "message": message,
                 "level": level,
-                "task": self.task_id,
             }
         )
-        # Task totals live separately from this bounded history.
+        # Usage totals live separately from this bounded history.
         if len(events) > 512:
             del events[:-512]
             self.data["truncated"] = True
@@ -88,14 +80,15 @@ class TurnTiming:
 
     def save(self, status: str):
         self.data["status"] = status
-        if self.budget and self.budget.started is not None:
-            self.data["metadata"]["resources"] = self.budget.diagnostics("running")
+        if self.usage.started is not None:
+            self.data["metadata"]["resources"] = self.usage.diagnostics("running")
         try:
-            previous = self.read(self.recording) if self.saved else None
+            research = self.data["origin"] == "background_research"
+            previous = self.read(self.recording, research=research) if self.saved else None
             if previous and previous.get("attempt") != self.data["attempt"]:
                 return  # An older playback must not overwrite a newer retry's measurements.
             write_private(
-                self.recording.with_suffix(".timing.json"),
+                self.recording.with_suffix(".research.timing.json" if research else ".timing.json"),
                 json.dumps(self.data),
             )
             self.saved = True

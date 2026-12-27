@@ -161,7 +161,8 @@ async def test_openai_tool_roundtrip_executes_real_mcp_and_preserves_only_final_
         {"role": "user", "content": "Remember I prefer green tea."},
     ]
     names = {tool["name"] for tool in requests[0]["tools"]}
-    assert {name for name in names if name.startswith("computer__")} == {"computer__run_command"}
+    assert "computer__run_command" not in names
+    assert {"tool_search", "memory__search_memory", "memory__remember_memory"} <= names
     assert "docs__lookup" in names
     assert "docs__lookup" in requests[0]["instructions"]
     assert all(request["store"] is False for request in requests)
@@ -279,7 +280,8 @@ async def test_ollama_tool_roundtrip_uses_real_mcp_and_returns_final_only(tmp_pa
     assert answer == "Your notebook is blue."
     assert len(requests) == 2
     names = {tool["function"]["name"] for tool in requests[0]["tools"]}
-    assert {name for name in names if name.startswith("computer__")} == {"computer__run_command"}
+    assert "computer__run_command" not in names
+    assert {"tool_search", "memory__search_memory", "memory__remember_memory"} <= names
     assert "docs__lookup" in names
     assert "docs__lookup" in requests[0]["messages"][0]["content"]
     assert all(request["think"] is False for request in requests)

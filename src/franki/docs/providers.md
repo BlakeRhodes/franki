@@ -2,7 +2,7 @@
 
 Open **Franki configuration → Model & character**. Choose one provider. Whisper handles English transcription on the host and Piper turns the answer into speech. The selected model handles topic selection and answers.
 
-Use the sidebar or the menu at the top on smaller screens to switch to **Provider privacy**. You can move between sections without losing edits. **Save settings** applies model, character, privacy and task limits together.
+Use the sidebar or the menu at the top on smaller screens to switch to **Provider privacy**. You can move between sections without losing edits. **Save settings** applies model, character and privacy together.
 
 ## OpenAI
 
@@ -10,7 +10,7 @@ Use the sidebar or the menu at the top on smaller screens to switch to **Provide
 2. Select **OpenAI** and a model your API project can access. The dropdown is a list built into Franki. Its default is `gpt-6.3-astra`. Selecting a name does not confirm account access.
 3. Enter the key in **OpenAI API key**. On later saves, leaving this blank preserves it. To clear it, select **Remove saved API key** and save.
 
-Franki uses the Responses API. Topic selection and answering can make separate requests, with additional requests for tool results, verification and background work. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
+Franki uses the Responses API. Topic selection and answering can make separate requests, with additional requests for tool results, research and verification. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
 
 ## Ollama
 
@@ -27,23 +27,9 @@ Franki checks the [loaded model’s context length](https://docs.ollama.com/api/
 
 For local inference use a locally installed model on the host. A remote server or [cloud model](https://docs.ollama.com/quickstart) can send data off this computer. Use a trusted HTTPS endpoint for a remote service. Enter the final base URL without credentials, query parameters or `/api/chat`. Franki does not follow redirects.
 
-## Task resource limits
+## Long requests
 
-Open **Franki configuration → Task resource limits**. The defaults apply to new and existing installations.
-
-| Resource | Foreground | Background initial | Background maximum | Increase |
-| --- | ---: | ---: | ---: | ---: |
-| Model requests | 8 | 32 | 128 | 16 |
-| Tool attempts | 12 | 48 | 256 | 32 |
-| Active seconds | 180 | 3,600 | 3,600 | None |
-
-Use positive whole numbers. Each initial background allowance must fit its maximum. Larger allowances may increase provider charges. These limits do not set a spending cap.
-
-- **Usage threshold** defaults to 75%. A productive task can move to the background after six model requests or nine tool attempts. Clear the first checkbox to disable this trigger. **Move after** still applies to unfinished requests, by default after 15 seconds from the end of recording.
-- **Extend at** defaults to 80%. Franki can increase just the allowance in use, up to its maximum. For example, at 26 of 32 model requests, recent progress can raise the allowance to 48. Each further increase requires new evidence. Clear the extension checkbox to keep the initial allowances.
-- Routing, verification and final answers use the model allowance. Planning, malformed requests, duplicates and denials use the tool allowance. Approving a proposed change does not charge the change twice. Waiting for a spoken decision stops the active clock.
-
-See [background tasks and resumption](tools.md) and [debugging a paused task](troubleshooting.md).
+Both providers can continue researching, writing and reviewing a report in one conversation. Franki sets no overall deadline or allowance for model requests and tool calls. Provider context windows, individual tool timeouts and storage limits still apply. For a billed provider, check your account settings before extended use. A new recording interrupts the foreground request. For managed reports use **Stop** above the tabs. Changing model or research settings can interrupt queued and running reports.
 
 ## Decide what the provider may receive
 
@@ -57,15 +43,17 @@ See [background tasks and resumption](tools.md) and [debugging a paused task](tr
 
 The separate [Web research](web.md) controls start **off**. Both web switches must be on before the model can request and receive web content.
 
-Franki can send text from the [bundled guides](tools.md) to the model even when all three options are off. She interprets spoken approvals and task controls locally. Those exchanges can still be archived and later shared as eligible conversation history.
+File sharing lets Franki send document titles and selected text from **Files** to the reply provider across conversations. With web research and web sharing on, Franki can send retrieved passages from downloaded papers during that request. Searching papers retained by earlier reports additionally requires file sharing. File sharing controls reading existing reports. The model can still write a new answer with sharing off.
 
-If either file or command sharing is off, a shell call ends the task with a local response. Franki cannot pass its output back to the model for further steps or verification. Resuming a paused [background task](tools.md) requires memory sharing, access to the original exchange and the same file, command and web sharing settings.
+Franki can send text from the [bundled guides](tools.md) to the model even when all three options are off. She interprets spoken approvals locally. Those exchanges can still be archived and later shared as eligible conversation history.
+
+If either file or command sharing is off, a shell call ends the request with a local response. Franki cannot pass its output back to the model for further steps or verification.
 
 The choices apply to future requests. Franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. The signed-in [Memory tab](memory.md) searches the full archive locally, even when sharing is off.
 
 ## Save and test
 
-Edit **Franki’s character prompt** for tone and length. Keep secrets out of the prompt. Select **Save settings** and record a new question. Saving pauses background tasks and clears pending approvals. Queued replies keep their earlier model settings and can fail if sharing permissions changed.
+Edit **Franki’s character prompt** for tone and length. Keep secrets out of the prompt. Select **Save settings** and record a new question. Saving interrupts the active request and clears pending approvals. Queued replies keep their earlier model settings and can fail if sharing permissions changed.
 
 Ask “What is two plus two?” In **Debug log → Latest request**, look for `franki.response` followed by `franki.speech`. Listen in the tab that started the recording or watch the Echo turn cyan as it speaks, then green. Use a fresh question to test playback, tools and memory. [Retry latest](troubleshooting.md) skips tools and history and gives a written result only for browser recordings.
 

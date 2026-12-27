@@ -1,46 +1,30 @@
 import json
 from unittest.mock import AsyncMock
 
-from test_jobs import command, echo, reply, tool
+from test_turns import command, echo, reply
 
 from franki.agent import Agent, Call, Step
 from franki.mcp_tools import MCPRegistry
 
 
-def plan(*states):
-    return tool(
-        "write_todos",
-        {
-            "todos": [
-                {"content": f"private step {n}", "status": state} for n, state in enumerate(states)
-            ]
-        },
-    )
-
-
-async def test_progress_uses_langchain_todos_and_logs_only_counts(tmp_path, monkeypatch):
+async def test_readback_verifies_generated_content(tmp_path, monkeypatch):
     script = """python3 -c 'from pathlib import Path; Path("hotdogs").write_text("🌭"*500)'"""
     steps = [
-        plan("in_progress", "pending", "pending"),
         command(script, write_paths=["hotdogs"]),
         command("python3 -c 'print(len(open(\"hotdogs\").read()))'"),
-        plan("completed", "completed", "completed"),
         reply("The file contains five hundred hot dogs."),
     ]
     async with echo(tmp_path, monkeypatch, steps) as h:
         turn = await h.say("Create and count five hundred hot dogs in a file.")
         assert h.result(turn)["text"] == "The file contains five hundred hot dogs."
-        messages = h.provider.await_args_list[3].args[0]
+        messages = h.provider.await_args_list[2].args[0]
         assert json.loads(messages[-1]["output"])["result"]["stdout"] == "500\n"
         assert (tmp_path / "hotdogs").read_text() == "🌭" * 500
-        assert turn.job.checkpoint.steps == ["completed"] * 3
-        assert "private step" not in str(turn.data) + str(turn.job.checkpoint)
-        assert "3 of 3 steps complete" in str(turn.data)
         assert "Readback returned" in str(turn.data)
         assert not h.voice.action
 
 
-async def test_verification_requires_the_correct_target_and_whole_plan(tmp_path, monkeypatch):
+async def test_verification_requires_the_correct_target(tmp_path, monkeypatch):
     steps = [
         command("printf one > a && printf two > b"),
         command("cat a"),
@@ -71,7 +55,7 @@ async def test_provider_can_recover_with_a_read_instead_of_repeating_the_write(
         assert len(h.result(turn)["tools_used"]) == 2
 
 
-async def test_ollama_batch_and_invalid_plan_recover_with_a_complete_exchange(
+async def test_ollama_batch_and_unknown_tool_recover_with_a_complete_exchange(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("HOME", str(tmp_path))

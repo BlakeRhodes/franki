@@ -12,10 +12,10 @@ from test_receiver import connect, event
 
 from franki import assets, retention
 from franki.destinations import mcp_client
-from franki.mcp_tools import MCPRegistry, Toolbox, ToolLimit, discover
+from franki.mcp_tools import MCPRegistry, Toolbox, discover
 from franki.policy import ToolPolicy
 from franki.receiver import RATE, Receiver
-from franki.responses import ResponseClient, ResponseError, ResponseWorker
+from franki.responses import ResponseClient, ResponseWorker
 from franki.settings import ResponseSettings, Settings
 from franki.speech import EchoSpeaker, SpeechWorker
 from franki.timing import TurnTiming, current
@@ -99,7 +99,7 @@ async def test_audit_excludes_arguments_results_and_model_invented_names(tmp_pat
         assert not output["ok"] and not (tmp_path / "test").exists()
 
 
-async def test_limits_for_discovery_result_and_turn(tmp_path):
+async def test_limits_for_discovery_and_result_only(tmp_path):
     session = AsyncMock()
     tool = Tool(name="read_memory", inputSchema={"type": "object"})
     session.list_tools.return_value = ListToolsResult(tools=[tool] * 129)
@@ -111,12 +111,10 @@ async def test_limits_for_discovery_result_and_turn(tmp_path):
     )
     box = Toolbox(ToolPolicy())
     await box.add("memory", session)
-    for _ in range(12):
+    for _ in range(15):
         output = await box.call("memory__read_memory", {})
         assert not json.loads(output)["ok"] and len(output) < 256
-    with pytest.raises(ToolLimit):
-        await box.call("memory__read_memory", {})
-    assert session.call_tool.await_count == 12
+    assert session.call_tool.await_count == 15
 
 
 async def test_mcp_transport_rejects_oversized_body():
@@ -135,8 +133,8 @@ async def test_mcp_transport_rejects_oversized_body():
 
 
 @pytest.mark.parametrize("provider", ["openai", "ollama"])
-async def test_eight_provider_requests_include_router(tmp_path, monkeypatch, provider):
-    from test_memory_responses import mock_openai, response_output
+async def test_providers_keep_tools_after_repeated_failures(tmp_path, monkeypatch, provider):
+    from test_memory_responses import final_message, mock_openai, response_output
 
     from franki import responses
 
@@ -144,6 +142,8 @@ async def test_eight_provider_requests_include_router(tmp_path, monkeypatch, pro
 
     def handle(req):
         calls.append(1)
+        if len(calls) == 16:
+            return httpx.Response(200, json=response_output([final_message("Unavailable.")]))
         return httpx.Response(
             200,
             json=response_output(
@@ -179,6 +179,8 @@ async def test_eight_provider_requests_include_router(tmp_path, monkeypatch, pro
         status = 200
 
         async def json(self):
+            if len(calls) == 16:
+                return {"done": True, "message": {"role": "assistant", "content": "Unavailable."}}
             return {
                 "done": True,
                 "message": {
@@ -189,16 +191,16 @@ async def test_eight_provider_requests_include_router(tmp_path, monkeypatch, pro
 
     monkeypatch.setattr(responses, "ClientSession", Client)
     timing = TurnTiming(tmp_path / "input.wav", "test")
-    timing.resources(ResponseSettings()).models = 1
+    timing.usage.models = 1
     token = current.set(timing)
     try:
-        with pytest.raises(ResponseError, match="summarize"):
-            await ResponseClient().generate(
-                "test",
-                ResponseSettings(api_key="dummy", provider=provider),
-                toolbox=Toolbox(ToolPolicy()),
-            )
-        assert len(calls) == 7
+        answer = await ResponseClient().generate(
+            "test",
+            ResponseSettings(api_key="dummy", provider=provider),
+            toolbox=Toolbox(ToolPolicy()),
+        )
+        assert answer == "Unavailable."
+        assert timing.usage.models == 17 and timing.usage.tools == 15
     finally:
         current.reset(token)
 

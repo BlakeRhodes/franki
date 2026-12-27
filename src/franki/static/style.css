@@ -264,3 +264,46 @@ details[open] .memory-excerpt{display:none}
   .talk-controls button { padding-inline: 8px }
   #talk-button { min-width: 80px }
 }
+
+/* Saved Markdown answers */
+main:has(#console:not([hidden]) #panel-files:not([hidden])) { max-width: 1120px }
+.files-header { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.files-header :is(h2,h3) { margin: 0; overflow-wrap: anywhere }
+#panel-files button { margin: 0; font: 500 14px/1.45 system-ui, sans-serif; padding: 8px 12px }
+.files-header button { flex: none }
+#files-status { margin: 12px 0 }
+.files-layout { display: grid; grid-template-columns: minmax(230px, 28%) minmax(0, 1fr); gap: 18px }
+#files-list { overflow-y: auto; max-height: 68vh }
+#files-list button { display: block; width: 100%; text-align: left; padding: 12px; background: transparent; border-color: transparent; overflow-wrap: anywhere }
+#files-list button:hover { background: #202931 }
+#files-list button[aria-pressed=true] { color: #abe5c7; background: #18362c; border-color: #356a54 }
+#files-list small { display: block; margin-top: 4px; color: #acbac2; font-size: 12px }
+#file-reader { background: #192127; border: 1px solid #35424b; border-radius: 8px }
+#file-reader .files-header { padding: 12px 18px; border-bottom: 1px solid #35424b }
+#file-reader h3 { font-size: 20px; line-height: 1.3 }
+#file-content .task-item { list-style: none }
+#file-content .task-item input { width: auto; margin: 0 9px 0 -22px }
+#file-content { overflow: auto; max-height: 61vh; overflow-wrap: anywhere; padding: 18px 24px }
+#file-content > :first-child { margin-top: 0 }
+#file-content h1 { font-size: 26px }
+#file-content p { color: #d5dfe6 }
+#file-content pre { overflow-x: auto; padding: 14px; background: #10161b; border-radius: 5px }
+#file-content table { display: block; overflow-x: auto; border-collapse: collapse }
+#file-content :is(th,td) { border: 1px solid #475760; padding: 6px 12px; text-align: left; min-width: 8em }
+#file-content blockquote { border-left: 3px solid #729886; padding-left: 16px; margin-inline: 0 }
+@media(max-width: 700px) {
+  .files-layout { grid-template-columns: minmax(0, 1fr); gap: 12px }
+  #files-list { max-height: 24vh }
+  #file-content { max-height: none; padding: 14px }
+  #file-reader .files-header { flex-wrap: wrap; padding: 12px }
+}
+
+#research-status { max-height: 8rem; overflow: auto; margin-top: .5rem }
+#research-status > div {
+  display: flex; align-items: center; gap: .75rem;
+  padding: .4rem .65rem; border-left: 3px solid #86cfac;
+  background: #1b2826; color: #c8ebdc; font-size: .85rem;
+}
+#research-status span { flex: 1; overflow-wrap: anywhere }
+#research-status small { color: #a2b7ae; font-family: monospace }
+#research-status button { padding: .2rem .6rem; margin: 0; font-size: inherit }

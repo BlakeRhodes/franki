@@ -220,9 +220,9 @@ class VoiceConfirmations:
             if self.deadline is not None and self.clock() >= self.deadline:
                 reason = "expired"
             self.audit(self.action, reason, "blocked")
-            job = getattr(self.original, "job", None)
-            if job and job.number and job.state == "waiting for approval":
-                job.stop("cancelled")
+            turn = getattr(self.original, "turn", None)
+            if turn and turn.runner.done():
+                turn.release()
         if self.timer:
             self.timer.cancel()
         self.timer = None
@@ -421,10 +421,7 @@ class VoiceConfirmations:
                 if (
                     approved is not None
                     and output.get("ok")
-                    and (
-                        self.fresh(timing, text)
-                        or (timing.background and timing.job and timing.job.valid())
-                    )
+                    and self.fresh(timing, text)
                     and not box.policy.local_only(action.server, action.tool)
                 ):
                     approved.update(output)
@@ -438,7 +435,7 @@ class VoiceConfirmations:
                 session = self.session
                 self.reset()
                 if approved:
-                    # Only the original task continues. Re-arm the channel for a *new* proposal.
+                    # Only the original request continues. Re-arm the channel for a *new* proposal.
                     self.session, self.live, self.text = session, timing, text
                     self.config = self.settings.data
 

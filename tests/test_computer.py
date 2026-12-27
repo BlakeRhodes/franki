@@ -91,7 +91,7 @@ async def test_unavailable_computer_does_not_disable_memory(tmp_path, monkeypatc
     monkeypatch.setattr(mcp_tools, "create_computer_server", unavailable)
     async with MCPRegistry(tmp_path / "memory.sqlite3").open() as tools:
         assert tools.errors == ["MCP server computer is unavailable."]
-        assert len(tools.tools) == 4
+        assert "files__start_draft" in {tool["name"] for tool in tools.tools}
         assert json.loads(await tools.call("docs__lookup", {"guide": "index.md"}))["ok"]
         assert json.loads(await tools.call("memory__search_memory", {"query": ""}))["ok"]
 

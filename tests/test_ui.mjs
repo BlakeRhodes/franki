@@ -359,7 +359,7 @@ test('configuration navigation keeps both menus in sync and reveals invalid mode
     add(option) { this.options.push(option); },
     closest() { return {getBoundingClientRect: () => ({top:0})}; }
   };
-  const ids = ['config-model', 'config-privacy', 'working-sounds', 'config-limits'];
+  const ids = ['config-model', 'config-privacy', 'working-sounds'];
   const buttons = ids.map(id => ({
     textContent:id,
     'aria-controls':id,
@@ -386,9 +386,6 @@ test('configuration navigation keeps both menus in sync and reveals invalid mode
   assert.equal(form.hidden, false);
   assert.equal(buttons[1]['aria-current'], 'true');
   assert.equal(panels['config-model'].hidden, true);
-  panels['config-limits'].invalid();
-  assert.equal(menu.value, 'config-limits');
-  assert.equal(form.hidden, false);
   panels['config-model'].invalid();
   assert.equal(menu.value, 'config-model');
   assert.equal(buttons[1]['aria-current'], undefined);
@@ -463,16 +460,147 @@ test('browser acknowledges only finished playback and drops cancelled audio', ()
 
 test('resource totals survive omitted events and appear in the agent filter', () => {
   const resources = {
-    model_requests:60, model_allowance:80, max_models:128,
-    tool_attempts:59, tool_allowance:80, max_tools:256, input_tokens:600, output_tokens:40,
-    active_seconds:30, promotion:'resource use', extensions:{model:3,tool:1},
-    stalls:1, recoveries:2, reason:'completed',
-    cumulative:{model_requests:90,tool_attempts:72,total_tokens:800}
+    model_requests:60, tool_attempts:59, input_tokens:600, output_tokens:40,
+    active_seconds:30, reason:'completed'
   };
   const rows = context.logEntries([{recording:'atom-12345678.wav',
     timing:{started_at:'2026-01-01T00:00:00Z',truncated:true,metadata:{resources}}}], []);
   const [summary] = context.filterEntries(rows, 'agent', 'INFO', 'Model requests');
-  assert.match(summary.line, /60\/80 .*128.*59\/80 .*256.*600 input and 40 output/);
-  assert.match(summary.line, /resource use.*3 model, 1 tool.*1 stalls.*2 recovery attempts.*completed/);
-  assert.match(summary.line, /including earlier runs 90 requests, 72 tools, 800 tokens/);
+  assert.match(summary.line, /Model requests 60 .*tool attempts 59 .*600 input and 40 output.*30s active.*completed/);
+  assert.doesNotMatch(summary.line, /max|extensions|allowance/);
+});
+
+test('Files shows the newest selection and ignores stale previews after leaving', async () => {
+  const nodes = new Map();
+  const node = () => ({
+    children: [], append(child) { this.children.push(child); },
+    replaceChildren() { this.children = []; this.innerHTML = ''; },
+    get firstElementChild() { return this.children[0]; },
+    setAttribute(key, value) { this[key] = value; },
+    click() { return this.onclick(); },
+    querySelector() { return null; },
+    querySelectorAll() { return []; }
+  });
+  const field = id => {
+    if (!nodes.has(id)) nodes.set(id, node());
+    return nodes.get(id);
+  };
+  const pending = [];
+  const files = ['New', 'Old'].map(title => ({title, filename:title + '.md', size:42, created:1}));
+  const view = vm.createContext({
+    field, document:{createElement:node},
+    policyRequest:async (path, body) => {
+      if (path === '/files/list') return {files};
+      assert.equal(path, '/files/read');
+      return new Promise(resolve => pending.push({filename:body.filename, resolve}));
+    }
+  });
+  vm.runInContext(source.slice(source.indexOf('let filesVersion'), source.indexOf('let memoryVersion')), view);
+  await view.loadFiles();
+  assert.equal(pending[0].filename, 'New.md');
+  const second = field('files-list').children[1].click();
+  assert.equal(pending[1].filename, 'Old.md');
+  pending[1].resolve({html:'<p>Older answer</p>'});
+  await second;
+  assert.equal(field('file-content').innerHTML, '<p>Older answer</p>');
+  assert.equal(field('file-title').textContent, 'Old');
+  view.clearFiles();
+  pending[0].resolve({html:'<p>New answer</p>'});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(field('file-reader').hidden, true);
+  assert.equal(field('file-content').innerHTML, '');
+  assert.equal(field('file-download').onclick, null);
+  files.length = 0;
+  await view.loadFiles();
+  assert.match(field('files-status').textContent, /No files yet/);
+});
+
+for (const method of ['deepagents', 'hybrid']) {
+  test(`${method} report method loads and saves independently of source mode`, async () => {
+    const html = readFileSync(new URL('../src/franki/static/index.html', import.meta.url), 'utf8');
+    const selector = html.match(/<select id="web-report_method"[^>]*>([\s\S]*?)<\/select>/)[1];
+    assert.match(selector, /value="managed"/);
+    assert.ok(selector.includes(`value="${method}"`));
+    const controls = {};
+    const field = id => controls[id] ??= {addEventListener() {}, children: [], replaceChildren() {}};
+    const settings = {enabled:true, share:true, mode:'direct', report_method:'managed',
+      provider:'', limit:5, search_timeout:5, read_timeout:10, browser_timeout:15, resources:[]};
+    for (const [key, value] of Object.entries(settings)) {
+      field('web-'+key).type = {boolean:'checkbox',number:'number'}[typeof value] || 'select-one';
+      if (typeof value === 'number') field('web-'+key).valueAsNumber = value;
+    }
+    let saved;
+    const ui = vm.createContext({field, Option:class {}, policyRequest:async (path,body) => {
+      assert.equal(path, '/web-settings');
+      saved = body;
+      return body;
+    }});
+    vm.runInContext(source.slice(source.indexOf('const webResources =')), ui);
+    ui.showWebSettings(settings);
+    assert.equal(field('web-report_method').value,'managed');
+    field('web-report_method').value = method;
+    await field('web-settings').onsubmit({preventDefault() {}});
+    assert.equal(saved.report_method,method);
+    assert.equal(saved.mode,'direct');
+    assert.equal(field('web-report_method').value,method);
+  });
+}
+
+test('research status targets the selected job and opens its verified report', async () => {
+  const node = () => ({
+    dataset:{}, children:[],
+    append(child) { this.children.push(child); },
+    setAttribute(name, value) { this[name] = value; },
+    replaceChildren() { this.children = []; }
+  });
+  const banner = node();
+  const actions = [];
+  const view = vm.createContext({
+    document: {createElement:node}, field:id => id === 'research-status' ? banner : id,
+    policyRequest:async path => actions.push(path), refresh:async () => {},
+    selectTab:(tab, filename) => actions.push([tab, filename])
+  });
+  vm.runInContext(source.slice(source.indexOf('function showResearch'), source.indexOf('async function refresh')), view);
+  view.showResearch([{id:'a',status:'running',stage:'fact_check',title:'Robots'}]);
+  assert.equal(banner.hidden, false);
+  assert.match(banner.children[0].children[0].textContent, /Robots.*Fact-checking/);
+  await banner.children[0].children[2].onclick();
+  view.showResearch([{id:'b',status:'completed',filename:'report.md'}]);
+  banner.children[0].children[2].onclick();
+  assert.deepEqual(actions, ['/research/a/cancel', ['tab-files','report.md']]);
+  view.showResearch([]);
+  assert.equal(banner.hidden, true);
+});
+
+test('feature flags require all migrations for full exposure and reset together', async () => {
+  const {page,field,requests} = memoryPage();
+  vm.runInContext(source.slice(source.indexOf('async function manageFlags'), source.indexOf('async function loadWebSettings')),page);
+  const pending = page.manageFlags({});
+  assert.equal(requests[0].url,'/feature-flags');
+  requests.shift().resolve({});
+  await pending;
+  const fields = field('flag-list').children.map(row=>row.children[0]);
+  assert.equal(fields.length,7);
+  const primary = fields.at(-1);
+  assert.equal(primary.disabled,true);
+  for (const input of fields.slice(0,-1)) {
+    input.checked = true;
+    input.onchange();
+  }
+  assert.equal(primary.disabled,false);
+  primary.checked = true;
+  fields[0].checked = false;
+  fields[0].onchange();
+  assert.equal(primary.checked,false);
+  const save = field('feature-flags').onsubmit({preventDefault(){}});
+  const edit = requests.shift();
+  assert.equal(edit.body.web_specialist,true);
+  assert.equal(edit.body.supervisor_tool_selection,false);
+  edit.resolve(edit.body);
+  await save;
+  const reset = field('disable-flags').onclick();
+  const disabled = requests.shift();
+  assert.ok(Object.values(disabled.body).every(v=>v===false));
+  disabled.resolve(disabled.body);
+  await reset;
 });

@@ -95,7 +95,7 @@ The microphone starts after a button press and the receiver’s ready signal. Th
 
 ## Interrupting a working sound
 
-You can interrupt a wordless grumble with the front button. The same press starts a new recording, which can interrupt the current [foreground request](tools.md). Wait for spoken answers, background announcements and confirmation prompts to finish before pressing the button. Devices without `working_sounds` support skip grumbles.
+You can interrupt a wordless grumble with the front button. The same press starts a new recording, which can interrupt the current [foreground request](tools.md). Wait for spoken answers and confirmation prompts to finish before pressing the button. Devices without `working_sounds` support skip grumbles.
 
 Check the feature under **Franki configuration → Working sounds**. Choose **Preview on Echo**, tap the button during the sound and wait for red. Ask a short question and pause. Look for one new recording and its transcript in the debug log.
 

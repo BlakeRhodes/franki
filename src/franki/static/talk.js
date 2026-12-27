@@ -193,6 +193,7 @@ function setupTalk(field, policyRequest) {
       active.source.connect(active.node).connect(context.destination);
       if (active.tap) send({type:'tap'});
     } else if (event.type === 'finish') end(false);
+    else if (event.type === 'research') return refresh();
     else if (event.type === 'draft') return;
     else if (event.type === 'captured') captured(event.recording);
     else if (event.type === 'transcript' || event.type === 'reply') result(event);

@@ -3,13 +3,12 @@
 import json
 import re
 import secrets
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from franki import working
 from franki.destinations import validate_url
 from franki.policy import BUILTIN_SERVERS, external_decision
-from franki.resources import TaskLimits
 from franki.retention import DEFAULTS, validate
 from franki.security import Audit
 from franki.storage import write_private
@@ -47,7 +46,6 @@ class ResponseSettings:
     share_commands: bool = True
     share_memory: bool = True
     share_web: bool = False
-    task_limits: TaskLimits = field(default_factory=TaskLimits)
 
     @property
     def sharing_mask(self):
@@ -68,11 +66,49 @@ class ResponseSettings:
             "share_files": self.share_files,
             "share_commands": self.share_commands,
             "share_memory": self.share_memory,
-            "task_limits": asdict(self.task_limits),
         }
 
 
+@dataclass(frozen=True)
+class FeatureFlags:
+    obsidian_specialist: bool = False
+    computer_specialist: bool = False
+    web_specialist: bool = False
+    research_delegation: bool = False
+    document_workflow: bool = False
+    memory_consolidation: bool = False
+    supervisor_tool_selection: bool = False
+
+    def public(self):
+        return asdict(self)
+
+    def __post_init__(self):
+        values = self.public()
+        if not all(type(v) is bool for v in values.values()):
+            raise ValueError("Feature flags must be boolean.")
+        if self.supervisor_tool_selection and not all(values.values()):
+            raise ValueError(
+                "Enable all specialists and workflows before showing all capabilities."
+            )
+
+
 class Settings:
+    @property
+    def feature_flags(self):
+        return FeatureFlags(**self.data.get("feature_flags", {}))
+
+    def save_feature_flags(self, values):
+        if not isinstance(values, dict) or values.keys() != FeatureFlags().public().keys():
+            raise ValueError("Supply the complete set of feature flags.")
+        flags = FeatureFlags(**values).public()
+        # Voice confirmations use the identity of data as a security epoch.
+        # Changing the routing of future turns grants no new permissions.
+        write_private(
+            self.path, json.dumps({**self.data, "feature_flags": flags}, ensure_ascii=False)
+        )
+        self.data["feature_flags"] = flags
+        self.audit.record("admin", "feature_flags", status="saved")
+
     def __init__(self, directory: Path):
         self.directory = directory
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -109,11 +145,11 @@ class Settings:
     @property
     def response(self) -> ResponseSettings:
         web = self.data.get("web", {})
-        saved = self.data.get("response", {})
+        saved = self.data.get("response", {}).copy()
+        saved.pop("task_limits", None)  # Older installations stored limits here.
         return ResponseSettings(
             **{
                 **saved,
-                "task_limits": TaskLimits().updated(saved.get("task_limits", {})),
                 "share_web": web.get("enabled") is True and web.get("share") is True,
             }
         )
@@ -272,7 +308,6 @@ class Settings:
             raise ValueError("Invalid provider privacy settings.")
         config = ResponseSettings(
             **sharing,
-            task_limits=current.task_limits.updated(body.get("task_limits", {})),
             provider=provider,
             model=model.strip(),
             character_prompt=character,

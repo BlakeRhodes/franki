@@ -169,22 +169,11 @@ class EchoSpeaker:
             self.feedback.stop_for_reply(path)
         await self.send_pcm(path, token, rate, pcm)
 
-    async def send_pcm(self, path, token, rate, pcm, *, working=False, announcement=False):
+    async def send_pcm(self, path, token, rate, pcm, *, working=False):
         delivery_started = perf_counter()
 
-        def check():
-            if not announcement:
-                self.check(path, token)
-            elif (
-                self.connection is None
-                or self.capturing
-                or token is not self.token
-                or not self.supported
-            ):
-                raise SpeechError("superseded", "A newer recording took priority.")
-
         async with self.lock:
-            check()
+            self.check(path, token)
             self.working = working
             connection = self.connection
             self.speech_id = uuid4().hex
@@ -203,19 +192,14 @@ class EchoSpeaker:
                     "speaker_ready",
                 )
                 for offset in range(0, len(pcm), 1024):
-                    check()
+                    self.check(path, token)
                     chunk = pcm[offset : offset + 1024]
                     await self.exchange(
                         lambda chunk=chunk: connection.send_bytes(chunk),
                         "speaker_ack",
                         offset + len(chunk),
                     )
-                    if (
-                        offset == 0
-                        and not working
-                        and not announcement
-                        and (timing := current.get())
-                    ):
+                    if offset == 0 and not working and (timing := current.get()):
                         timing.duration("audio_start", perf_counter() - delivery_started)
                         timing.mark("first_audio_ack")
                         timing.save("speaking")
@@ -279,6 +263,18 @@ class SpeechWorker:
             pass
         return {"recording": path.name, "status": "idle"}
 
+    async def announce(self, speaker, text):
+        """Use the normal playback protocol without overwriting any turn's reply."""
+        token = speaker.token
+        path = Path(speaker.latest_recording)
+        with tempfile.TemporaryDirectory(dir=self.output) as directory:
+            audio = Path(directory) / "notice.wav"
+            await asyncio.get_running_loop().run_in_executor(
+                self.executor, self.synthesizer.synthesize, text, audio
+            )
+            speaker.check(path, token)
+            await speaker.play(path, token, audio)
+
     def enqueue(self, path: Path, text: str):
         timing = current.get() or TurnTiming(path, "speech_enqueued")
         if self.queue.full():
@@ -304,26 +300,6 @@ class SpeechWorker:
             write_private(self.sidecar(path), json.dumps({"status": "offline"}))
             return False
         self.queue.put_nowait((path, text, speaker.token, timing, perf_counter()))
-
-    async def announce(self, text, ready, speaker):
-        # Notifications have no recording, transcript, voice approval or latency side effects.
-        token = speaker.token
-        try:
-            with tempfile.TemporaryDirectory(dir=self.output) as tmp:
-                path = Path(tmp) / "notice.wav"
-                await asyncio.get_running_loop().run_in_executor(
-                    self.executor, self.synthesizer.synthesize, text, path
-                )
-                with wave.open(str(path), "rb") as audio:
-                    rate = audio.getframerate()
-                    pcm = audio.readframes(audio.getnframes())
-            if not ready():
-                raise SpeechError("superseded", "Foreground speech took priority.")
-            await speaker.send_pcm(None, token, rate, pcm, announcement=True)
-        except SpeechError:
-            raise
-        except Exception as error:
-            raise SpeechError("error", "Could not deliver the announcement.") from error
 
     async def start(self):
         # Never replay old spoken replies merely because Franki restarted.

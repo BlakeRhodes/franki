@@ -10,7 +10,7 @@ The newest lines are at the bottom. **Live** checks about once a second while th
 - **Older** and **Newer** page through 20 recordings at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
 - Choose **Tools and sources** to see available tools, numbered calls, source lookups and outcomes. Match a start and completion by recording ID and call number. A denied call never ran. A confirmation request waits for a separate voice reply. Retries and startup recovery have no tools.
 - Choose **Web research** for the web mode, [source names, fallback and result counts](web.md). Listing available sources makes no lookup. A model round with zero tool calls can follow an earlier round that used tools. Check the whole request.
-- Choose **Agent and working sounds** for task starts, plan counts, checks, pauses and background announcements. **DEBUG+** includes working sound clips. If Franki is silent, open **Franki configuration → Working sounds** and try **Preview in browser** or **Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
+- Choose **Agent and working sounds** for request starts, checks and interruptions. **DEBUG+** includes working sound clips. If Franki is silent, open **Franki configuration → Working sounds** and try **Preview in browser** or **Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
 - Choose **Confirmations** to follow requests, playback, unclear replies, approvals, cancellations, expiries and outcomes. The highlighted `franki.confirm` line shows details while a decision is pending. When the action ends, the history keeps its status without the private arguments.
 - Choose **Context** to inspect the history selected for a conversation. The `franki.context` line shows recent exchanges, older topic history, tool summaries, archive matches and estimated history tokens. At **DEBUG+** the latest 12 included recording IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
 - Times use the browser’s time zone. Older recordings may lack precise timings. A **Reply summary** at the response time means the call time is unknown. A retry replaces the previous attempt’s timing. Franki keeps up to 512 events per attempt and flags any truncation.
@@ -62,15 +62,15 @@ Open **Debug log → Confirmations**. Clear the text filter, choose **INFO+** an
 - If Franki asks again, listen to the prompt and reply within the original 60 seconds. Tap again after speaking to send sooner. The time includes transcription and validation.
 - An expired request, a changed target or an interrupted connection requires a fresh request. Check the outcome before repeating an action. See [spoken approval](security.md).
 
-## Where did my task go?
+## Why did a report stop?
 
-A new recording can interrupt a foreground request, even during a grumble. Check **Debug log → Agent and working sounds** for **Working in the background** and a task number. Ask “List my tasks” after reconnecting. If the task is paused, follow the [resume instructions](tools.md). Check any file changes before starting over.
+Check the latest recording in **Debug log → Agent and working sounds**. A new recording or disconnect can interrupt foreground requests. Managed research continues on the host. After signing in, check its tracking ID above the tabs and open **Files** for the finished report. Ask a new question to continue from a saved document.
 
 ## What does Retry latest do?
 
 **Retry latest** targets the host’s newest recording, even if you selected a different request in the log. Return to **Live**, check **Latest request** and verify the transcript before retrying. The recording needs a completed transcript, a configured model, no pending reply for that recording and no pending confirmation.
 
-A retry can incur provider charges and replace the saved reply and timings. It skips tools and earlier conversation context. It cannot resume a task or approve an action.
+A retry can incur provider charges and replace the saved reply and timings. It skips tools and earlier conversation context. It cannot approve an action or save a report.
 
 For a browser recording, the new reply appears in the log. Speech shows `offline` because the retry has no authenticated destination. It will not play in the browser or on the Echo. Make a fresh recording to test playback.
 
@@ -94,8 +94,6 @@ The latest attempt’s `.timing.json` stores elapsed seconds, stage counts, mile
 
 - Per rolling minute the configured Echo can make 12 connection attempts and five failed authentications. It shares 12 recording starts with the browser. Reconnecting does not reset these limits.
 - Transcription, response and speech each queue up to eight jobs. Check the storage and queue line below the console.
-- Check [Task resource limits](providers.md). The default foreground budget is eight model requests, twelve tool attempts and 180 active seconds. Background work starts with 32 requests and 48 attempts and can grow to 128 requests and 256 attempts within an hour. Each command also has its own timeout.
-- In **Debug log → Agent and working sounds**, find **Model requests**. Each fraction shows usage against the current allowance. The maximum, reported input and output tokens, active seconds, promotion, extensions, stalls, recovery attempts and stop reason follow. Zero tokens can mean the provider omitted usage. A busy background queue or repeated results can prevent an increase.
-- **Paused** with a task number and resume instructions means Franki saved progress. [Resume by number](tools.md) after checking the summary. **Partial** means Franki could not establish a safe resume. Check for interrupted changes, missing original requests, disabled memory sharing or local storage problems. If the provider cannot summarize or time runs out, Franki uses local observations. Avoid repeating uncertain changes.
+- Individual commands and source requests have timeouts. Under **Debug log → Agent and working sounds**, check model requests, tool attempts, elapsed time and the outcome. Providers can omit usage information.
 - Up to eight external servers are supported. Discovery allows eight pages, 128 tools and 512 KiB of catalog data per server, with 256 tools total. MCP streams are limited to 1 MiB and provider tool results to 128 KiB. Request smaller pages.
 - Admin configuration requests have a 512 KiB limit. Shorten large prompts and retry.

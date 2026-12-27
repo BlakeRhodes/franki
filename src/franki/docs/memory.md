@@ -18,7 +18,7 @@ Ask “Suggest three herbs for a sunny windowsill.” Then ask “Which of those
 
 The history budget is about **300,000 tokens**. Franki adds each exchange once and drops whole pairs starting with the oldest when space runs out. Smaller models may have less room. Longer inputs can increase latency and provider charges.
 
-For smaller context windows Franki can keep a short summary of earlier observed file changes when the full exchanges no longer fit. During a long task she keeps tool calls with their results and can replace older rounds with a progress summary. These summaries use spare context space. The original exchanges stay in the archive.
+For smaller context windows Franki can keep a short summary of earlier observed file changes when the full exchanges no longer fit. During a long request she keeps tool calls with their results and can replace older rounds with a progress summary. These summaries use spare context space. The original exchanges stay in the archive.
 
 Open **Debug log → Context** to see the topic, recent and older exchange counts, completed tool count, memory matches and estimated history tokens. **DEBUG+** shows the latest included recording IDs and matching memory IDs. You can match these against the recording log and the Memory tab. Automatic history and retrieval are disabled when memory sharing is off.
 
@@ -39,9 +39,7 @@ Franki archives transcripts and final answers in `.local/memory.sqlite3` and imp
 
 With file and memory sharing on, each exchange can include completed tool names. When command sharing is also on, successful shell commands can record the working directory and up to eight verified paths in each group of created, modified or removed files. These details travel with eligible conversation history and are removed when you forget the exchange. Franki excludes raw tool arguments and results, shell commands, file contents and provider reasoning from these summaries. The transcript or spoken answer itself may still include private information.
 
-Transcripts recorded without a configured reply provider are searchable as soon as processing finishes. These and older recordings imported without a known topic have no neighboring turns. An approval reply can be a separate exchange from the original request. Task controls can also appear in the archive.
-
-Unfinished [background tasks](tools.md) reference the original exchange in a separate local checkpoint. The checkpoint omits the provider conversation, raw commands, command output and spoken approvals. After a restart, ask Franki to resume a task by number. Forgetting the original exchange prevents recovery. Completion or cancellation removes the task checkpoint.
+Transcripts recorded without a configured reply provider are searchable as soon as processing finishes. These and older recordings imported without a known topic have no neighboring turns. An approval reply can be a separate exchange from the original request.
 
 ## Memory tools
 

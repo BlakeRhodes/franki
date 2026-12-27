@@ -7,6 +7,7 @@ Treat both a signed-in browser and the paired Echo as controllers for your Linux
 - If you use an Echo, keep it and the host on a network you control. [Restrict the firewall and reserve both addresses](network.md) before opening the audio listener.
 - Run Franki as a regular user. The shell inherits that account’s permissions, including access to hidden files, account credentials, desktop services and the network. A dedicated Linux account can limit this access.
 - Under **Franki configuration → Memory & MCP tools**, clear **Enable computer tools** if you only need conversations. It starts enabled.
+- Franki can save [Markdown answers](tools.md) without confirmation even when computer tools are off. Everyone signed in on the host can read and download them.
 - Review [provider sharing](providers.md) and [retention](operations.md). All three sharing options start enabled and retention defaults to indefinite.
 - [Web research](web.md) starts off. Its switches apply to the built-in web tools. The shell and external MCP servers can still contact the network independently.
 - Keep serial output, log exports, recordings, backups and the entire data directory private. Use a private terminal for keys.
@@ -61,11 +62,11 @@ If you are away from the host and the spoken preview is incomplete, cancel. Avoi
 
 Franki keeps one proposal in memory and uses it only once. Before running the action, Franki checks the session, permissions and tool definition and uses the stored arguments. Franki rechecks the working directory, identified file targets and memory entries for changes. She cannot check every file a script might use. For external MCP tools, Franki does not check whether the remote data changed while you were deciding.
 
-Approval applies to one action. With result sharing enabled, Franki returns the successful tool result to the original task so she can finish the request, check the result and report what happened. A later destructive action needs a new spoken decision. If command results must stay local, the request ends with a local response.
+Approval applies to one action. With result sharing enabled, Franki returns the successful tool result to the original conversation so she can finish the request, check the result and report what happened. A later destructive action needs a new spoken decision. If command results must stay local, the request ends with a local response.
 
 Franki interprets your decision locally. The recording, transcript and reply can still be saved. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
 
-A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool, web or retention settings also clears it. Adjusting **Working sounds** leaves it intact. A paused [background task](tools.md) retains no approval. UI retries and startup recovery have no tool session.
+A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool, web or retention settings also clears it. Adjusting **Working sounds** leaves it intact. UI retries and startup recovery have no tool session.
 
 ## Stop access and investigate
 

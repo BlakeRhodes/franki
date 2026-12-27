@@ -22,19 +22,19 @@ from franki.computer_mcp import create_server as create_computer_server
 from franki.confirmation import CannotConfirm, PromptRequired
 from franki.destinations import mcp_client, validate_url
 from franki.docs_mcp import create_server as create_docs_server
+from franki.drafts import DRAFT_TOOLS, Workspace
+from franki.files import create_server as create_files_server
 from franki.memory_mcp import create_server
 from franki.policy import Decision, ToolPolicy
-from franki.resources import TaskBudget
+from franki.research_graph import COLLECT, MANAGED, ResearchGraph, Stage
+from franki.resources import Usage
 from franki.shell import MAX_TIMEOUT
 from franki.timing import current, stage
+from franki.tool_selection import DRAFT, PAPERS, SEARCH, WEB, ToolSelection
 from franki.web_mcp import create_server as create_web_server
 
 MAX_TOOL_BYTES = 128 * 1024
 MAX_CATALOG_BYTES = 512 * 1024
-
-
-class ToolLimit(Exception):
-    pass
 
 
 class LocalReply(Exception):
@@ -54,6 +54,12 @@ class MCPTool(BaseTool):
     """A turn-local LangChain tool. Franki remains the only authority for dispatch."""
 
     dispatch: Callable[[str, dict], Awaitable[str]]
+
+    @property
+    def args(self):
+        # MCP permits empty schemas and top-level references without properties.
+        properties = self.args_schema.get("properties")
+        return properties if isinstance(properties, dict) else {}
 
     def _run(self, /, **arguments):
         raise NotImplementedError("MCP sessions require asynchronous calls.")
@@ -77,6 +83,8 @@ def tool_alias(server: str, tool: str) -> str:
 def completed_activity(server, tool, result):
     """Retain observed path changes, never the command or its output."""
     entry = {"tool": tool_alias(server, tool)}
+    if server == "files" and isinstance(result, dict) and result.get("filename"):
+        entry["filename"] = result["filename"]
     if server == "computer" and isinstance(result, dict):
         for key in ("created", "modified", "removed"):
             if result.get(key):
@@ -111,11 +119,17 @@ class Toolbox:
     def __init__(self, policy, propose=None, *, is_current: Callable[[], bool] | None = None):
         self.audit = getattr(policy.settings, "audit", None)
         timing = current.get()
-        self.budget = timing.budget if timing and timing.budget else TaskBudget()
+        self.usage = timing.usage if timing else Usage()
         self.research_only = False
+        self.domain = None
+        self.evidence_reader = None
+        self.capabilities = None
+        self.selection = None
+        self._visible = None
         self._provider_calls: set[str] = set()
         self.propose = propose
         self.is_current = is_current
+        self.foreground_idle = None
         self.schemas = {}
         self.policy = policy
         self._tools: dict[str, MCPTool] = {}
@@ -145,6 +159,7 @@ class Toolbox:
                 description = "Requires a separate spoken confirmation. " + description
             tools[alias] = MCPTool(
                 name=alias,
+                metadata={"mcp": {"server": name}},
                 description=description,
                 args_schema=tool.inputSchema,
                 dispatch=self._dispatch,
@@ -154,13 +169,191 @@ class Toolbox:
         self._tools.update(tools)
         self.routes.update(routes)
 
+    def _permitted_during_research(self, server, tool):
+        return (
+            not self.research_only
+            or server in {"web", "docs"}
+            or (
+                server == "files"
+                and (
+                    tool in DRAFT_TOOLS
+                    or (tool == "read" and bool(self.workspace.data.get("source")))
+                )
+            )
+        )
+
+    def _eligible(self):
+        allowed = {}
+        for name, tool in self._tools.items():
+            server, original, _ = self.routes[name]
+            if not self._permitted_during_research(server, original):
+                continue
+            decision = self.policy.classify(server, original)
+            if decision == Decision.ALLOW or (decision == Decision.CONFIRM and self.propose):
+                allowed[name] = tool
+        if "files__publish" in allowed:
+            status = self.workspace.status()
+            if (
+                not status
+                or status["missing"]
+                or status["missing_citations"]
+                or not status["review_complete"]
+                or status["publication"]
+            ):
+                del allowed["files__publish"]
+        if not getattr(getattr(self, "workspace", None), "graph", None):
+            for name in MANAGED:
+                allowed.pop(name, None)
+        if self.evidence_reader and self.workspace.evidence:
+            allowed[self.evidence_reader.name] = self.evidence_reader
+        if self.capabilities:
+            return self.capabilities.catalog(allowed)
+        return allowed
+
+    def select_tools(self, query):
+        if (
+            not self.domain
+            and not self.capabilities
+            and "web__research" in self._tools
+            and not self.workspace.graph
+        ):
+            self.workspace.graph = ResearchGraph.for_request(query, self.policy.web)
+        eligible = self._eligible()
+        self.selection = ToolSelection(eligible, query)
+        if self.capabilities:
+            self.selection.loaded.update(self.capabilities.core)
+        elif self.domain:
+            if self.domain in {"documents", "computer", "web"}:
+                self.selection.loaded.update(self._tools)
+            elif eligible:
+                self.selection.search(eligible, query)
+        self.refresh_tools()
+
+    def refresh_tools(self):
+        loaded = self.selection.loaded
+        workspace = getattr(self, "workspace", None)
+        if workspace and workspace.graph:
+            self._visible = workspace.graph.actions(workspace.status()).intersection(
+                self._eligible()
+            )
+            return
+        if self.domain == "documents":
+            allowed = self._eligible()
+            status = workspace.status()
+            if not status:
+                actions = {"files__start_draft", "files__list", "files__read"}
+            elif status["publication"]:
+                actions = set()
+            elif status["missing"]:
+                actions = {"files__write_section"}
+            elif not status["review_complete"]:
+                actions = {"files__read_draft"}
+            else:
+                actions = {"files__write_section", "files__publish", "files__read_draft"}
+            if actions:
+                actions.add("evidence__read")
+            self._visible = actions.intersection(allowed)
+            return
+        if self.capabilities and self.capabilities.flags.supervisor_tool_selection:
+            self._visible = set(self._eligible())
+            return
+        if (
+            workspace
+            and (not self.capabilities or not self.capabilities.flags.document_workflow)
+            and (status := workspace.status())
+        ):
+            # A completed or edited document must be read back in full. Keep
+            # selection.loaded intact so research and revision resume afterwards.
+            if not status["missing"] and not status["review_complete"]:
+                self._visible = {"files__read_draft"}.intersection(self._eligible())
+                return
+            loaded.update(DRAFT | PAPERS)
+            if workspace.data.get("source"):
+                loaded.add("files__read")
+        if workspace and workspace.data.get("papers"):
+            loaded.update(PAPERS)
+        if self.research_only:
+            loaded.update(WEB)
+        self.selection.expand()
+        allowed = self._eligible()
+        # Offer the entry point even for unexpected long answers. The remaining
+        # writing tools load together for reports or once a document is started.
+        self._visible = (loaded | {"files__start_draft"}).intersection(allowed)
+        if allowed.keys() - self._visible:
+            self._visible.add(SEARCH["name"])
+
+    def _search(self, arguments):
+        if (
+            not isinstance(arguments, dict)
+            or set(arguments) != {"query"}
+            or not isinstance(arguments["query"], str)
+            or not arguments["query"].strip()
+            or len(arguments["query"]) > 200
+        ):
+            return {"ok": False, "error": "Supply a short tool search query."}
+        if self.is_current and not self.is_current():
+            return {"ok": False, "error": "Request superseded."}
+        query = arguments["query"].strip()
+        eligible = self._eligible()
+        # A model can ask to discover an already-loaded capability by its domain.
+        if self.capabilities:
+            words = set(re.findall(r"[a-z0-9]+", query.lower()))
+            matches = [
+                name
+                for name, domain in self.capabilities.domains.items()
+                if domain in words and name in eligible
+            ]
+        else:
+            matches = []
+        if matches:
+            self.selection.loaded.update(matches)
+        else:
+            matches = self.selection.search(eligible, query)
+        if timing := current.get():
+            timing.event("tools", f"Local tool search · matches {len(matches)}")
+        return {"ok": True, "result": {"matches": matches}}
+
     @property
     def tools(self) -> list[dict]:
         # Keep the server's original JSON schema, including nested references.
-        return [
+        tools = [
             {"name": tool.name, "description": tool.description, "parameters": tool.args_schema}
-            for tool in self._tools.values()
+            for tool in (
+                self._eligible() if self.capabilities or self.domain else self._tools
+            ).values()
+            if self._visible is None or tool.name in self._visible
         ]
+        graph = getattr(getattr(self, "workspace", None), "graph", None)
+        for tool in tools:
+            if tool["name"] == "files__write_section":
+                schema = tool["parameters"]
+                fields = dict(schema["properties"])
+                if graph:
+                    draft = self.workspace.status()
+                    if draft:
+                        fields["heading"] = {
+                            **fields["heading"],
+                            "enum": draft["missing"][:1] or draft["outline"],
+                        }
+                    ids = sorted({f["id"] for f in graph.writing_evidence(draft)})
+                    fields["evidence_ids"] = {
+                        **fields["evidence_ids"],
+                        **({"items": {"type": "integer", "enum": ids}} if ids else {"maxItems": 0}),
+                    }
+                    tool["description"] = (
+                        "Write or replace a section. Supply evidence_ids of selected findings supporting the section. Links are added automatically. Use [] for sections without source claims."
+                    )
+                else:
+                    fields.pop("evidence_ids")
+                tool["parameters"] = {**schema, "properties": fields, "required": list(fields)}
+            if graph and tool["name"] == "web__search":
+                tool["parameters"] = {**tool["parameters"], "required": ["query", "source"]}
+                tool["description"] = (
+                    "Follow up on a specific question using a named source. Never repeat a rate-limited lookup."
+                )
+        if self._visible and SEARCH["name"] in self._visible:
+            tools.append(SEARCH)
+        return tools
 
     def openai_tools(self) -> list[dict]:
         return [{"type": "function", **tool, "strict": False} for tool in self.tools]
@@ -173,7 +366,7 @@ class Toolbox:
 
     async def invoke(self, name: str, arguments, call_id: str | None = None) -> ToolMessage:
         """Use one call format for both providers, without logging arguments or results."""
-        self._count_call()
+        self.usage.tools += 1
         if call_id:
             if call_id in self._provider_calls:
                 if timing := current.get():
@@ -196,9 +389,56 @@ class Toolbox:
                 arguments = json.loads(arguments)
             except ValueError:
                 arguments = None
-        tool = self._tools.get(name)
+        if self._visible and name == SEARCH["name"] and name in self._visible:
+            result = self._search(arguments)
+            return ToolMessage(
+                content=json.dumps(result),
+                name=name,
+                tool_call_id=call_id,
+                status="success" if result["ok"] else "error",
+            )
+        if self.capabilities or self.domain:
+            tool = self._eligible().get(name)
+            if (
+                not tool
+                or not isinstance(arguments, dict)
+                or (self._visible is not None and name not in self._visible)
+            ):
+                return ToolMessage(
+                    content=json.dumps({"ok": False, "error": "Unavailable capability."}),
+                    name=name,
+                    tool_call_id=call_id,
+                    status="error",
+                )
+            if self.domain == "documents" and name == "files__write_section":
+                # The assembler supplies both levels. Preserve any real subheadings.
+                content = arguments.get("content")
+                if isinstance(content, str):
+                    while match := re.match(r"^\s*#{1,2}\s+([^\n]+)\n", content):
+                        if match[1].strip() not in (
+                            self.workspace.data.get("title"),
+                            arguments.get("heading"),
+                        ):
+                            break
+                        content = content[match.end() :]
+                    arguments = {**arguments, "content": content}
+            if (
+                self.domain == "documents"
+                and name == "files__start_draft"
+                and bool(arguments.get("source")) != self.revision
+            ):
+                return ToolMessage(
+                    content=json.dumps(
+                        {"ok": False, "error": "Provide a read source only for a revision."}
+                    ),
+                    name=name,
+                    tool_call_id=call_id,
+                    status="error",
+                )
+        else:
+            tool = self._tools.get(name)
         if tool is None or not isinstance(arguments, dict):
-            # Unknown, malformed and unadvertised calls still consume the budget
+            # Unknown, malformed and unadvertised calls still count
             # and pass through the same authorization and audit checks.
             output = await self._dispatch(name, arguments)
             return ToolMessage(
@@ -219,16 +459,7 @@ class Toolbox:
 
     @property
     def calls(self):
-        return self.budget.tools
-
-    def _count_call(self):
-        if self.calls >= self.budget.tool_allowance:
-            if timing := current.get():
-                timing.event("tools", "Tool call limit reached · blocked", "WARN")
-            if self.audit:
-                self.audit.record("capacity", "tool_budget", decision="deny", status="exhausted")
-            raise ToolLimit
-        self.budget.tools += 1
+        return self.usage.tools
 
     async def _dispatch(self, name, arguments, action=None):
         route = self.routes.get(name)
@@ -283,6 +514,37 @@ class Toolbox:
 
         authorization = "deny"
         try:
+            graph = getattr(getattr(self, "workspace", None), "graph", None)
+            # A single response may read several sources or revise several
+            # sections. Finish that batch before switching to analysis or review.
+            if graph:
+                draft = self.workspace.status()
+                phase = graph.stage(draft)
+                same_batch = name in (self._visible or set()) and (
+                    (phase == Stage.ANALYZE and name in COLLECT)
+                    or (phase == Stage.REVIEW and name == "files__write_section")
+                )
+                blocked = not same_batch and name not in graph.actions(draft)
+            else:
+                blocked = name in MANAGED
+            if blocked:
+                log("deny", "blocked")
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": "Unavailable at this research stage. Use the current workflow tools.",
+                    }
+                )
+            if (
+                graph
+                and name == "web__download_paper"
+                and isinstance(arguments, dict)
+                and arguments.get("standalone")
+            ):
+                log("deny", "blocked")
+                return json.dumps(
+                    {"ok": False, "error": "Keep report papers private. Omit standalone."}
+                )
             if not isinstance(arguments, dict):
                 raise TypeError("Tool arguments must be an object")
             arguments = dict(arguments)
@@ -291,15 +553,21 @@ class Toolbox:
             decision = (
                 Decision.DENY
                 if (self.is_current is not None and not self.is_current())
-                or (self.research_only and server not in {"web", "docs"})
+                or not self._permitted_during_research(server, original)
+                or (
+                    self.research_only
+                    and server == "files"
+                    and original == "read"
+                    and self.workspace.data["source"] != arguments.get("filename")
+                )
                 else self.policy.authorize(server, original, arguments)
             )
-            job = timing.job if timing else None
+            turn = timing.turn if timing else None
             if (
-                job
+                turn
                 and action is None
                 and decision is not Decision.DENY
-                and job.repeated(server, original, arguments)
+                and turn.repeated(server, original, arguments)
             ):
                 self.trace.append({**trace, "ok": False, "decision": "deny"})
                 log("deny", "blocked")
@@ -342,10 +610,10 @@ class Toolbox:
                         ),
                     }
                 )
-            guard = job.dispatch(server, original, arguments) if job else nullcontext()
+            guard = turn.dispatch(server, original, arguments) if turn else nullcontext()
             async with guard:
-                # Another task could have changed the target while we waited for its lock.
-                if job and (
+                # An earlier command could have changed the target while we waited for its lock.
+                if turn and (
                     (self.is_current and not self.is_current())
                     or self.policy.authorize(server, original, arguments) != decision
                 ):
@@ -356,8 +624,10 @@ class Toolbox:
                     return json.dumps(
                         {"ok": False, "error": "Security log unavailable. Nothing ran."}
                     )
-                if server == "web" and original != "sources":
+                if server == "web" and original not in {"sources", "list_papers"}:
                     self.research_only = True
+                    if original in {"research", "search", "read", "browse", "download_paper"}:
+                        self.workspace.restricted = True
                 with stage("tool_calls"):
                     if action is not None and server in {"computer", "memory"}:
                         result = await session.call_tool(
@@ -365,6 +635,8 @@ class Toolbox:
                         )
                     else:
                         result = await session.call_tool(original, arguments)
+                if server == "files" and self.policy.classify(server, original) == Decision.DENY:
+                    raise ValueError("File access changed")
                 if server == "web" and self.policy.classify(server, original) != Decision.ALLOW:
                     raise ValueError("Web access changed")
                 ok = not result.isError
@@ -378,19 +650,23 @@ class Toolbox:
                         payload = json.loads(payload)
                     except ValueError:
                         pass
+                if ok and server == "files" and original == "publish":
+                    self.workspace.save(saved=payload["filename"])
+                if (
+                    graph
+                    and server == "web"
+                    and original
+                    in {"read", "browse", "read_paper", "search_papers", "download_paper"}
+                    and (not ok or original != "download_paper")
+                ):
+                    graph.attempted = True
+                if ok and graph and server == "web":
+                    graph.capture(original, payload)
                 output = {"ok": ok, "result": payload}
-                if job:
-                    privacy = self.policy.privacy
-                    share = not self.policy.local_only(server, original) and (
-                        privacy is None or (privacy.share_memory and privacy.share_files)
-                    )
-                    job.observed(
-                        ok, completed_activity(server, original, payload if share else None)
-                    )
         except CannotConfirm:
             log("deny", "unverified")
             raise
-        except (PromptRequired, ToolLimit):
+        except PromptRequired:
             raise
         except asyncio.CancelledError:
             log(authorization, "interrupted")
@@ -400,11 +676,9 @@ class Toolbox:
                 "ok": False,
                 "error": f"MCP server {server} could not complete {original}. Do not claim success.",
             }
-        if timing and timing.job and (timing.job.pausing or timing.job.state != "running"):
+        if timing and timing.turn and timing.turn.superseded:
             log(authorization, "completed" if ok else "failed")
             self.trace.append({**trace, "ok": ok})
-            if timing.job.pausing and timing.job.state == "running":
-                timing.job.stop("paused")
             raise asyncio.CancelledError
         # Confirmed commands already return directly to the local voice handler.
         if action is None and self.policy.local_only(server, original):
@@ -421,6 +695,28 @@ class Toolbox:
                     "error": "Result exceeded 128 KiB. Do not repeat an action. Request a smaller range for reads.",
                 }
             )
+        if (
+            ok
+            and self.domain
+            and (
+                (server == "web" and original in {"read", "browse", "search_papers", "read_paper"})
+                or (
+                    server == "obsidian"
+                    and original
+                    in {
+                        "get_vault_file",
+                        "get_vault_file_partial",
+                        "get_vault_files",
+                        "get_note_outline",
+                    }
+                )
+            )
+        ):
+            key = str(len(self.workspace.evidence) + 1)
+            self.workspace.evidence[key] = (server, original, encoded)
+        if ok and server == "web" and original in {"read", "browse"} and payload.get("text"):
+            url = payload["url"].split("#")[0]
+            self.workspace.pages[url] = {"url": url, "title": payload["title"]}
         log(authorization, "completed" if ok else "failed")
         self.trace.append({**trace, "ok": ok})
         privacy = self.policy.privacy
@@ -529,18 +825,14 @@ class MCPRegistry:
     ):
         self.database = database.resolve()
         self.external_servers = external_servers or []
-        # Older settings could use "docs" for an external service. Leave its
-        # credentials untouched and keep other tools available until renamed.
-        self.docs_conflict = settings is not None and any(
-            spec["name"] == "docs" for spec in self.external_servers
+        # Leave credentials for legacy servers untouched until the user renames them.
+        self.conflicts = sorted(
+            {s["name"] for s in self.external_servers if settings is not None}
+            & {"docs", "web", "files"}
         )
-        if self.docs_conflict:
-            self.external_servers = [s for s in self.external_servers if s["name"] != "docs"]
-        self.web_conflict = settings is not None and any(
-            spec["name"] == "web" for spec in self.external_servers
-        )
-        if self.web_conflict:
-            self.external_servers = [s for s in self.external_servers if s["name"] != "web"]
+        self.external_servers = [
+            s for s in self.external_servers if s["name"] not in self.conflicts
+        ]
         self.policy = ToolPolicy(self.external_servers, settings)
 
     @asynccontextmanager
@@ -564,19 +856,33 @@ class MCPRegistry:
             create_computer_server(), read_timeout_seconds=timedelta(seconds=MAX_TIMEOUT + 30)
         )
 
+    def files_session(self, workspace):
+        directory = self.policy.settings.directory if self.policy.settings else self.database.parent
+        return create_connected_server_and_client_session(
+            create_files_server(directory, workspace), read_timeout_seconds=timedelta(seconds=30)
+        )
+
     def docs_session(self):
         return create_connected_server_and_client_session(
             create_docs_server(), read_timeout_seconds=timedelta(seconds=30)
         )
 
     @asynccontextmanager
-    async def open(self, propose=None, *, is_current=None):
+    async def open(self, propose=None, *, is_current=None, background=False):
         toolbox = Toolbox(self.policy, propose, is_current=is_current)
         toolbox.database = self.database
-        if self.docs_conflict:
-            toolbox.errors.append("External MCP server docs is disabled. Rename it in settings.")
-        if self.web_conflict:
-            toolbox.errors.append("External MCP server web is disabled. Rename it in settings.")
+        directory = self.policy.settings.directory if self.policy.settings else self.database.parent
+        timing = current.get()
+        turn = timing.turn if timing else None
+        workspace = (turn and turn.workspace) or Workspace(
+            directory, share=not self.policy.privacy or self.policy.privacy.share_files
+        )
+        toolbox.workspace = workspace
+        toolbox.research_only = workspace.restricted
+        if turn:
+            turn.workspace = workspace
+        for name in self.conflicts:
+            toolbox.errors.append(f"External MCP server {name} is disabled. Rename it in settings.")
         stack = AsyncExitStack()
         try:
             started = perf_counter()
@@ -584,6 +890,7 @@ class MCPRegistry:
                 "memory": self.memory_session,
                 "computer": self.computer_session,
                 "docs": self.docs_session,
+                "files": lambda: self.files_session(workspace),
             }
             if self.policy.settings is not None and not self.policy.settings.computer_enabled:
                 del builtins["computer"]
@@ -597,18 +904,20 @@ class MCPRegistry:
 
                 def web_session():
                     return create_connected_server_and_client_session(
-                        create_web_server(config, valid),
+                        create_web_server(config, valid, workspace),
                         read_timeout_seconds=timedelta(
                             seconds=2 * config.read_timeout
                             + config.browser_timeout
                             + 2 * config.search_timeout
-                            + 5
+                            + 40
                         ),
                     )
 
                 builtins["web"] = web_session
+            if background:
+                builtins = {k: v for k, v in builtins.items() if k in {"web", "files"}}
             specs = [{"name": name} for name in builtins]
-            if not self.policy.privacy or self.policy.privacy.share_files:
+            if not background and (not self.policy.privacy or self.policy.privacy.share_files):
                 specs.extend(self.external_servers[:8])
             for spec in specs:
                 child = await stack.enter_async_context(AsyncExitStack())
@@ -634,4 +943,8 @@ class MCPRegistry:
         finally:
             # Close connections normally, without passing a caller's provider
             # error through the SDK's task groups (which would wrap/mask it).
-            await stack.aclose()
+            try:
+                await stack.aclose()
+            finally:
+                if not turn:
+                    workspace.close()

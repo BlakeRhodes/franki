@@ -12,7 +12,9 @@ from franki.destinations import direct_client
 from franki.web_settings import page_url
 
 MAX_BYTES = 2 * 1024 * 1024
+PDF_LIMIT = 25 * 1024 * 1024
 FORMATS = {
+    "pdf": {"application/pdf"},
     "page": {"text/html", "application/xhtml+xml", "text/plain", "text/markdown"},
     "feed": {"application/rss+xml", "application/atom+xml", "application/xml", "text/xml"},
     "json": {
@@ -56,7 +58,7 @@ async def resolve(url):
 @dataclass
 class Document:
     url: str
-    text: str
+    text: str | bytes
     mime: str
 
     def data(self):
@@ -76,6 +78,8 @@ class Network:
             if params:
                 target = target.copy_merge_params(params)
             for _ in range(5):
+                if fmt == "pdf" and target.scheme != "https":
+                    raise Unavailable("PDF downloads require HTTPS.")
                 if not exact and hosts is not None and target.host not in hosts:
                     raise Unavailable("Destination outside approved domains.")
                 # Connect to the validated IP, keeping the original HTTP host and TLS name.
@@ -131,9 +135,18 @@ class Network:
                 or response.headers.get("content-encoding", "identity").lower() != "identity"
             ):
                 raise Unavailable("Unsupported content type or encoding.")
+            limit = PDF_LIMIT if fmt == "pdf" else MAX_BYTES
             content = bytearray()
             async for chunk in response.aiter_bytes():
-                if len(content) + len(chunk) > MAX_BYTES:
+                if not self.current():
+                    raise Unavailable("Request ended.")
+                if fmt == "pdf" and len(content) + len(chunk) > limit:
+                    raise Unavailable("Paper exceeds 25 MiB.")
+                if len(content) + len(chunk) > limit:
                     raise Unavailable("Response exceeds 2 MiB.")
                 content.extend(chunk)
+            if fmt == "pdf":
+                if not content.startswith(b"%PDF-"):
+                    raise Unavailable("Invalid PDF signature.")
+                return Document(str(target), bytes(content), mime)
             return Document(str(target), content.decode("utf-8", "replace"), mime)

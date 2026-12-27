@@ -96,6 +96,7 @@ async def test_live_mcp_and_web_privacy(tmp_path, monkeypatch):
                 "web__search",
                 "web__read",
                 "web__sources",
+                "web__download_paper", "web__list_papers", "web__search_papers", "web__read_paper",
             }
             assert "web__search" in instructions(settings.response, tools)
             assert "127.0.0.1" not in await tools.call("web__sources", {})
@@ -111,6 +112,14 @@ async def test_live_mcp_and_web_privacy(tmp_path, monkeypatch):
                 ]
                 == "denied"
             )
+            for name, args in [
+                ("start_draft", {"title": "News", "outline": ["Sources"]}),
+                ("write_section", {"heading": "Sources", "content": "Source: " + URL}),
+                ("read_draft", {}),
+                ("publish", {"review": "Checked sources."}),
+            ]:
+                assert json.loads(await tools.call("files__" + name, args))["ok"]
+            assert "Source: " + URL in next((tmp_path / "files").glob("*.md")).read_text()
             settings.save_research({**WEB, "provider": ""})
             assert (
                 json.loads(await tools.call("web__search", {"query": "latest"}))["error"]

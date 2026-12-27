@@ -140,6 +140,11 @@ function logEntries(records, events, pending = null, notices = []) {
       log(transcribed, level, 'stt', [stt.status, stt.text, stt.error].filter(Boolean).join('  '));
     }
     const ready = at('context_ready', answered);
+    if (meta.feature_flags) {
+      const enabled = Object.keys(meta.feature_flags).filter(key => meta.feature_flags[key]);
+      log(ready, 'INFO', 'capability', 'Feature flags · ' + (enabled.join(', ') || 'all off') +
+        (meta.routing_version ? ' · build ' + meta.routing_version : ''));
+    }
     if (reply?.topic?.title) log(has('response') ? answered : ready, 'INFO', 'topic', reply.topic.title);
     if (timing?.truncated) log(start, 'WARN', 'timing', 'Earlier events omitted · showing the last 512');
     for (const event of timeline) {
@@ -147,25 +152,20 @@ function logEntries(records, events, pending = null, notices = []) {
       const message = event.component === 'web' ? event.message.replace(/^weather #/, 'National Weather Service #') : event.message;
       log(start + event.elapsed * 1000, event.level, event.component, task + message);
     }
-    const budget = meta.resources;
-    if (budget) {
-      const usage = [
-        'Model requests ' + budget.model_requests + '/' + budget.model_allowance + ' (max ' + budget.max_models + ')',
-        'tool attempts ' + budget.tool_attempts + '/' + budget.tool_allowance + ' (max ' + budget.max_tools + ')',
-        budget.input_tokens + ' input and ' + budget.output_tokens + ' output tokens reported',
-        budget.active_seconds + 's active', budget.promotion,
-        'extensions ' + budget.extensions.model + ' model, ' + budget.extensions.tool + ' tool',
-        budget.stalls + ' stalls', budget.recoveries + ' recovery attempts', budget.reason
-      ];
-      for (const [resource, decision] of Object.entries(budget.extension_decisions || {})) {
-        if (decision !== 'extended') usage.push(resource + ' extension ' + decision);
+    const research = record.research_timing;
+    if (research) {
+      const began = eventTime(research.started_at);
+      for (const event of research.events || []) {
+        log(began + event.elapsed * 1000, event.level, event.component, event.message);
       }
-      const total = budget.cumulative;
-      if (total.model_requests > budget.model_requests) {
-        usage.push('including earlier runs ' + total.model_requests + ' requests, ' +
-          total.tool_attempts + ' tools, ' + total.total_tokens + ' tokens');
-      }
-      log(answered, 'INFO', 'agent', usage.join(' · '));
+    }
+    const usage = meta.resources;
+    if (usage) {
+      log(answered, 'INFO', 'agent', [
+        'Model requests ' + usage.model_requests, 'tool attempts ' + usage.tool_attempts,
+        usage.input_tokens + ' input and ' + usage.output_tokens + ' output tokens reported',
+        usage.active_seconds + 's active', usage.reason
+      ].join(' · '));
     }
     const selection = meta.context;
     if (reply?.topic_routing_error) log(ready, 'WARN', 'topic', selection ?
@@ -264,11 +264,11 @@ function filterEntries(entries, source, level, search, request = '') {
   return entries.filter(entry =>
     (!request || (entry.source === 'recording' && entry.id === request)) &&
     (source === 'all' || entry.source === source || (source === 'confirmation' && entry.logger === 'confirm') ||
-      (source === 'tools' && ['tools','web','mcp'].includes(entry.logger)) ||
-      (source === 'web' && (entry.logger === 'web' ||
+      (source === 'tools' && ['tools','web','mcp','research','capability','specialist'].includes(entry.logger)) ||
+      (source === 'web' && (['web', 'research'].includes(entry.logger) ||
         (entry.logger === 'tools' && /\bweb\./.test(entry.line)) ||
         (entry.logger === 'mcp' && entry.line.includes('web research')))) ||
-      (source === 'agent' && ['agent', 'audio', 'plan', 'verify'].includes(entry.logger)) ||
+      (source === 'agent' && ['agent', 'audio', 'plan', 'verify', 'capability', 'specialist'].includes(entry.logger)) ||
       (source === 'context' && ['topic', 'context'].includes(entry.logger))) &&
     levels.indexOf(entry.level) >= levels.indexOf(level) &&
     (!query || entry.line.toLowerCase().includes(query)));
@@ -285,7 +285,7 @@ function setupConfigNavigation() {
       if (panel.hidden) button.removeAttribute('aria-current');
       else button.setAttribute('aria-current', 'true');
     }
-    field('response-settings').hidden = !['config-model', 'config-privacy', 'config-limits'].includes(id);
+    field('response-settings').hidden = !['config-model', 'config-privacy'].includes(id);
     const layout = configMenu.closest('.config-layout');
     if (layout.getBoundingClientRect().top < 0) layout.scrollIntoView();
   }
@@ -295,18 +295,18 @@ function setupConfigNavigation() {
     button.onclick = () => showConfigSection(id);
   }
   configMenu.onchange = () => showConfigSection(configMenu.value);
-  for (const id of ['config-model', 'config-limits']) {
-    field(id).addEventListener('invalid', () => {
-      if (field(id).hidden) showConfigSection(id);
-    }, true);
-  }
+  field('config-model').addEventListener('invalid', () => {
+    if (field('config-model').hidden) showConfigSection('config-model');
+  }, true);
 }
 
-function selectTab(selected) {
+function selectTab(selected, filename) {
   if (selected.id === 'tab-debug') {
     if (following) loadDebugLog(0);
     requestAnimationFrame(fitLog);
   } else clearLiveProposal();
+  if (selected.id === 'tab-files') loadFiles(filename);
+  else if (!field('panel-files').hidden) clearFiles();
   if (selected.id === 'tab-memory') loadMemory();
   else if (!field('panel-memory').hidden) {
     ++memoryVersion;
@@ -474,6 +474,121 @@ function renderSecurity(data) {
   ].join(' · ');
 }
 
+let filesVersion = 0;
+function clearFiles() {
+  ++filesVersion;
+  field('files-list').replaceChildren();
+  field('file-reader').hidden = true;
+  field('file-content').replaceChildren();
+  field('file-title').textContent = '';
+  field('file-download').onclick = null;
+  field('files-status').textContent = '';
+}
+
+async function loadFiles(filename) {
+  clearFiles();
+  const version = filesVersion;
+  const status = field('files-status');
+  status.textContent = 'Loading files…';
+  try {
+    const {files} = await policyRequest('/files/list', {});
+    if (version !== filesVersion) return;
+    if (!files.length) {
+      status.textContent = 'No files yet. Try saying “Make a packing checklist for a camping trip.”';
+      return;
+    }
+    const list = field('files-list');
+    for (const file of files) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = file.title;
+      const meta = document.createElement('small');
+      const size = file.size < 1024 ? file.size + ' B' : (file.size / 1024).toFixed(1) + ' KiB';
+      meta.textContent = new Date(file.created * 1000).toLocaleString() + ' · ' + size;
+      button.append(meta);
+      button.onclick = () => showFile(file, button);
+      list.append(button);
+    }
+    const selected = files.findIndex(file => file.filename === filename);
+    if (typeof filename === 'string' && selected < 0) {
+      status.textContent = 'That report is no longer in Files.';
+      return;
+    }
+    (list.children[selected] || list.firstElementChild).click();
+  } catch (error) {
+    if (version === filesVersion) status.textContent = error.message;
+  }
+}
+
+async function showFile({filename, title}, button) {
+  const version = ++filesVersion;
+  const status = field('files-status');
+  const content = field('file-content');
+  const download = field('file-download');
+  for (const item of field('files-list').children) {
+    item.setAttribute('aria-pressed', String(item === button));
+  }
+  field('file-reader').hidden = true;
+  status.textContent = 'Opening document…';
+  try {
+    const {html} = await policyRequest('/files/read', {filename});
+    if (version !== filesVersion) return;
+    // The server renders Markdown with raw HTML and images disabled.
+    content.innerHTML = html;
+    for (const link of content.querySelectorAll('a')) {
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+    const heading = content.querySelector(':scope > h1:first-child');
+    if (heading) {
+      field('file-title').replaceChildren(...heading.childNodes);
+      heading.remove();
+    } else field('file-title').textContent = title;
+    for (const item of content.querySelectorAll('li')) {
+      const first = item.firstChild;
+      if (first?.nodeType !== Node.TEXT_NODE || !/^\[[ xX]\] /.test(first.data)) continue;
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = first.data[1] !== ' ';
+      check.disabled = true;
+      first.deleteData(0, 4);
+      item.prepend(check);
+      item.classList.add('task-item');
+    }
+    download.disabled = false;
+    download.onclick = () => downloadFile(filename, version);
+    field('file-reader').hidden = false;
+    content.scrollTop = 0;
+    status.textContent = '';
+  } catch (error) {
+    if (version === filesVersion) status.textContent = error.message;
+  }
+}
+
+async function downloadFile(filename, version) {
+  const download = field('file-download');
+  const status = field('files-status');
+  status.textContent = '';
+  download.disabled = true;
+  try {
+    const response = await api('/files/download', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({filename})
+    });
+    if (!response.ok) await readJson(response);
+    const blob = await response.blob();
+    if (version !== filesVersion) return;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (error) {
+    if (version === filesVersion) status.textContent = error.message;
+  } finally {
+    if (version === filesVersion) download.disabled = false;
+  }
+}
+
 let memoryVersion = 0;
 
 function memoryLine(tag, text, className = '') {
@@ -610,12 +725,56 @@ function buttonHint(data) {
     : 'Hold the front button while speaking and release to send. Update the Echo firmware to enable tap to talk.';
 }
 
+function showResearch(records) {
+  const banner = field('research-status');
+  const key = JSON.stringify(records);
+  if (banner.dataset.records === key) return;
+  banner.dataset.records = key;
+  banner.replaceChildren();
+  banner.hidden = !records.length;
+  const stages = {scope:'Planning', hybrid:'Researching', deepagents:'Researching',
+    discover:'Searching', collect:'Reading', analyze:'Analyzing', coverage:'Checking coverage',
+    write:'Writing', fact_check:'Fact-checking', review:'Reviewing', publish:'Publishing'};
+  for (const report of records) {
+    const row = document.createElement('div');
+    const label = document.createElement('span');
+    const status = report.status === 'completed' ? 'Ready in Files' : stages[report.stage] || report.status;
+    label.textContent = (report.title || 'Research report') + ' · ' + status;
+    row.append(label);
+    const id = document.createElement('small');
+    id.textContent = '#' + report.id;
+    row.append(id);
+    if (report.status === 'running' || report.status === 'queued') {
+      const stop = document.createElement('button');
+      stop.type = 'button';
+      stop.textContent = 'Stop';
+      stop.setAttribute('aria-label', 'Stop research ' + report.id);
+      stop.onclick = async () => {
+        stop.disabled = true;
+        try { await policyRequest('/research/' + encodeURIComponent(report.id) + '/cancel', {}); }
+        catch (error) { notice(error.message, 'WARN'); stop.disabled = false; }
+        await refresh();
+      };
+      row.append(stop);
+    } else if (report.filename) {
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.textContent = 'Open';
+      open.onclick = () => selectTab(field('tab-files'), report.filename);
+      row.append(open);
+    }
+    banner.append(row);
+  }
+}
+
 async function refresh() {
   try {
     const data = await readJson(await api('/settings'));
     talk.update(data);
+    showResearch(data.research || []);
     latestRecording = data.last_recording;
     retryAvailable = latestRecording && !data.confirmation && data.transcription?.status === 'completed' &&
+      !data.research?.some(r => r.recording === latestRecording && ['queued','running','stopping'].includes(r.status)) &&
       !['pending','generating'].includes(data.response?.status);
     field('retry').disabled = !following || !retryAvailable;
     if (!data.confirmation) clearLiveProposal();
@@ -784,16 +943,6 @@ field('preview-browser').onclick = async event => {
   finally { button.disabled = false; }
 };
 
-function taskLimits(saved) {
-  const limits = {};
-  for (const input of field('config-limits').querySelectorAll('input')) {
-    const property = input.type === 'checkbox' ? 'checked' : 'valueAsNumber';
-    if (saved) input[property] = saved[input.name];
-    limits[input.name] = input[property];
-  }
-  return limits;
-}
-
 async function loadResponseSettings() {
   loadSounds();
   try {
@@ -803,7 +952,6 @@ async function loadResponseSettings() {
     field('share-files').checked = data.share_files;
     field('share-commands').checked = data.share_commands;
     field('share-memory').checked = data.share_memory;
-    taskLimits(data.task_limits);
     field('save-response').disabled = false;
     field('ollama-url').value = data.ollama_url;
     field('character-prompt').value = data.character_prompt;
@@ -842,7 +990,6 @@ field('response-settings').onsubmit = async event => {
       body:JSON.stringify({provider:field('provider').value, model:field('model').value,
         ollama_url:field('ollama-url').disabled ? undefined : field('ollama-url').value,
         api_key:field('api-key').value,
-        task_limits:taskLimits(),
         share_files:field('share-files').checked, share_commands:field('share-commands').checked,
         share_memory:field('share-memory').checked, clear_api_key:field('clear-api-key').checked, character_prompt:field('character-prompt').value})
     });
@@ -954,8 +1101,9 @@ async function loadMcpSettings() {
     field('mcp-servers').replaceChildren();
     renderInventory(data.servers);
     data.servers.forEach(addMcpServer);
-    if (data.servers.some(s => s.name === 'web')) {
-      field('mcp-status').textContent = 'The name web is reserved. Rename the disabled external server and review its permissions.';
+    const conflict = data.servers.find(s => ['web', 'docs', 'files'].includes(s.name));
+    if (conflict) {
+      field('mcp-status').textContent = 'The name ' + conflict.name + ' is reserved. Rename the disabled external server and review its permissions.';
     }
   } catch (error) { field('mcp-status').textContent = error.message; }
 }
@@ -1081,6 +1229,7 @@ field('retry').onclick = async () => {
     notice('Retry queued without tool access.');
   } catch (error) { notice(error.message, 'ERROR'); }
 };
+field('files-refresh').onclick = loadFiles;
 field('logout').onclick = async () => {
   try { await policyRequest('/logout', {}); }
   finally { lockPage(); }
@@ -1110,6 +1259,7 @@ field('login').onsubmit = async event => {
     loadResponseSettings();
     loadMcpSettings();
     loadWebSettings();
+    manageFlags();
   } catch (error) { field('login-status').textContent = error.message; }
 };
 window.addEventListener('pageshow', event => {
@@ -1117,7 +1267,7 @@ window.addEventListener('pageshow', event => {
 });
 
 const webResources = field('web-resources');
-const webKeys = ['enabled','share','mode','provider','limit','search_timeout','read_timeout','browser_timeout'];
+const webKeys = ['enabled','share','report_method','mode','provider','limit','search_timeout','read_timeout','browser_timeout'];
 const webSearchKinds = ['searxng','http'];
 
 function updateWebProviders(selected = field('web-provider').value) {
@@ -1300,6 +1450,53 @@ function showWebSettings(data) {
   }
   updateWebProviders(data.provider);
   field('web-controls').disabled = false;
+}
+
+async function manageFlags(values) {
+  const controls = field('flag-controls');
+  const status = field('flag-status');
+  controls.disabled = true;
+  status.textContent = '';
+  try {
+    const flags = values ? await policyRequest('/feature-flags', values)
+      : await readJson(await api('/feature-flags'));
+    const labels = {
+      obsidian_specialist:'Delegate vault requests to the Obsidian specialist',
+      computer_specialist:'Delegate computer operations to the computer specialist',
+      web_specialist:'Delegate public lookups to the web specialist',
+      research_delegation:'Let Franki queue research alongside automatic report routing',
+      document_workflow:'Manage document creation and revisions privately',
+      memory_consolidation:'Combine memory search and retrieval',
+      supervisor_tool_selection:'Show all primary capabilities to Franki (requires all options above)'
+    };
+    const list = field('flag-list');
+    list.replaceChildren();
+    const inputs = {};
+    function update() {
+      const primary = inputs.supervisor_tool_selection;
+      primary.disabled = Object.values(inputs).some(i => i !== primary && !i.checked);
+      if (primary.disabled) primary.checked = false;
+    }
+    for (const [key, label] of Object.entries(labels)) {
+      const row = document.createElement('label');
+      row.className = 'checkbox';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.name = key;
+      input.checked = flags[key];
+      input.onchange = update;
+      inputs[key] = input;
+      row.append(input, ' ' + label);
+      list.append(row);
+    }
+    update();
+    const save = reset => manageFlags(Object.fromEntries(
+      Object.entries(inputs).map(([key, input]) => [key, !reset && input.checked])));
+    field('feature-flags').onsubmit = event => { event.preventDefault(); return save(false); };
+    field('disable-flags').onclick = () => save(true);
+    if (values) status.textContent = 'Saved for new requests.';
+  } catch (error) { status.textContent = error.message; }
+  finally { controls.disabled = !field('flag-list').childElementCount; }
 }
 
 async function loadWebSettings() {
