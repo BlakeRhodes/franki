@@ -240,8 +240,9 @@ async def test_hybrid_subjects_keep_matched_evidence_through_review(
     steps = iter(
         [
             tool("web__scope", {"subjects": headings[:2]}),
-            tool("web__coverage", {"assessment": "Both subjects have evidence."}),
-            tool("files__start_draft", {"title": "Trials", "outline": headings}),
+            tool(
+                "web__coverage", {"assessment": "Both subjects have evidence.", "title": "Trials"}
+            ),
             *[
                 tool(
                     "files__write_section",

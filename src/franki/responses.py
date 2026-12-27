@@ -413,6 +413,15 @@ class ResponseClient:
                 from franki.deep_research import research_subjects
 
                 await research_subjects(text, config, toolbox)
+            if graph and graph.coverage and not toolbox.workspace.status():
+                # Coverage already defines the outline. Use the normal authorized
+                # Files route without asking the model to reconstruct it.
+                toolbox.refresh_tools()
+                result = await toolbox.call(
+                    "files__start_draft", {"title": graph.title, "outline": graph.outline()}
+                )
+                if not json.loads(result)["ok"]:
+                    raise ResponseError("Could not start the approved research report.")
             if graph and graph.unchecked(toolbox.workspace.status()):
                 from franki.fact_check import check_report
 

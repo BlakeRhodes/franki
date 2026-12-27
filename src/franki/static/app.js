@@ -300,12 +300,12 @@ function setupConfigNavigation() {
   }, true);
 }
 
-function selectTab(selected, filename) {
+function selectTab(selected) {
   if (selected.id === 'tab-debug') {
     if (following) loadDebugLog(0);
     requestAnimationFrame(fitLog);
   } else clearLiveProposal();
-  if (selected.id === 'tab-files') loadFiles(filename);
+  if (selected.id === 'tab-files') loadFiles();
   else if (!field('panel-files').hidden) clearFiles();
   if (selected.id === 'tab-memory') loadMemory();
   else if (!field('panel-memory').hidden) {
@@ -485,7 +485,7 @@ function clearFiles() {
   field('files-status').textContent = '';
 }
 
-async function loadFiles(filename) {
+async function loadFiles() {
   clearFiles();
   const version = filesVersion;
   const status = field('files-status');
@@ -509,12 +509,7 @@ async function loadFiles(filename) {
       button.onclick = () => showFile(file, button);
       list.append(button);
     }
-    const selected = files.findIndex(file => file.filename === filename);
-    if (typeof filename === 'string' && selected < 0) {
-      status.textContent = 'That report is no longer in Files.';
-      return;
-    }
-    (list.children[selected] || list.firstElementChild).click();
+    list.firstElementChild.click();
   } catch (error) {
     if (version === filesVersion) status.textContent = error.message;
   }
@@ -725,53 +720,10 @@ function buttonHint(data) {
     : 'Hold the front button while speaking and release to send. Update the Echo firmware to enable tap to talk.';
 }
 
-function showResearch(records) {
-  const banner = field('research-status');
-  const key = JSON.stringify(records);
-  if (banner.dataset.records === key) return;
-  banner.dataset.records = key;
-  banner.replaceChildren();
-  banner.hidden = !records.length;
-  const stages = {scope:'Planning', hybrid:'Researching', deepagents:'Researching',
-    discover:'Searching', collect:'Reading', analyze:'Analyzing', coverage:'Checking coverage',
-    write:'Writing', fact_check:'Fact-checking', review:'Reviewing', publish:'Publishing'};
-  for (const report of records) {
-    const row = document.createElement('div');
-    const label = document.createElement('span');
-    const status = report.status === 'completed' ? 'Ready in Files' : stages[report.stage] || report.status;
-    label.textContent = (report.title || 'Research report') + ' · ' + status;
-    row.append(label);
-    const id = document.createElement('small');
-    id.textContent = '#' + report.id;
-    row.append(id);
-    if (report.status === 'running' || report.status === 'queued') {
-      const stop = document.createElement('button');
-      stop.type = 'button';
-      stop.textContent = 'Stop';
-      stop.setAttribute('aria-label', 'Stop research ' + report.id);
-      stop.onclick = async () => {
-        stop.disabled = true;
-        try { await policyRequest('/research/' + encodeURIComponent(report.id) + '/cancel', {}); }
-        catch (error) { notice(error.message, 'WARN'); stop.disabled = false; }
-        await refresh();
-      };
-      row.append(stop);
-    } else if (report.filename) {
-      const open = document.createElement('button');
-      open.type = 'button';
-      open.textContent = 'Open';
-      open.onclick = () => selectTab(field('tab-files'), report.filename);
-      row.append(open);
-    }
-    banner.append(row);
-  }
-}
-
 async function refresh() {
   try {
     const data = await readJson(await api('/settings'));
     talk.update(data);
-    showResearch(data.research || []);
     latestRecording = data.last_recording;
     retryAvailable = latestRecording && !data.confirmation && data.transcription?.status === 'completed' &&
       !data.research?.some(r => r.recording === latestRecording && ['queued','running','stopping'].includes(r.status)) &&

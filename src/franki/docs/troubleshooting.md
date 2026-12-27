@@ -64,7 +64,7 @@ Open **Debug log → Confirmations**. Clear the text filter, choose **INFO+** an
 
 ## Why did a report stop?
 
-Check the latest recording in **Debug log → Agent and working sounds**. A new recording or disconnect can interrupt foreground requests. Managed research continues on the host. After signing in, check its tracking ID above the tabs and open **Files** for the finished report. Ask a new question to continue from a saved document.
+Check the latest recording in **Debug log → Agent and working sounds**. A new recording or disconnect can interrupt foreground requests. Managed research continues on the host. After signing in, open **Files** to read the finished report. Ask a new question to continue from a saved document.
 
 ## What does Retry latest do?
 

@@ -87,6 +87,10 @@ async def test_real_registry_routes_reports_and_checks_evidence(tmp_path, monkey
     settings.save_research(SOURCES)
     async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as box:
 
+        def valid_ids():
+            tool = next(t for t in box.tools if t["name"] == "web__analyze")
+            return tool["parameters"]["properties"]["findings"]["items"]["properties"]["id"]["enum"]
+
         def available():
             box.refresh_tools()
             names = {t["name"] for t in box.openai_tools()}
@@ -133,6 +137,7 @@ async def test_real_registry_routes_reports_and_checks_evidence(tmp_path, monkey
             {"id": read_result["evidence_id"], "finding": "Background."},
         ]
         assert available() == {"web__analyze"}
+        assert valid_ids() == [1, read_result["evidence_id"]]
         await rejected(
             "web__analyze", findings=[{"id": 99, "finding": "fabricated"}], limitations=""
         )
@@ -142,6 +147,8 @@ async def test_real_registry_routes_reports_and_checks_evidence(tmp_path, monkey
         await rejected("web__research", query="Artificial   Intelligence")
         await call("web__research", query="AI evaluation benchmarks")
         await call("web__read", url=PAGE)
+        assert available() == {"web__analyze"}
+        assert valid_ids() == [read_result["evidence_id"]]
         await call("web__analyze", findings=findings[1:], limitations="Only one primary study.")
         assert available() == {"web__coverage"}
         await rejected("files__start_draft", title="Early", outline=["Evidence"])
@@ -295,7 +302,6 @@ async def test_report_handoff_through_both_provider_loops(tmp_path, monkeypatch,
                 },
             ),
             ("web__coverage", {"assessment": "Study and background cover the requested topic."}),
-            ("files__start_draft", {"title": "Research", "outline": ["Evidence"]}),
             (
                 "files__write_section",
                 {"heading": "Evidence", "content": "Research [[E1]]."},
@@ -330,7 +336,8 @@ async def test_report_handoff_through_both_provider_loops(tmp_path, monkeypatch,
             step[1]["findings"][0]["id"] = box.workspace.graph.evidence[PAGE]["id"]
         if step[0] == "files__write_section" and step[1]["heading"] == "Context":
             step[1]["evidence_ids"] = [box.workspace.graph.evidence[PAGE]["id"]]
-        if step[0] == "files__start_draft":
+        if step[0] == "files__write_section" and step[1]["heading"] == "Evidence":
+            assert box.workspace.status()["outline"] == ["Evidence", "Context", "Synthesis"]
             assert "Independent account." in messages[-1]["content"]
             assert "12 participants" in messages[-1]["content"]
             assert "Study result" in messages[-1]["content"]
@@ -570,3 +577,35 @@ def test_publisher_error_document_cannot_supply_evidence_or_select_a_format():
         graph.capture("read", page)
         assert "text" not in page and not graph.collected
     assert not graph.evidence and not graph.formats
+
+
+def test_invalid_findings_identify_the_item_and_allow_correction():
+    graph = ResearchGraph()
+    graph.plan(["Trials"])
+    graph.discovered = True
+    graph.record(FULL, "A", "page")
+    graph.record("https://example.org/results", "B", "page")
+    first = {"id": 1, "finding": "Observed."}
+    with pytest.raises(Unavailable, match=r"Finding 2 .*ID 99.*current subject IDs \[1, 2\]"):
+        graph.analyze([first, {"id": 99, "finding": "Wrong."}], "")
+    with pytest.raises(Unavailable, match="Finding 2 must state"):
+        graph.analyze([first, {"id": 2, "finding": " "}], "")
+    assert not graph.findings and graph.active_ids == {1, 2}
+    graph.analyze([first, {"id": 2, "finding": "Replicated."}], "")
+    assert len(graph.findings) == 2
+    graph.review_coverage("Covered.", title="Trials/Results\n2023")
+    assert graph.title == "Trials Results 2023"
+
+
+@pytest.mark.parametrize("method", ["managed", "hybrid"])
+def test_single_section_combines_subjects_and_preserves_evidence(method):
+    config = WebSettings.model_validate({**SOURCES, "report_method": method})
+    graph = ResearchGraph.for_request(REQUEST + " Use one section and cite the paper.", config)
+    graph.plan(["Motion", "Speed"])
+    graph.findings = [{"subject": name, "id": i} for i, name in enumerate(graph.subjects, 1)]
+    assert graph.outline() == ["Findings"]
+    assert graph.writing_evidence({"missing": graph.outline()}) == graph.findings
+    assert graph.section_findings("Findings") == graph.findings
+    separate = ResearchGraph.for_request(REQUEST + " Use one section per topic.", config)
+    separate.plan(graph.subjects)
+    assert separate.outline() == ["Motion", "Speed", "Synthesis"]

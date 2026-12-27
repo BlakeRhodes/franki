@@ -53,7 +53,6 @@ async def test_report_survives_next_turn_and_disconnect(
                 },
             ),
             tool("web__coverage", {"assessment": "Covered."}),
-            tool("files__start_draft", {"title": "Robots", "outline": ["Robots"]}),
             tool(
                 "files__write_section",
                 {"heading": "Robots", "content": "Trial results.", "evidence_ids": [1, 2]},
@@ -98,7 +97,9 @@ async def test_report_survives_next_turn_and_disconnect(
         result = json.loads(record.read_text())
         assert result["status"] == "completed"
         assert result["id"] == h.result(first_turn)["research"]["id"]
-        assert (tmp_path / "files" / result["filename"]).is_file()
+        report = tmp_path / "files" / result["filename"]
+        assert report.read_text().startswith("# Robots\n\n## Robots")
+        assert list(report.parent.glob("*.md")) == [report]
         history = h.store.history(h.result(first_turn)["topic"]["id"], "later.wav", mask=7)
         assert result["filename"] in str(history.messages)
         assert result["id"] in str(history.messages)

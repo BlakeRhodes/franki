@@ -546,30 +546,10 @@ for (const method of ['deepagents', 'hybrid']) {
   });
 }
 
-test('research status targets the selected job and opens its verified report', async () => {
-  const node = () => ({
-    dataset:{}, children:[],
-    append(child) { this.children.push(child); },
-    setAttribute(name, value) { this[name] = value; },
-    replaceChildren() { this.children = []; }
-  });
-  const banner = node();
-  const actions = [];
-  const view = vm.createContext({
-    document: {createElement:node}, field:id => id === 'research-status' ? banner : id,
-    policyRequest:async path => actions.push(path), refresh:async () => {},
-    selectTab:(tab, filename) => actions.push([tab, filename])
-  });
-  vm.runInContext(source.slice(source.indexOf('function showResearch'), source.indexOf('async function refresh')), view);
-  view.showResearch([{id:'a',status:'running',stage:'fact_check',title:'Robots'}]);
-  assert.equal(banner.hidden, false);
-  assert.match(banner.children[0].children[0].textContent, /Robots.*Fact-checking/);
-  await banner.children[0].children[2].onclick();
-  view.showResearch([{id:'b',status:'completed',filename:'report.md'}]);
-  banner.children[0].children[2].onclick();
-  assert.deepEqual(actions, ['/research/a/cancel', ['tab-files','report.md']]);
-  view.showResearch([]);
-  assert.equal(banner.hidden, true);
+test('the app has no research banner or stop button', () => {
+  const html = readFileSync(new URL('../src/franki/static/index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /id="research-status"/);
+  assert.doesNotMatch(source, /showResearch|Stop research/);
 });
 
 test('feature flags require all migrations for full exposure and reset together', async () => {

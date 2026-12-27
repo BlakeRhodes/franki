@@ -29,7 +29,7 @@ For local inference use a locally installed model on the host. A remote server o
 
 ## Long requests
 
-Both providers can continue researching, writing and reviewing a report in one conversation. Franki sets no overall deadline or allowance for model requests and tool calls. Provider context windows, individual tool timeouts and storage limits still apply. For a billed provider, check your account settings before extended use. A new recording interrupts the foreground request. For managed reports use **Stop** above the tabs. Changing model or research settings can interrupt queued and running reports.
+Both providers can continue researching, writing and reviewing a report in one conversation. Franki sets no overall deadline or allowance for model requests and tool calls. Provider context windows, individual tool timeouts and storage limits still apply. For a billed provider, check your account settings before extended use. A new recording interrupts the foreground request. Changing model or research settings can interrupt queued and running reports.
 
 ## Decide what the provider may receive
 

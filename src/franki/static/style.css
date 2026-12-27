@@ -297,13 +297,3 @@ main:has(#console:not([hidden]) #panel-files:not([hidden])) { max-width: 1120px 
   #file-content { max-height: none; padding: 14px }
   #file-reader .files-header { flex-wrap: wrap; padding: 12px }
 }
-
-#research-status { max-height: 8rem; overflow: auto; margin-top: .5rem }
-#research-status > div {
-  display: flex; align-items: center; gap: .75rem;
-  padding: .4rem .65rem; border-left: 3px solid #86cfac;
-  background: #1b2826; color: #c8ebdc; font-size: .85rem;
-}
-#research-status span { flex: 1; overflow-wrap: anywhere }
-#research-status small { color: #a2b7ae; font-family: monospace }
-#research-status button { padding: .2rem .6rem; margin: 0; font-size: inherit }

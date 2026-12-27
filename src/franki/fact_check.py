@@ -147,7 +147,7 @@ class Review:
 async def check_section(model, guard, box, request, heading):
     ws = box.workspace
     graph = ws.graph
-    findings = [f for f in graph.findings if f["subject"] == heading]
+    findings = graph.section_findings(heading)
     if heading == "Synthesis":
         findings = [item for checked in graph.checked.values() for item in checked]
     findings = [dict(f) for f in findings]

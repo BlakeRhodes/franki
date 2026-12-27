@@ -21,6 +21,11 @@ COLLECT = {
     "web__search_papers",
     "web__list_papers",
 }
+SINGLE_SECTION = re.compile(
+    r"\b(?:use|in|into|as|write|make|provide|give me) (?:a )?(?:one|1|single)[ -]section\b"
+    r"(?! (?:per|for|on|about|each|covering)\b)",
+    re.IGNORECASE,
+)
 REPORT = re.compile(
     r"\b(?:prepare|make|write|create|produce|compile|generate|give me|put together)\b.*\breport\b",
     re.IGNORECASE,
@@ -62,9 +67,14 @@ class ResearchGraph:
             return None
         if any(r.enabled and r.name.casefold() in text.casefold() for r in config.resources):
             return None
-        return cls(config.report_method)
+        return cls(
+            config.report_method,
+            single_section=config.report_method != "deepagents"
+            and bool(SINGLE_SECTION.search(text)),
+        )
 
-    def __init__(self, method="managed"):
+    def __init__(self, method="managed", *, single_section=False):
+        self.single_section = single_section
         self.method = method
         self.subjects = []
         self.pending = []
@@ -76,6 +86,7 @@ class ResearchGraph:
         self.active_ids = set()
         self.passages = {}
         self.coverage = ""
+        self.title = ""
         self.checked = {}
         self.attempted = False
         self.discovered = False
@@ -107,6 +118,8 @@ class ResearchGraph:
         return self.progress()
 
     def outline(self):
+        if self.single_section:
+            return ["Findings"]
         headings = self.subjects.copy()
         if self.method != "deepagents" and 1 < len(headings) < 40 and "Synthesis" not in headings:
             headings.append("Synthesis")
@@ -198,7 +211,7 @@ class ResearchGraph:
             state["coverage"] = self.coverage
         return state
 
-    def review_coverage(self, assessment, revisit=""):
+    def review_coverage(self, assessment, revisit="", title=""):
         if self.coverage or self.pending or not self.subjects or not assessment.strip():
             raise Unavailable("Assess coverage of every planned subject first.")
         revisit = " ".join(revisit.split())
@@ -217,6 +230,9 @@ class ResearchGraph:
                 "No supported findings. Revisit a subject or explain why no report can be saved."
             )
         else:
+            # The title is a label, never a path or a revision source.
+            label = " ".join(title.split()) or self.subjects[0]
+            self.title = re.sub(r"[/\\\x00]+", " ", label).strip()[:200] or "Research report"
             self.coverage = assessment.strip()
             self.limits = "\n\n".join(
                 f"**{s}** — {note}" for s, note in self.assessments.items() if note
@@ -459,11 +475,16 @@ class ResearchGraph:
             "next": "Choose relevant pdf_url links, download papers and read passages. Search results are leads only. Check publication dates.",
         }
 
+    def section_findings(self, heading):
+        if self.single_section:
+            return self.findings
+        return [f for f in self.findings if f["subject"] == heading]
+
     def writing_evidence(self, draft):
         if self.method == "hybrid" and draft.get("missing"):
             heading = draft["missing"][0]
-            if heading in self.subjects:
-                return [f for f in self.findings if f["subject"] == heading]
+            if heading in self.subjects or self.single_section:
+                return self.section_findings(heading)
         return self.findings
 
     def matches(self, evidence_id, quote):
@@ -482,14 +503,20 @@ class ResearchGraph:
             item["id"]: item for item in self.evidence.values() if item["id"] in self.active_ids
         }
         chosen = []
-        for item in findings:
+        for index, item in enumerate(findings, 1):
             source = by_id.get(item["id"])
+            if not source:
+                raise Unavailable(
+                    f"Finding {index} uses unavailable evidence ID {item['id']}. "
+                    f"Use only current subject IDs {sorted(by_id)}. "
+                    "Omit unsupported findings and explain any limitations."
+                )
+            if not item["finding"].strip():
+                raise Unavailable(
+                    f"Finding {index} must state what evidence ID {item['id']} supports."
+                )
             if self.method == "hybrid" and not self.matches(item["id"], item.get("quote", "")):
                 raise Unavailable("Match the finding to a passage read for this subject.")
-            if not source or not item["finding"].strip():
-                raise Unavailable(
-                    "Use evidence IDs from full-text pages or PDF passages and state what each supports."
-                )
             chosen.append(
                 {
                     **source,
@@ -586,7 +613,15 @@ class ResearchGraph:
         if stage == Stage.DONE:
             return ""
         if stage == Stage.WRITE and draft and draft["missing"]:
-            return "Call files__write_section now. Use the exact first heading in draft.missing and its supporting evidence_ids."
+            return (
+                f"Call files__write_section now. Use the first heading in draft.missing "
+                f"exactly ({draft['missing'][0]!r}) and its supporting evidence_ids."
+            )
+        if stage == Stage.WRITE and draft.get("missing_citations"):
+            return (
+                f"Correct uncited evidence IDs {draft['uncited_evidence_ids']} with "
+                "files__write_section. Replace the relevant section using its exact heading."
+            )
         if stage == Stage.COLLECT and self.gap:
             return "Investigate the outstanding question with a named web search or page read. Return a tool call now."
         return {
@@ -629,14 +664,14 @@ class ResearchGraph:
                 "Use web__scope to identify distinct subjects required by the original request before searching. "
                 "For a broad field survey use multiple complementary subjects including foundational advances, "
                 "practical applications and infrastructure. Include explicitly requested subjects. "
-                "Keep a focused question narrow. Avoid introduction, summary and conclusion as research subjects."
+                "Keep a focused question narrow. Use a single subject when the user requests one section. Avoid introduction, summary and conclusion as research subjects."
             )
         if phase == Stage.COVERAGE:
             return common + (
                 "Compare findings across all subjects against the original request. Check whether sources are independent, current and directly support each claim. Treat unresolved weak subjects as background or gaps only. "
                 "Call web__coverage with a concrete assessment of scope, evidence strength and contradictions. "
                 "If a material gap is researchable, set revisit to the subject to investigate further or a missing subject. "
-                "Otherwise omit revisit and explain remaining limitations in synthesis."
+                "Otherwise omit revisit and supply a concise report title. Franki starts the draft from the approved subjects."
             )
         if self.subject:
             common += "Only investigate current_subject. Prior findings are retained. Submit fresh evidence IDs only. "
@@ -669,6 +704,12 @@ class ResearchGraph:
             return (
                 common
                 + f"Call files__read_draft with offset {draft['review_from']} now. Check the full report."
+            )
+        if self.single_section and draft and draft["missing"]:
+            return common + (
+                "Call files__write_section once with heading Findings. Combine all subjects in "
+                "one concise answer without subheadings. Explain limitations and include all "
+                "supporting evidence_ids. Links are added automatically."
             )
         if draft and draft["missing"] == ["Synthesis"]:
             return common + (

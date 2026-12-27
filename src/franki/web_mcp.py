@@ -430,6 +430,10 @@ def create_server(config, valid, workspace=None):
                     "coverage",
                     "Evaluate all subjects together. Omit revisit to accept coverage. Supply a subject heading in revisit to research a specific gap first.",
                     {
+                        "title": {
+                            "type": "string",
+                            "description": "Short title for the approved report.",
+                        },
                         "assessment": {"type": "string", "minLength": 1, "maxLength": 1600},
                         "revisit": {"type": "string", "maxLength": 150},
                     },

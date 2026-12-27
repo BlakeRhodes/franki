@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
+from copy import deepcopy
 from datetime import timedelta
 from pathlib import Path
 from time import perf_counter
@@ -346,6 +347,15 @@ class Toolbox:
                 else:
                     fields.pop("evidence_ids")
                 tool["parameters"] = {**schema, "properties": fields, "required": list(fields)}
+            if graph and tool["name"] == "web__analyze":
+                # Provider hints only. The graph checks IDs again at execution.
+                schema = deepcopy(tool["parameters"])
+                findings = schema["properties"]["findings"]
+                if graph.active_ids:
+                    findings["items"]["properties"]["id"]["enum"] = sorted(graph.active_ids)
+                else:
+                    findings["maxItems"] = 0
+                tool["parameters"] = schema
             if graph and tool["name"] == "web__search":
                 tool["parameters"] = {**tool["parameters"], "required": ["query", "source"]}
                 tool["description"] = (
