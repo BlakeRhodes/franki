@@ -73,6 +73,13 @@ main:has(#console:not([hidden]) #panel-debug:not([hidden])){
 #debug-log .component{color:#70c9dc}
 #debug-log .tools{color:#c6b5ff}
 #debug-log .web{color:#7ae1c2}
+#debug-log .research{color:#ffcb86}
+#log-activity:not(:empty){
+  color:#b2e9cf;background:#13241f;border-bottom:1px solid #354b43;
+  padding:8px 16px;font:13px/20px "DejaVu Sans Mono",monospace;
+  white-space:pre-wrap;overflow-wrap:anywhere;max-height:20vh;overflow:auto
+}
+#log-checked{color:#93a5ac;font-variant-numeric:tabular-nums}
 #debug-log .DEBUG{color:#91adf3}
 #debug-log .INFO{color:#77d69c}
 #debug-log .WARN{color:#ffcd72}

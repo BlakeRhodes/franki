@@ -11,7 +11,7 @@ from langsmith import tracing_context
 from franki.confirmation import PromptRequired
 from franki.resources import Usage
 from franki.shell import referenced_outputs
-from franki.timing import current, stage
+from franki.timing import CallTrace, actor, current, wait_for_voice
 
 # Catch short spoken claims that would otherwise skip the long-answer delivery check.
 FILE_CLAIM = re.compile(
@@ -155,8 +155,7 @@ class Agent:
         ]
 
     async def reason(self):
-        if idle := getattr(self.toolbox, "foreground_idle", None):
-            await idle.wait()
+        await wait_for_voice(getattr(self.toolbox, "foreground_idle", None))
         if self.toolbox and self.toolbox.policy.privacy_changed():
             raise ResponseError("Privacy settings changed. Retry this recording if needed.")
         if self.toolbox and self.toolbox.is_current and not self.toolbox.is_current():
@@ -225,21 +224,16 @@ class Agent:
                 messages.append(
                     {"role": "user", "content": "Continue the requested report. " + action}
                 )
-        self.usage.models += 1
-        event("agent", f"Model request {self.usage.models} started")
-        with stage("model_requests"):
+        role = actor.get() or ("report" if self.workspace and self.workspace.graph else "reply")
+        with CallTrace.model(self.usage, role) as trace:
             step = await self.request(messages, extra)
-        self.calls = list(step.calls)
-        count = len(self.calls)
-        event(
-            "agent",
-            f"Model request {self.usage.models} returned · {count} tool call"
-            + ("" if count == 1 else "s"),
-        )
+            self.calls = list(step.calls)
+            count = len(self.calls)
+            trace.finish(f"returned · {count} tool call" + ("" if count == 1 else "s"))
         self.answer = step.answer.strip()
         if self.calls:
             if self.toolbox is None:
-                self.usage.tools += count
+                CallTrace.blocked_tools(self.usage, count, "no tools connected")
                 raise ResponseError("The model requested a tool that is not connected.")
             self.exchanges.append(list(step.continuation))
         elif not self.answer:

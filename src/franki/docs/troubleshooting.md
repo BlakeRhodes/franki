@@ -8,13 +8,21 @@ The newest lines are at the bottom. **Live** checks about once a second while th
 
 - **INFO+** shows the normal flow, warnings and errors. Choose **WARN+** or **ERROR** to narrow it down. **DEBUG+** adds stage times.
 - **Older** and **Newer** page through 20 recordings at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
+- Choose **Reports** with **All requests** to follow background work while you keep talking. Select a report ID in the request menu to isolate one run. **Latest request** follows the newest recording, which may be a different conversation. Active and recent reports stay on the newest page even after their recordings move to an older page.
+- Choose **Model and tool calls** to follow numbered requests, including topic selection, specialist work, research subagents, fact checks and spoken reply repairs. A start line appears before a result is available. Match the recording or report ID and call number to the outcome and duration. Voice detection, transcription and speech synthesis also appear here. The model usage total counts language model calls.
 - Choose **Tools and sources** to see available tools, numbered calls, source lookups and outcomes. Match a start and completion by recording ID and call number. A denied call never ran. A confirmation request waits for a separate voice reply. Retries and startup recovery have no tools.
 - Choose **Web research** for the web mode, [source names, fallback and result counts](web.md). Listing available sources makes no lookup. A model round with zero tool calls can follow an earlier round that used tools. Check the whole request.
 - Choose **Agent and working sounds** for request starts, checks and interruptions. **DEBUG+** includes working sound clips. If Franki is silent, open **Franki configuration → Working sounds** and try **Preview in browser** or **Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
 - Choose **Confirmations** to follow requests, playback, unclear replies, approvals, cancellations, expiries and outcomes. The highlighted `franki.confirm` line shows details while a decision is pending. When the action ends, the history keeps its status without the private arguments.
 - Choose **Context** to inspect the history selected for a conversation. The `franki.context` line shows recent exchanges, older topic history, tool summaries, archive matches and estimated history tokens. At **DEBUG+** the latest 12 included recording IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
-- Times use the browser’s time zone. Older recordings may lack precise timings. A **Reply summary** at the response time means the call time is unknown. A retry replaces the previous attempt’s timing. Franki keeps up to 512 events per attempt and flags any truncation.
+- Times use the browser’s time zone. Older recordings may lack precise timings. A **Reply summary** at the response time means the call time is unknown. A retry replaces the previous attempt’s timing. New attempts have no event count limit. The log flags older histories that were truncated. [Response retention](operations.md) still applies.
 - **Security** and **Confirmations** show recent activity across requests. Their IDs identify device sessions, which can span multiple recordings.
+
+## Follow a long report
+
+Watch the line below the log for the current operation and elapsed time. **Checked** shows when the console last refreshed successfully. If that clock advances while the same model request is running, Franki is still waiting for that call. A timer measures elapsed time and cannot predict completion. Pausing hides live timers. Copying includes the timestamped events.
+
+A queued report may be waiting for another report or for a voice request. After it starts, look for subject counts, source lookups, evidence gaps, section writing, review and publication. On failure, check the last stage and the error line. Franki shows recognized provider problems without saving raw error responses. Check **Files** for verified publication.
 
 ## Find the stopping point
 
@@ -88,7 +96,7 @@ In `franki.speech`, **firstAudio** is the time in milliseconds from the host rec
 
 At **DEBUG+**, compare queue waits, transcription, topic selection, MCP discovery, generation, synthesis and audio delivery. Model and tool calls are included in generation. First-use model loading is included in transcription or synthesis. Avoid adding substeps to their parents. Compare a cold start with a few similar follow-up requests.
 
-The latest attempt’s `.timing.json` stores elapsed seconds, stage counts, milestones and model metadata. Missing acknowledgements are not successful playback. An unanswered or interrupted provider call can already have incurred charges.
+The latest attempt’s `.timing.json` stores elapsed seconds, stage counts, milestones and model metadata. The matching `.events.jsonl` records events as they happen. Background reports have separate `.research.timing.json` and `.research.events.jsonl` files. Missing acknowledgements are not successful playback. An unanswered or interrupted provider call can already have incurred charges.
 
 ## Limits that can delay work
 

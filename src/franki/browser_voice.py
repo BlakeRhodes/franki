@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from franki.listening import RATE
+from franki.timing import CallTrace
 
 
 class BrowserVoice:
@@ -30,8 +31,9 @@ class BrowserVoice:
         except (ConnectionError, TimeoutError, RuntimeError):
             pass  # A tab closing must not disrupt the shared workers.
 
-    def begin(self):
+    def begin(self, timing=None):
         self.stop()
+        self.timing = timing
         self.next_sample = 3 * RATE
 
     def update(self, pcm):
@@ -39,7 +41,7 @@ class BrowserVoice:
         if count < self.next_sample or self.task and not self.task.done():
             return
         self.next_sample = count + 3 * RATE
-        self.task = asyncio.create_task(self.preview(bytes(pcm)))
+        self.task = asyncio.create_task(self.preview(bytes(pcm), self.timing))
 
     def stop(self):
         if self.task:
@@ -53,11 +55,12 @@ class BrowserVoice:
             path.write_bytes(self.wav_bytes(pcm))
             return self.worker.transcriber.transcribe(path)["text"]
 
-    async def preview(self, pcm):
+    async def preview(self, pcm, timing):
         try:
-            text = await asyncio.get_running_loop().run_in_executor(
-                self.worker.executor, self.transcribe, pcm
-            )
+            with CallTrace("stt", "Whisper browser draft", timing=timing):
+                text = await asyncio.get_running_loop().run_in_executor(
+                    self.worker.executor, self.transcribe, pcm
+                )
             if text:
                 await self.socket.send_json({"type": "draft", "text": text})
         except Exception:  # noqa: BLE001 - Drafts must not interrupt the actual recording.

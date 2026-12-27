@@ -11,6 +11,7 @@ Franki stores private state in `.local/` under its working directory by default.
 | `settings.json` | Pairing and service credentials, model, prompt, permissions, working sounds and retention |
 | `network.json` | Optional reserved address pair for LAN audio |
 | `recordings/` | Browser (`browser-*.wav`) and Echo (`atom-*.wav`) recordings, transcript text and JSON, response text and JSON, speech status and timings |
+| `recordings/*.events.jsonl` | Timestamped events for voice requests and background reports. These follow response retention and count toward recording storage. |
 | `recordings/*.research.json` and `*.research.timing.json` | Report tracking IDs, status, file references and diagnostics. These follow response retention. |
 | `files/` | [Markdown answers](tools.md) shown in **Files**. Recording retention, recording storage limits and forgetting conversations leave these documents in place. |
 | `research/papers/` | Downloaded PDFs used by active requests or cited by published documents |

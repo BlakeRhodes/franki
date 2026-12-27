@@ -98,6 +98,7 @@ class ResearchGraph:
         self.limits = ""
         self.blocked = set()
         self.last_stage = None
+        self.last_detail = ""
 
     @property
     def subject(self):
@@ -272,9 +273,16 @@ class ResearchGraph:
 
     def actions(self, draft):
         stage = self.stage(draft)
-        if stage != self.last_stage:
-            log(f"Report stage · {stage.value}")
-            self.last_stage = stage
+        detail = ""
+        if self.subject:
+            number = self.subjects.index(self.subject) + 1
+            detail = f" · subject {number} of {len(self.subjects)}"
+        elif stage == Stage.WRITE and draft:
+            total = len(draft["outline"])
+            detail = f" · {total - len(draft['missing'])} of {total} sections written"
+        if (stage, detail) != (self.last_stage, self.last_detail):
+            log(f"Report stage · {stage.value}{detail}")
+            self.last_stage, self.last_detail = stage, detail
         match stage:
             case Stage.DEEP | Stage.HYBRID:
                 return COLLECT | {"web__research"}

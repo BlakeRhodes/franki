@@ -157,6 +157,7 @@ class Receiver:
         self.auth_failures = MinuteLimit(5)
         self.rejected_sources = MinuteLimit(5)
         self.captures = MinuteLimit(12)
+        self.capturing = None
         previous = sorted(self.recordings.glob("*.wav"), key=lambda path: path.stat().st_mtime)
         if previous:
             self.last_recording = previous[-1].name
@@ -307,6 +308,8 @@ class Receiver:
         )
 
         def reset_capture():
+            if speaker.capturing:
+                self.capturing = None
             if browser_client:
                 browser_client.stop()
             if self.confirmations.session is ws:
@@ -388,8 +391,13 @@ class Receiver:
                                 )
                                 continue
                             pcm = bytearray()
+                            source = "browser" if browser else "atom"
+                            filename = f"{source}-{uuid4().hex}.wav"
+                            destination = self.recordings / filename
+                            timing = TurnTiming(destination, "capture_end_received")
+                            self.capturing = timing
                             if browser_client:
-                                browser_client.begin()
+                                browser_client.begin(timing)
                             endpoint = None
                             if self.turns:
                                 self.turns.new_capture()
@@ -403,7 +411,7 @@ class Receiver:
                         elif (
                             action == "tap" and tap_to_talk and pcm is not None and endpoint is None
                         ):
-                            endpoint = TapEndpoint()
+                            endpoint = TapEndpoint(timing)
                         elif action == "end" and pcm is not None:
                             end_received = perf_counter()
                             if browser_client:
@@ -423,10 +431,8 @@ class Receiver:
                                 )
                                 continue
                             data = wav_bytes(bytes(pcm))
-                            source = "browser" if browser else "atom"
-                            filename = f"{source}-{uuid4().hex}.wav"
-                            destination = self.recordings / filename
-                            timing = TurnTiming(destination, "capture_end_received", end_received)
+                            self.capturing = None
+                            timing.capture_finished(end_received)
                             timing.device_session = session
                             timing.speaker = speaker
                             if browser_client:
@@ -899,6 +905,7 @@ class Receiver:
                     "response.json",
                     "speech.json",
                     "timing.json",
+                    "research.timing.json",
                 }:
                     path = self.recordings / (stem + ".wav")
                 else:
@@ -914,7 +921,9 @@ class Receiver:
                 else:
                     times.setdefault(path, timestamp)
             paths = sorted(((stamp, path) for path, stamp in times.items()), reverse=True)
-            for captured_at, path in paths[offset : offset + limit]:
+            reports = {r["recording"]: r for r in self.research.public()} if self.research else {}
+            selected = paths[offset : offset + limit]
+            for captured_at, path in selected:
                 records.append(
                     {
                         "recording": path.name,
@@ -925,14 +934,33 @@ class Receiver:
                         "audio_available": path.is_file(),
                         "response": ResponseWorker.result(path),
                         "speech": SpeechWorker.result(path),
-                        "timing": TurnTiming.read(path),
-                        "research_timing": TurnTiming.read(path, research=True),
+                        "timing": TurnTiming.snapshot(path),
+                        "research_timing": TurnTiming.snapshot(path, research=True),
+                        "research": reports.pop(path.name, None),
                     }
                 )
             page = {
                 "recordings": records,
                 "next_offset": offset + limit if offset + limit < len(paths) else None,
             }
+            if not offset and self.capturing:
+                page["capture"] = {
+                    "recording": self.capturing.recording.name,
+                    "capturing": True,
+                    "timing": self.capturing.live_data(),
+                }
+            # A long report may outlast a full page of subsequent voice requests.
+            # Keep active and recent reports reachable without changing pagination.
+            if not offset and reports:
+                page["other_reports"] = [
+                    {
+                        "recording": path.name,
+                        "research": reports[path.name],
+                        "research_timing": TurnTiming.snapshot(path, research=True),
+                    }
+                    for _, path in paths
+                    if path.name in reports
+                ]
             # Full action details live only while the proposal is active.
             if offset == 0 and (pending := self.confirmations.public()):
                 page["confirmation"] = pending

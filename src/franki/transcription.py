@@ -12,7 +12,7 @@ from time import perf_counter
 from franki import assets
 from franki.retention import QUEUE_SIZE
 from franki.storage import write_private
-from franki.timing import TurnTiming, current, metadata, stage
+from franki.timing import CallTrace, TurnTiming, current, metadata, stage
 
 MODEL = "small.en"
 
@@ -130,8 +130,7 @@ class TranscriptionWorker:
                     path.with_suffix(".json"),
                     json.dumps({"recording": path.name, "status": "transcribing", "text": ""}),
                 )
-                timing.event("stt", "Transcription started")
-                with stage("transcription"):
+                with stage("transcription"), CallTrace("stt", "Whisper transcription"):
                     result = await asyncio.get_running_loop().run_in_executor(
                         self.executor, copy_context().run, self.transcriber.transcribe, path
                     )

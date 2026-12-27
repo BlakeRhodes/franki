@@ -458,6 +458,52 @@ test('browser acknowledges only finished playback and drops cancelled audio', ()
   assert.equal(events.filter(event => event.type === 'speaker_finished').length,1);
 });
 
+test('a live report keeps all calls, including nested work, past the old event window', () => {
+  const started_at = '2026-01-01T00:00:00Z';
+  const events = Array.from({length:1500}, (_, i) => ({
+    component:i % 2 ? 'tools' : 'agent', message:'step ' + i, call:true, elapsed:i, level:'INFO'
+  }));
+  const job = {id:'job01', status:'running', stage:'collect', started:started_at};
+  const record = {
+    recording:'atom-first.wav', captured_at:started_at, research:job,
+    transcription:{status:'completed', text:'private transcript'},
+    research_timing:{started_at, events, metadata:{report_id:job.id}, active:[
+      {component:'agent', label:'Model request 44 · research subagent', seconds:125.9},
+      {component:'tools', label:'#15 web.read', seconds:3.5}
+    ]}
+  };
+  const rows = context.logEntries([record], []);
+  for (const source of ['reports','calls','web']) {
+    const calls = context.filterEntries(rows, source, 'INFO', 'job01');
+    assert.equal(calls.length, 1500);
+    assert.match(calls[0].line, /step 0$/);
+    assert.match(calls.at(-1).line, /step 1499$/);
+  }
+  const live = context.activityEntries([record]);
+  assert.equal(context.filterEntries(live, 'calls', 'INFO', '').length, 2);
+  assert.match(live[0].line, /first.*job01.*collect.*Model request 44.*2m 5s elapsed/);
+  assert.equal(context.filterEntries(live, 'reports', 'INFO', '', 'second').length, 0);
+  assert.equal(context.filterEntries(live, 'web', 'WARN', '').length, 0);
+  assert.equal(context.filterEntries(live, 'tools', 'INFO', 'read').length, 1);
+  record.research_timing.active = [];
+  record.research.status = 'completed';
+  assert.equal(context.activityEntries([record]).length, 0);
+});
+
+test('queued work and interrupted attempts remain distinct from running operations', () => {
+  const started = '2026-01-01T00:00:00Z';
+  const job = {id:'old', status:'queued', started};
+  const record = {recording:'atom-old.wav', research:job};
+  const live = context.activityEntries([record], Date.parse(started) + 113000);
+  assert.match(live[0].line, /queued.*1m 53s/);
+  job.status = 'interrupted';
+  job.finished = '2026-01-01T00:03:00Z';
+  assert.equal(context.activityEntries([record]).length, 0);
+  const rows = context.logEntries([record], []);
+  assert.equal(rows.length, 2);
+  assert.match(rows.at(-1).line, /WARN.*interrupted/);
+});
+
 test('resource totals survive omitted events and appear in the agent filter', () => {
   const resources = {
     model_requests:60, tool_attempts:59, input_tokens:600, output_tokens:40,

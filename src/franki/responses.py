@@ -31,7 +31,7 @@ from franki.settings import (
     validate_ollama_url,
 )
 from franki.storage import write_private
-from franki.timing import TurnTiming, current, metadata, stage
+from franki.timing import CallTrace, TurnTiming, current, metadata, stage
 from franki.transcription import TranscriptionWorker
 
 
@@ -458,8 +458,7 @@ class ResponseClient:
                     raise ResponseError("Privacy settings changed.")
                 if timing:
                     timing.event("verify", "Repairing spoken delivery without tools")
-                usage.models += 1
-                with stage("model_requests"):
+                with CallTrace.model(usage, "spoken delivery repair"):
                     correction = await provider(
                         [
                             {
@@ -663,14 +662,14 @@ class ResponseClient:
         raw_calls = message.get("tool_calls") or []
         if not isinstance(raw_calls, list):
             if timing := current.get():
-                timing.usage.tools += 1
+                CallTrace.blocked_tools(timing.usage, 1, "invalid tool-call list")
             raise ResponseError("Ollama returned an invalid tool-call list.")
         calls = []
         for call in raw_calls:
             function = call.get("function") if isinstance(call, dict) else None
             if not isinstance(function, dict) or not isinstance(function.get("name"), str):
                 if timing := current.get():
-                    timing.usage.tools += len(raw_calls)
+                    CallTrace.blocked_tools(timing.usage, len(raw_calls), "invalid tool-call batch")
                 raise ResponseError("Ollama returned a tool call without a valid function name.")
             identifier = call.get("id")
             calls.append(
@@ -689,8 +688,12 @@ class ResponseClient:
         return Step(answer, calls, [{k: v for k, v in message.items() if k != "thinking"}])
 
     async def choose_topic(self, text, config, candidates, active) -> dict:
-        if timing := current.get():
-            timing.usage.models += 1
+        timing = current.get()
+        usage = timing.usage if timing else Usage()
+        with CallTrace.model(usage, "topic selection", measure=False):
+            return await self._choose_topic(text, config, candidates, active)
+
+    async def _choose_topic(self, text, config, candidates, active):
         value = json.dumps(
             {
                 "utterance": text,
@@ -943,7 +946,7 @@ class ResponseWorker:
         else:
             if timing:
                 timing.event("context", "Selecting conversation history")
-            with stage("topic_selection"):
+            with stage("topic_selection", ("context", "Selecting conversation history")):
                 context = await self.conversations.prepare(self.client, text, config, path.name)
             topic = context.topic
             result["topic_routing_error"] = context.routing_error
@@ -1136,7 +1139,7 @@ class ResponseWorker:
                 write_private(self.sidecar(path), json.dumps(result))
                 timing.event("response", f"Generating reply · {config.provider} · {config.model}")
                 usage.start()
-                with stage("response"):
+                with stage("response", ("response", "Generating reply")):
                     answer = await self.answer(transcript["text"], config, path, result)
                 timing.mark("response_ready")
                 result["text"] = answer

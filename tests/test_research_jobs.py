@@ -7,8 +7,10 @@ import pytest
 from test_research_graph import REQUEST, SOURCES
 from test_turns import echo, reply, tool, until
 
+from franki.agent import ResponseError
 from franki.research_jobs import ResearchJobs
 from franki.settings import FeatureFlags
+from franki.timing import TurnTiming
 from franki.web_mcp import Research
 
 
@@ -125,3 +127,25 @@ async def test_unverified_research_cannot_notify_success(tmp_path, monkeypatch):
         await until(lambda: json.loads(record.read_text())["status"] == "failed")
         assert not list((tmp_path / "files").glob("*.md"))
         assert "couldn't finish" in h.result(await h.say("Report status?"))["text"]
+
+
+@pytest.mark.parametrize(
+    "error", [ResponseError("Context window exceeded."), RuntimeError("secret payload")]
+)
+async def test_report_failure_records_stage_and_only_user_safe_diagnoses(
+    tmp_path, monkeypatch, error
+):
+    async with echo(tmp_path, monkeypatch, [error]) as h:
+        h.settings.save_research(SOURCES)
+        turn = await h.say(REQUEST)
+        path = turn.recording
+        await until(lambda: TurnTiming.read(path, research=True)["status"] == "research_failed")
+        events = TurnTiming.read(path, research=True)["events"]
+        assert events[0]["message"].startswith("Queued")
+        failures = [e["message"] for e in events if e["level"] == "ERROR"]
+        assert "Model request 1" in failures[0] and "failed" in failures[0]
+        assert "Report failed · stage scope" in failures[-1]
+        assert (
+            "Context window exceeded." if isinstance(error, ResponseError) else "RuntimeError"
+        ) in failures[-1]
+        assert "secret payload" not in str(events)

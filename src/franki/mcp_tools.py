@@ -30,7 +30,7 @@ from franki.policy import Decision, ToolPolicy
 from franki.research_graph import COLLECT, MANAGED, ResearchGraph, Stage
 from franki.resources import Usage
 from franki.shell import MAX_TIMEOUT
-from franki.timing import current, stage
+from franki.timing import CallTrace, actor, current, stage
 from franki.tool_selection import DRAFT, PAPERS, SEARCH, WEB, ToolSelection
 from franki.web_mcp import create_server as create_web_server
 
@@ -377,10 +377,37 @@ class Toolbox:
     async def invoke(self, name: str, arguments, call_id: str | None = None) -> ToolMessage:
         """Use one call format for both providers, without logging arguments or results."""
         self.usage.tools += 1
+        # MCP dispatch logs at authorization and execution. Local discovery,
+        # delegation and evidence reads can finish without entering dispatch.
+        if name in self.routes:
+            return await self._invoke(name, arguments, call_id)
+        known = (
+            name == SEARCH["name"]
+            or (self.capabilities and name in self.capabilities.virtual)
+            or (self.evidence_reader and name == self.evidence_reader.name)
+        )
+        with CallTrace.tool(self.usage, name if known else "unknown tool") as trace:
+            try:
+                result = await self._invoke(name, arguments, call_id)
+            except PromptRequired:
+                trace.finish("paused for confirmation")
+                raise
+            except LocalReply:
+                trace.finish("returned locally")
+                raise
+            if result.status == "error":
+                trace.finish("failed", "ERROR")
+            else:
+                trace.finish("completed")
+            return result
+
+    async def _invoke(self, name, arguments, call_id):
         if call_id:
             if call_id in self._provider_calls:
                 if timing := current.get():
-                    timing.event("tools", "Duplicate call ID · blocked", "WARN")
+                    timing.event(
+                        "tools", f"#{self.calls} Duplicate call ID · blocked", "WARN", call=True
+                    )
                 if self.audit:
                     self.audit.record("policy", "duplicate_call", decision="deny", status="blocked")
                 return ToolMessage(
@@ -414,6 +441,8 @@ class Toolbox:
                 or not isinstance(arguments, dict)
                 or (self._visible is not None and name not in self._visible)
             ):
+                if name in self.routes and (timing := current.get()):
+                    timing.event("tools", f"#{self.calls} {name} · unavailable", "WARN", call=True)
                 return ToolMessage(
                     content=json.dumps({"ok": False, "error": "Unavailable capability."}),
                     name=name,
@@ -437,6 +466,13 @@ class Toolbox:
                 and name == "files__start_draft"
                 and bool(arguments.get("source")) != self.revision
             ):
+                if timing := current.get():
+                    timing.event(
+                        "tools",
+                        f"#{self.calls} files.start_draft · invalid source",
+                        "WARN",
+                        call=True,
+                    )
                 return ToolMessage(
                     content=json.dumps(
                         {"ok": False, "error": "Provide a read source only for a revision."}
@@ -485,8 +521,9 @@ class Toolbox:
         trace = {"server": server, "tool": original}
 
         started = None
-        if timing:
-            label = f"#{self.calls} {name.replace('__', '.', 1)}"
+        label = f"#{self.calls} {name.replace('__', '.', 1)}"
+        if role := actor.get():
+            label += f" · {role}"
 
         def log(decision, status):
             nonlocal started
@@ -519,7 +556,7 @@ class Toolbox:
                     outcome += f" · {perf_counter() - started:.3f}s"
                 elif status == "started":
                     started = perf_counter()
-                timing.event("tools", f"{label} · {outcome}", level)
+                timing.event("tools", f"{label} · {outcome}", level, call=True)
             return audited
 
         authorization = "deny"
@@ -638,7 +675,7 @@ class Toolbox:
                     self.research_only = True
                     if original in {"research", "search", "read", "browse", "download_paper"}:
                         self.workspace.restricted = True
-                with stage("tool_calls"):
+                with stage("tool_calls", ("tools", label)):
                     if action is not None and server in {"computer", "memory"}:
                         result = await session.call_tool(
                             original, arguments, meta={"approved_state": action.state}
@@ -929,6 +966,8 @@ class MCPRegistry:
             specs = [{"name": name} for name in builtins]
             if not background and (not self.policy.privacy or self.policy.privacy.share_files):
                 specs.extend(self.external_servers[:8])
+            if timing:
+                timing.event("mcp", f"Connecting to {len(specs)} tool servers")
             for spec in specs:
                 child = await stack.enter_async_context(AsyncExitStack())
                 try:

@@ -58,6 +58,8 @@
         <select id="log-source" aria-label="Log source">
           <option value="all">All sources</option>
           <option value="recording">Recordings</option>
+          <option value="calls">Model and tool calls</option>
+          <option value="reports">Reports</option>
           <option value="tools">Tools and sources</option>
           <option value="web">Web research</option>
           <option value="agent">Agent and working sounds</option>
@@ -78,10 +80,12 @@
       <pre id="debug-log" tabindex="0" role="textbox" aria-multiline="true" aria-readonly="true"
         aria-label="Franki debug log in chronological order" aria-describedby="debug-log-status"
         data-placeholder="Loading events…"></pre>
+      <div id="log-activity" aria-label="Work in progress"></div>
       <div class="log-footer">
         <button type="button" id="older" disabled>← Older</button>
         <button type="button" id="newer" disabled>Newer →</button>
         <span id="debug-log-status" role="status"></span>
+        <span id="log-checked"></span>
         <button type="button" id="retry" disabled title="Retry the newest recording without tools or history. Browser retries give a written reply only. Provider charges may apply.">Retry latest</button>
       </div>
     </div>

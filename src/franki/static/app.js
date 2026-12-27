@@ -103,20 +103,96 @@ function confirmationOutcome(event) {
   })[event.confirmation] || event.confirmation;
 }
 
+function usageSummary(usage) {
+  return [
+    'Model requests ' + usage.model_requests, 'tool attempts ' + usage.tool_attempts,
+    usage.input_tokens + ' input and ' + usage.output_tokens + ' output tokens reported',
+    usage.active_seconds + 's active', usage.reason
+  ].join(' · ');
+}
+
+function reportTag(record) {
+  const id = record.research?.id || record.research_timing?.metadata?.report_id || record.response?.research?.id;
+  return id ? 'Report ' + id : 'Report';
+}
+
+function elapsedLabel(seconds) {
+  const whole = Math.max(0, Math.floor(seconds));
+  return whole < 60 ? whole + 's' : Math.floor(whole / 60) + 'm ' + whole % 60 + 's';
+}
+
+// Current operations are snapshots, never replayed as new history on each poll.
+function activityEntries(records, now = Date.now()) {
+  const rows = [];
+  for (const record of records) {
+    const id = recordingId(record.recording);
+    const job = record.research;
+    for (const report of [false, true]) {
+      const timing = report ? record.research_timing : record.timing;
+      const active = timing?.active || [];
+      const tag = report ? reportTag(record) + (job?.stage ? ' · ' + job.stage : '') + ' · ' : '';
+      function row(logger, message, call = false) {
+        rows.push({source:'recording', id, logger, report, call,
+          level:'INFO', line:singleLine('[' + id.slice(0,8) + '] ' + tag + message)});
+      }
+      for (const {component, label, seconds} of active) {
+        if (component === 'response' && active.length > 1) continue;
+        if (component === 'context' && active.some(item => item.component === 'agent')) continue;
+        row(component, label + ' · ' + elapsedLabel(seconds) + ' elapsed',
+          ['agent','tools','stt','speech'].includes(component));
+      }
+      if (!report || active.length || !['queued','running','stopping'].includes(job?.status)) continue;
+      const last = timing?.events?.at(-1);
+      const since = eventTime(timing?.started_at || job.started) + (last?.elapsed || 0) * 1000;
+      const age = Number.isFinite(since) ? ' · ' + elapsedLabel((now - since) / 1000) + ' since last update' : '';
+      row('research', job.status + (last ? ' · ' + last.message : '') + age);
+    }
+  }
+  return rows;
+}
+
 function logEntries(records, events, pending = null, notices = []) {
   const entries = [];
-  function add(time, level, source, id, logger, message, live = false) {
+  function add(time, level, source, id, logger, message, live = false, report = false, call = false) {
     const stamp = logTime(time);
     const context = ' --- [' + singleLine(id || 'host').slice(0, 8).padEnd(8) + '] ';
     const component = ('franki.' + logger).padEnd(15);
     const body = singleLine(message);
     const parts = [stamp, ' ' + level.padStart(5), context, component, ' : ' + body];
-    entries.push({time, level, source, id, logger, live, parts, line:parts.join('')});
+    entries.push({time, level, source, id, logger, live, report, call, parts, line:parts.join('')});
   }
   for (const record of records) {
     const {recording, transcription:stt, response:reply, speech, timing} = record;
     const id = recordingId(recording);
+    const research = record.research_timing;
+    const job = record.research;
+    if (research || job) {
+      const began = eventTime(research?.started_at || job?.started);
+      const report = (time, level, logger, message, call = false) =>
+        add(time, level, 'recording', id, logger, reportTag(record) + ' · ' + message, false, true, call);
+      const events = research?.events || [];
+      if (research?.truncated) report(began, 'WARN', 'research', 'Earlier events omitted by an older host');
+      if (!research?.metadata?.report_id) report(began, 'INFO', 'research', 'Queued' + (job?.method ? ' · ' + job.method : ''));
+      for (const event of events) {
+        report(began + event.elapsed * 1000, event.level, event.component, event.message, event.call);
+      }
+      if (job?.status === 'interrupted' && job.finished && research?.status !== 'research_interrupted') {
+        report(eventTime(job.finished), 'WARN', 'research', 'Host restarted · report interrupted');
+      }
+      const usage = research?.metadata?.resources;
+      if (usage && usage.reason !== 'running') {
+        report(began + (events.at(-1)?.elapsed || 0) * 1000, 'INFO', 'agent', usageSummary(usage));
+      }
+    }
+    if (!record.captured_at && !timing) continue;
     const start = eventTime(timing?.started_at);
+    if (record.capturing) {
+      add(start, 'INFO', 'recording', id, 'receiver', 'Recording started');
+      for (const event of timing.events || []) {
+        add(start + event.elapsed * 1000, event.level, 'recording', id, event.component, event.message, false, false, event.call);
+      }
+      continue;
+    }
     const capture = timing?.origin === 'capture_end_received' && Number.isFinite(start)
       ? start : eventTime(record.captured_at);
     const timeline = timing?.events || [];
@@ -146,27 +222,14 @@ function logEntries(records, events, pending = null, notices = []) {
         (meta.routing_version ? ' · build ' + meta.routing_version : ''));
     }
     if (reply?.topic?.title) log(has('response') ? answered : ready, 'INFO', 'topic', reply.topic.title);
-    if (timing?.truncated) log(start, 'WARN', 'timing', 'Earlier events omitted · showing the last 512');
+    if (timing?.truncated) log(start, 'WARN', 'timing', 'Earlier events omitted by an older host');
     for (const event of timeline) {
       const task = event.task ? '[' + event.task.slice(0, 8) + '] ' : '';
       const message = event.component === 'web' ? event.message.replace(/^weather #/, 'National Weather Service #') : event.message;
-      log(start + event.elapsed * 1000, event.level, event.component, task + message);
-    }
-    const research = record.research_timing;
-    if (research) {
-      const began = eventTime(research.started_at);
-      for (const event of research.events || []) {
-        log(began + event.elapsed * 1000, event.level, event.component, event.message);
-      }
+      add(start + event.elapsed * 1000, event.level, 'recording', id, event.component, task + message, false, false, event.call);
     }
     const usage = meta.resources;
-    if (usage) {
-      log(answered, 'INFO', 'agent', [
-        'Model requests ' + usage.model_requests, 'tool attempts ' + usage.tool_attempts,
-        usage.input_tokens + ' input and ' + usage.output_tokens + ' output tokens reported',
-        usage.active_seconds + 's active', usage.reason
-      ].join(' · '));
-    }
+    if (usage && usage.reason !== 'running') log(answered, 'INFO', 'agent', usageSummary(usage));
     const selection = meta.context;
     if (reply?.topic_routing_error) log(ready, 'WARN', 'topic', selection ?
       'Routing failed. Kept eligible recent exchanges.' : 'Routing failed, started fresh context');
@@ -264,8 +327,11 @@ function filterEntries(entries, source, level, search, request = '') {
   return entries.filter(entry =>
     (!request || (entry.source === 'recording' && entry.id === request)) &&
     (source === 'all' || entry.source === source || (source === 'confirmation' && entry.logger === 'confirm') ||
+      (source === 'reports' && entry.report) ||
+      (source === 'calls' && (entry.call || entry.logger === 'tools' ||
+        (['agent','research'].includes(entry.logger) && /model request \d+/i.test(entry.line)))) ||
       (source === 'tools' && ['tools','web','mcp','research','capability','specialist'].includes(entry.logger)) ||
-      (source === 'web' && (['web', 'research'].includes(entry.logger) ||
+      (source === 'web' && (entry.report || ['web', 'research'].includes(entry.logger) ||
         (entry.logger === 'tools' && /\bweb\./.test(entry.line)) ||
         (entry.logger === 'mcp' && entry.line.includes('web research')))) ||
       (source === 'agent' && ['agent', 'audio', 'plan', 'verify', 'capability', 'specialist'].includes(entry.logger)) ||
@@ -350,6 +416,7 @@ function lockPage() {
 const area = field('debug-log');
 let savedRetention;
 let entries = [];
+let activity = [];
 let following = true;
 let retryAvailable = false;
 let logVersion = 0;
@@ -392,9 +459,10 @@ function requestOptions(records, offset) {
   if (!offset && records.length) choices.push(['latest', 'Latest request']);
   for (const record of records) {
     const id = recordingId(record.recording);
-    const time = logTime(eventTime(record.captured_at)).slice(11,19);
-    const text = singleLine(record.transcription?.text || record.transcription?.status || '');
-    choices.push([id, [time, id.slice(0,8), text.slice(0,60)].filter(Boolean).join(' · ')]);
+    const time = logTime(eventTime(record.captured_at || record.timing?.started_at || record.research?.started)).slice(11,19);
+    const text = singleLine(record.capturing ? 'Recording…' : record.transcription?.text || record.transcription?.status || '');
+    const report = record.research || record.research_timing ? reportTag(record) : '';
+    choices.push([id, [report, time, id.slice(0,8), text.slice(0,60)].filter(Boolean).join(' · ')]);
   }
   // Do not close an open menu on each poll.
   if (select.options.length === choices.length && choices.every(([id, label], i) =>
@@ -409,12 +477,19 @@ function drawLog(reposition = false) {
   const select = field('log-request');
   select.disabled = recentEventsOnly(source);
   const request = select.disabled ? '' : select.value === 'latest' ? select.dataset.latest : select.value;
-  const visible = filterEntries(entries, source, field('log-level').value, field('log-search').value, request);
+  const matches = rows => filterEntries(rows, source, field('log-level').value, field('log-search').value, request);
+  const visible = matches(entries);
+  const progress = field('log-activity');
+  progress.textContent = following ? matches(activity).map(row => row.line).join('\n') : '';
   copyText = visible.filter(item => !item.live).map(item => item.line).join('\n');
   const text = visible.map(item => item.line).join('\n');
-  if (text !== area.textContent) {
+  const previous = area.textContent;
+  if (text !== previous) {
     const spans = document.createDocumentFragment();
-    for (const [index, item] of visible.entries()) {
+    const append = previous && text.startsWith(previous + '\n');
+    const first = append ? previous.split('\n').length : 0;
+    for (let index = first; index < visible.length; index++) {
+      const item = visible[index];
       if (index) spans.append('\n');
       const names = ['stamp', item.level, 'context', 'component ' + item.logger, item.live ? 'message waiting' : 'message'];
       item.parts.forEach((part, column) => {
@@ -424,7 +499,8 @@ function drawLog(reposition = false) {
         spans.append(span);
       });
     }
-    area.replaceChildren(spans);
+    if (append) area.append(spans);
+    else area.replaceChildren(spans);
     area.scrollLeft = 0;
     reposition = true;
   }
@@ -445,6 +521,7 @@ function follow(active) {
   const button = field('follow');
   button.setAttribute('aria-pressed', String(active));
   button.textContent = active ? 'Live' : 'Paused';
+  if (!active) field('log-activity').textContent = '';
   button.title = active ? 'Pause automatic updates' : 'Return to the latest events and resume updates';
   field('retry').disabled = !active || !retryAvailable;
 }
@@ -700,12 +777,18 @@ async function loadDebugLog(offset, manual = false) {
     historyOffset = offset;
     nextOffset = page.next_offset;
     const pending = !offset && !field('panel-debug').hidden ? page.confirmation : null;
-    requestOptions(page.recordings, offset);
-    entries = logEntries(page.recordings, offset ? [] : security.events, pending, offset ? [] : notices);
+    const records = [...page.recordings, ...(page.other_reports || [])];
+    if (page.capture) records.unshift(page.capture);
+    requestOptions(records, offset);
+    activity = activityEntries(records);
+    entries = logEntries(records, offset ? [] : security.events, pending, offset ? [] : notices);
+    field('log-checked').textContent = 'Checked ' + logTime(Date.now()).slice(11,19);
     drawLog(manual);
   } catch (error) {
     if (version === logVersion) {
       clearLiveProposal();
+      activity = [];
+      field('log-activity').textContent = '';
       field('debug-log-status').textContent = 'Refresh failed. ' + error.message;
     }
   } finally {
@@ -739,6 +822,8 @@ async function refresh() {
     clearLiveProposal();
     status.classList.remove('connected');
     status.textContent = 'Receiver unavailable';
+    activity = [];
+    field('log-activity').textContent = '';
     field('echo-button').textContent = '';
     field('debug-log-status').textContent = error.message;
   }

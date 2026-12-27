@@ -285,12 +285,15 @@ async def check_section(model, guard, box, request, heading):
 
 async def check_report(text, config, box):
     graph = box.workspace.graph
-    guard = RequestGuard(box)
+    guard = RequestGuard(box, "fact checker")
     try:
         async with deep_research.research_model(config) as model:
+            model = deep_research.observed_model(model, box)
             while pending := graph.unchecked(box.workspace.status()):
                 guard.check()
                 box.refresh_tools()
+                total = len(box.workspace.status()["outline"])
+                log(f"Fact check · checking section {total - len(pending) + 1} of {total}")
                 await check_section(model, guard, box, text, pending[0])
     except ResponseError:
         raise

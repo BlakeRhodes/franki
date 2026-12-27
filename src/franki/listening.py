@@ -1,6 +1,7 @@
 """Find the end of a tapped utterance in the existing local PCM stream."""
 
 import asyncio
+from time import perf_counter
 
 import numpy as np
 
@@ -29,7 +30,8 @@ def speech_end(pcm):
 class TapEndpoint:
     """One detector per tap. Measure silence in received audio, never network delays."""
 
-    def __init__(self):
+    def __init__(self, timing=None):
+        self.timing = timing
         self.next_check = CHECK_INTERVAL
         self.last_voice = None
         self.reason = None
@@ -41,11 +43,21 @@ class TapEndpoint:
             return False
         self.next_check = length + CHECK_INTERVAL
         start = max(0, length - WINDOW)
+        started = perf_counter()
         try:
             end = await asyncio.to_thread(speech_end, pcm[start * 2 :])
         except Exception:  # noqa: BLE001 - Manual stop and the Echo time limit still work.
             self.failed = True
             return False
+        finally:
+            if self.timing:
+                result = "failed" if self.failed else "returned"
+                self.timing.event(
+                    "stt",
+                    f"Silero voice detection · {result} · {perf_counter() - started:.3f}s",
+                    "WARN" if self.failed else "INFO",
+                    call=True,
+                )
         if end is not None:
             self.last_voice = max(self.last_voice or 0, start + end)
         if self.last_voice is None:

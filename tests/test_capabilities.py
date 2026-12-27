@@ -269,6 +269,12 @@ async def test_web_handoff_readable_only_by_writer(tmp_path, monkeypatch):
         h.settings.save_research(SOURCES)
         timing = await h.say("Read this and make a briefing.")
         assert h.result(timing)["text"] == "Your briefing is ready."
+        calls = [e["message"] for e in timing.data["events"] if e.get("call")]
+        assert any("web.read · knowledge.search specialist · started" in m for m in calls)
+        assert any("evidence.read · documents.create specialist · completed" in m for m in calls)
+        assert any("Model request 2 · knowledge.search specialist" in m for m in calls)
+        assert any("documents.create · completed" in m for m in calls)
+        assert "original source text" not in str(calls) and url not in str(calls)
         assert not timing.turn.workspace.evidence
         assert url in next((tmp_path / "files").glob("*.md")).read_text()
 
@@ -393,6 +399,13 @@ async def test_internal_narration_repaired_without_repeating_operation(tmp_path,
         assert h.result(t)["text"] == "123"
         assert [r["tool"] for r in h.result(t)["tools_used"]] == ["run_command"]
         assert h.provider.await_args.args[2] is None
+        events = [e["message"] for e in t.data["events"] if e.get("call")]
+        assert any(
+            "Model request 5 · spoken delivery repair" in e and "started" in e for e in events
+        )
+        assert any(
+            "Model request 5 · spoken delivery repair" in e and "returned" in e for e in events
+        )
 
 
 @pytest.mark.parametrize("enabled", [False, True])

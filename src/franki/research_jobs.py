@@ -5,11 +5,14 @@ import json
 import re
 import sqlite3
 from contextvars import Context
+from datetime import UTC, datetime
+from time import perf_counter
 from uuid import uuid4
 
 from franki import papers
+from franki.agent import ResponseError
 from franki.storage import write_private
-from franki.timing import TurnTiming, current
+from franki.timing import TurnTiming, current, wait_for_voice
 
 # An explicitly sequenced local step stays on the original conversation turn.
 FOLLOW_UP = re.compile(
@@ -48,7 +51,7 @@ class ResearchJobs:
                 ):
                     continue
                 if record["status"] in {"running", "queued", "stopping"}:
-                    record.update(status="interrupted")
+                    record.update(status="interrupted", finished=datetime.now(UTC).isoformat())
                     write_private(path, json.dumps(record))
                 self.recent.append((path, record))
             except (OSError, ValueError, KeyError, TypeError):
@@ -117,6 +120,20 @@ class ResearchJobs:
             record["follow_up"] = True
         sidecar = path.with_suffix(".research.json")
         write_private(sidecar, json.dumps(record))
+        config = registry.policy.privacy
+        timing.data["metadata"].update(
+            report_id=identifier,
+            method=record["method"],
+            provider=config.provider,
+            model=config.model,
+        )
+        method = {
+            "managed": "Franki research graph",
+            "hybrid": "Hybrid",
+            "deepagents": "LangChain Deep Research",
+        }
+        timing.event("research", f"Queued · {method.get(record['method'], record['method'])}")
+        timing.save("research_queued")
         task = asyncio.create_task(
             self.run(sidecar, timing, record, registry, graph, execute, destination),
             name=f"research-{identifier}",
@@ -131,15 +148,21 @@ class ResearchJobs:
         token = current.set(timing)
         status = "failed"
         workspace = None
+        failure = "No verified report was published."
         try:
+            if self.slot.locked():
+                timing.event("research", "Waiting for the previous report")
             async with self.slot:
-                await self.idle.wait()
+                await wait_for_voice(self.idle)
                 if record["status"] == "stopping":
                     raise asyncio.CancelledError
                 record["status"] = "running"
                 write_private(path, json.dumps(record))
                 timing.usage.start()
                 timing.save("research_running")
+                timing.event(
+                    "research", f"Started after {perf_counter() - timing.started:.2f}s in queue"
+                )
 
                 def valid():
                     return (
@@ -149,7 +172,7 @@ class ResearchJobs:
                     )
 
                 if not valid():
-                    raise RuntimeError("Research settings changed")
+                    raise ResponseError("Research settings changed.")
                 async with registry.open(is_current=valid, background=True) as box:
                     workspace = box.workspace
                     box.foreground_idle = self.idle
@@ -161,7 +184,7 @@ class ResearchJobs:
         except asyncio.CancelledError:
             status = "cancelled" if record["status"] == "stopping" else "interrupted"
         except Exception as exc:  # noqa: BLE001 - Never include provider payloads in events.
-            timing.event("research", f"Report failed · {type(exc).__name__}", "ERROR")
+            failure = str(exc) if isinstance(exc, ResponseError) else type(exc).__name__
         finally:
             current.reset(token)
             if workspace:
@@ -173,8 +196,15 @@ class ResearchJobs:
                     papers.collect(self.settings.directory, finished=workspace.key)
                 except (OSError, sqlite3.Error):
                     self.settings.audit.record("service", "cleanup", status="failed")
-            record["status"] = status
-            timing.event("research", f"Report {record['id']} · {status}")
+            record.update(status=status, finished=datetime.now(UTC).isoformat())
+            phase = f" · stage {graph.last_stage.value}" if graph.last_stage else ""
+            detail = f" · {failure}" if status == "failed" else ""
+            level = "INFO" if status == "completed" else "ERROR" if status == "failed" else "WARN"
+            timing.event(
+                "research",
+                f"Report {status}{phase} · {perf_counter() - timing.started:.2f}s total{detail}",
+                level,
+            )
             timing.usage.stop()
             timing.data["metadata"]["resources"] = timing.usage.diagnostics(status)
             timing.save("research_" + status)
@@ -186,10 +216,13 @@ class ResearchJobs:
             del self.recent[5:]
             self.jobs.pop(record["id"], None)
         if self.notify:
+            token = current.set(timing)
             try:
                 await self.notify(dict(record), self.message(record), destination)
             except Exception as exc:  # noqa: BLE001 - The published result remains available.
                 timing.event("research", f"Notification failed · {type(exc).__name__}", "WARN")
+            finally:
+                current.reset(token)
 
     async def close(self):
         await asyncio.sleep(0)  # Allow newly submitted jobs to enter their cleanup blocks.

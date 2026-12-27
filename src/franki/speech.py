@@ -15,7 +15,7 @@ from uuid import uuid4
 from franki import assets
 from franki.retention import QUEUE_SIZE, SPEECH_LIMIT
 from franki.storage import write_private
-from franki.timing import TurnTiming, current, metadata, stage
+from franki.timing import CallTrace, TurnTiming, current, metadata, stage
 
 VOICE = "en_US-lessac-medium"
 
@@ -199,7 +199,12 @@ class EchoSpeaker:
                         "speaker_ack",
                         offset + len(chunk),
                     )
-                    if offset == 0 and not working and (timing := current.get()):
+                    if (
+                        offset == 0
+                        and not working
+                        and (timing := current.get())
+                        and timing.data["origin"] != "background_research"
+                    ):
                         timing.duration("audio_start", perf_counter() - delivery_started)
                         timing.mark("first_audio_ack")
                         timing.save("speaking")
@@ -269,9 +274,10 @@ class SpeechWorker:
         path = Path(speaker.latest_recording)
         with tempfile.TemporaryDirectory(dir=self.output) as directory:
             audio = Path(directory) / "notice.wav"
-            await asyncio.get_running_loop().run_in_executor(
-                self.executor, self.synthesizer.synthesize, text, audio
-            )
+            with CallTrace("speech", "Piper report announcement"):
+                await asyncio.get_running_loop().run_in_executor(
+                    self.executor, self.synthesizer.synthesize, text, audio
+                )
             speaker.check(path, token)
             await speaker.play(path, token, audio)
 
@@ -326,9 +332,8 @@ class SpeechWorker:
             try:
                 speaker.check(path, token)
                 write_private(self.sidecar(path), json.dumps(result))
-                timing.event("speech", "Speech synthesis started")
                 output = self.output / path.name
-                with stage("speech_synthesis"):
+                with stage("speech_synthesis"), CallTrace("speech", "Piper speech synthesis"):
                     await asyncio.get_running_loop().run_in_executor(
                         self.executor, copy_context().run, self.synthesizer.synthesize, text, output
                     )
@@ -343,7 +348,7 @@ class SpeechWorker:
                     if path.name.startswith("browser-")
                     else "Sending audio to Echo",
                 )
-                with stage("playback"):
+                with stage("playback", ("speech", "Playing audio")):
                     await speaker.play(path, token, output)
                 if self.confirmations:
                     self.confirmations.playback(timing, text, True)

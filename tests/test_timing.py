@@ -207,6 +207,13 @@ async def test_complete_voice_pipeline_measures_real_mcp_and_mocked_provider_req
         assert stages["model_requests"]["calls"] == 2
         resources = result["metadata"]["resources"]
         assert resources["model_requests"] == len(requests) == 3
+        calls = [e["message"] for e in result["events"] if e.get("call")]
+        starts = [m for m in calls if m.startswith("Model request") and m.endswith("started")]
+        assert len(starts) == 3
+        assert "topic selection" in starts[0]
+        assert all("openai" in m for m in starts)
+        assert any("Whisper transcription · returned" in m for m in calls)
+        assert any("Piper speech synthesis · returned" in m for m in calls)
         assert resources["tool_attempts"] == 1
         assert resources["input_tokens"] == 60 and resources["output_tokens"] == 9
         assert stages["tool_calls"]["calls"] == 1

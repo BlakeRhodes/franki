@@ -88,8 +88,10 @@ def test_active_time_and_usage_survive_approval(monkeypatch, tmp_path):
         clock += 4
         for i in range(550):
             timing.event("agent", str(i))
-        assert len(timing.data["events"]) == 512
         timing.save("generating")
+        assert [e["message"] for e in TurnTiming.read(timing.recording)["events"]] == [
+            str(i) for i in range(550)
+        ]
         stats = timing.data["metadata"]["resources"]
         assert stats["input_tokens"] == 14 and stats["output_tokens"] == 6
         assert stats["active_seconds"] == 10

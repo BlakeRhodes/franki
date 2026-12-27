@@ -16,6 +16,7 @@ from franki.mcp_tools import MCPRegistry
 from franki.research_graph import ResearchGraph
 from franki.responses import ResponseClient
 from franki.settings import Settings
+from franki.timing import TurnTiming, current
 from franki.web_mcp import Research
 
 
@@ -57,6 +58,25 @@ class ScriptedModel(BaseChatModel):
                 tool_calls=[{"id": f"step{len(self.calls)}", "name": name, "args": args}],
             )
         return ChatResult(generations=[ChatGeneration(message=msg)])
+
+
+async def verified_calls(tmp_path, settings, client, model, native_calls):
+    timing = TurnTiming(tmp_path / "recording.wav", "background_research")
+    expected_models = len(model.calls) + native_calls
+    token = current.set(timing)
+    try:
+        async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as box:
+            assert await client.generate(REQUEST, settings.response, toolbox=box) == "Saved."
+            assert box.workspace.status()["publication"]["verified"]
+    finally:
+        current.reset(token)
+    assert not model.calls
+    calls = [e["message"] for e in timing.data["events"] if e.get("call")]
+    starts = [m for m in calls if m.startswith("Model request ") and m.endswith("started")]
+    assert len(starts) == timing.usage.models == expected_models, calls
+    assert not timing.active
+    assert all(any(m.startswith(start[:-7] + "returned") for m in calls) for start in starts)
+    return calls
 
 
 @pytest.mark.parametrize("provider", ["openai", "ollama"])
@@ -112,10 +132,17 @@ async def test_deep_agent_delegates_and_uses_verified_publication(tmp_path, monk
         return next(steps)
 
     monkeypatch.setattr(client, provider, respond)
-    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as box:
-        assert await client.generate(REQUEST, settings.response, toolbox=box) == "Saved."
-        assert box.workspace.status()["publication"]["verified"]
-    assert not model.calls
+    calls = await verified_calls(tmp_path, settings, client, model, native_calls=3)
+    assert (
+        sum(
+            "research subagent" in m and m.startswith("Model request") and m.endswith("started")
+            for m in calls
+        )
+        == 2
+    )
+    assert any("task · research supervisor · started" in m for m in calls)
+    assert any("web.read · research subagent · started" in m for m in calls)
+    assert sum("submit_report · research supervisor · started" in m for m in calls) == 2
     content = next((tmp_path / "files").glob("*.md")).read_text()
     assert "Study results." in content and FULL in content and "[[E" not in content
 
@@ -285,10 +312,10 @@ async def test_hybrid_subjects_keep_matched_evidence_through_review(
         return next(steps)
 
     monkeypatch.setattr(client, provider, respond)
-    async with MCPRegistry(tmp_path / "memory.sqlite3", settings=settings).open() as box:
-        assert await client.generate(REQUEST, settings.response, toolbox=box) == "Saved."
-        assert box.workspace.status()["publication"]["verified"]
-    assert not model.calls
+    calls = await verified_calls(tmp_path, settings, client, model, native_calls=8)
+    assert any("record_finding · hybrid researcher · started" in m for m in calls)
+    assert any("percent_change · fact checker · started" in m for m in calls)
+    assert any("submit_checks · fact checker · started" in m for m in calls)
     text = next((tmp_path / "files").glob("*.md")).read_text()
     assert FULL in text and other in text and "## Synthesis" in text
     assert "Motion results." in text and "Error fell by 25%." in text

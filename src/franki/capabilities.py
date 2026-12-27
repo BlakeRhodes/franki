@@ -10,7 +10,7 @@ from franki.confirmation import PromptRequired
 from franki.mcp_tools import MCPTool, Toolbox, tool_alias
 from franki.policy import BUILTIN_SERVERS, Decision
 from franki.research_graph import COLLECT
-from franki.timing import current
+from franki.timing import actor, current
 from franki.tool_selection import DOCUMENTS, DRAFT
 
 VAULT = re.compile(r"\b(?:obsidian|vault)\b", re.IGNORECASE)
@@ -317,6 +317,7 @@ class Capabilities:
         child = self.child(pending)
         timing = current.get()
         start = perf_counter()
+        token = actor.set(pending.name.replace("__", ".", 1) + " specialist")
         if timing:
             timing.event("specialist", pending.name + " started")
         try:
@@ -333,6 +334,7 @@ class Capabilities:
             self.box.pending_specialist = pending
             raise
         finally:
+            actor.reset(token)
             self.box.research_only |= child.research_only
             if timing:
                 timing.event(
