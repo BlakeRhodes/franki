@@ -183,7 +183,7 @@ test('memory search pages the submitted filters and ignores late results', async
   const next = field('memory-next').onclick();
   assert.equal(requests[2].url, '/memory/search');
   assert.deepEqual({...requests[2].body}, {
-    query:'station', kind:'conversation', day:'2026-12-24', offset:10
+    query:'station', mode:'keyword', kind:'conversation', day:'2026-12-24', offset:10
   });
   requests[2].resolve({matches:[match], previous_offset:0, next_offset:null});
   await next;
@@ -219,21 +219,21 @@ test('memory navigation reads neighboring IDs and discards a late reply on close
   assert.equal(body.children.length, 0);
 });
 
-test('context lines show the route, rolling history, exact local references and retrieval failures', () => {
+test('context lines show the route, selected history, exact local references and retrieval failures', () => {
   const start = '2026-12-25T12:22:31Z';
   const record = {
     recording:'atom-abcdef12.wav', captured_at:start,
     response:{status:'completed',topic:{title:'Editing a table'},text:'Ready.'},
     timing:{started_at:start,milestones:{context_ready:1,response_ready:2},
       metadata:{history_turns:4,context:{
-        route:'new',recent:3,topic:1,actions:2,tokens:9000,budget:300000,trimmed:true,
+        route:'new',recent:3,actions:2,tokens:9000,budget:16000,trimmed:true,
         recordings:['c3d4','a1b2'],memories:['f00b4a'],recall_error:false,
       }}},
   };
   const lines = () => context.filterEntries(context.logEntries([record], []), 'context','DEBUG','');
   assert.equal(lines().length, 4);
   assert.equal(lines()[1].time, Date.parse(start)+1000);
-  assert.match(lines()[1].line,/franki\.context.+new topic · 3 recent · 1 older in topic · 2 completed tools · 1 memory match · ≈9,000 \/ 300,000 history tokens · oldest exchanges omitted/);
+  assert.match(lines()[1].line,/franki\.context.+new conversation · 3 recent · 2 completed tools · 1 memory match · ≈9,000 \/ 16,000 history tokens · oldest exchanges omitted/);
   assert.match(lines()[2].line,/c3d4 a1b2/);
   assert.match(lines()[3].line,/f00b4a/);
   record.timing.metadata.context.recall_error = true;
@@ -500,7 +500,7 @@ test('MCP header rows submit masked replacements, keep blanks and reject duplica
 
 test('external MCP routing is independent of full exposure and resets with other flags', async () => {
   const {page,field,requests} = memoryPage();
-  vm.runInContext(source.slice(source.indexOf('async function manageFlags')),page);
+  vm.runInContext(source.slice(source.indexOf('async function manageFlags'),source.indexOf('function renderIndex')),page);
   const pending = page.manageFlags({});
   assert.equal(requests[0].url,'/feature-flags');
   requests.shift().resolve({});
@@ -535,4 +535,48 @@ test('external MCP routing is independent of full exposure and resets with other
   assert.ok(Object.values(disabled.body).every(v=>v===false));
   disabled.resolve(disabled.body);
   await reset;
+});
+
+test('web settings use saved servers, ignore stale catalogs and leave denied tools disabled', async () => {
+  const {field, page, requests} = memoryPage();
+  page.Option = class {
+    constructor(text, value) { this.text = text; this.value = value; }
+  };
+  for (const id of ['web-server','web-search','web-read']) {
+    const select = field(id);
+    select.add = option => select.append(option);
+    Object.defineProperty(select,'options',{get() { return this.children; }});
+  }
+  vm.runInContext(source.slice(source.indexOf('const webEnabled ='),source.indexOf('async function loadMcpSettings')),page);
+  const servers = ['first','second'].map(name => ({name, url:'https://'+name+'.test/mcp', enabled:{}}));
+  page.renderWebSettings(servers, {enabled:false, server:'', search:'', read:'', limit:5});
+  assert.equal(requests.length,0);
+  assert.equal(field('web-options').hidden,true);
+  field('web-enabled').checked = true;
+  field('web-server').value = 'first';
+  const stale = page.discoverWebTools();
+  field('web-server').value = 'second';
+  const current = page.discoverWebTools();
+  assert.equal(requests[1].body.url, servers[1].url);
+  requests[1].resolve({tools:[
+    {name:'find', permission:'confirm', web_roles:['web_search']},
+    {name:'fetch', permission:'deny', web_roles:['web_read']},
+    {name:'edit', permission:'allow', web_roles:[]}
+  ]});
+  await current;
+  requests[0].resolve({tools:[]});
+  await stale;
+  assert.equal(field('web-search').options.length,2);
+  assert.equal(field('web-search').options[1].value,'find');
+  assert.equal(field('web-read').options[1].disabled,true);
+  field('web-search').value = 'find';
+  field('web-read').value = '';
+  field('web-limit').valueAsNumber = 3;
+  const saved = field('web-settings').onsubmit({preventDefault(){}});
+  const save = requests.at(-1);
+  assert.equal(save.url,'/web-settings');
+  assert.deepEqual({...save.body}, {enabled:true,server:'second',url:servers[1].url,search:'find',read:'',limit:3});
+  save.resolve(save.body);
+  await saved;
+  assert.match(field('web-status').textContent,/lacks permission/);
 });

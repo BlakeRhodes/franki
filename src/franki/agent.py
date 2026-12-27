@@ -8,9 +8,11 @@ from langchain_core.messages.utils import count_tokens_approximately
 from langsmith import tracing_context
 
 from franki.confirmation import PromptRequired
-from franki.resources import Usage
+from franki.resources import Usage, digest
 from franki.shell import referenced_outputs
 from franki.timing import CallTrace, actor, current
+from franki.web_search import SEARCH as WEB_SEARCH
+from franki.web_search import source_urls
 
 
 class ResponseError(Exception):
@@ -50,6 +52,8 @@ class Agent:
         self.observations = []
         self.trimmed_rounds = 0
         self.seen_ids = set()
+        self.web_urls = set()
+        self.web_results = set()
         self.usage = usage or Usage()
         self.checked_answer = False
         self.available = None
@@ -148,6 +152,15 @@ class Agent:
         result = data.get("result")
         ok = data.get("ok", False)
         observation = {"tool": call.name[:64], "ok": ok}
+        if call.name == WEB_SEARCH and ok:
+            self.web_urls.update(source_urls(result))
+            signature = digest(result)
+            if signature in self.web_results:
+                data = {
+                    **data,
+                    "notice": "These are the same results. Stop repeating the search. Use the available sources or report the missing facts.",
+                }
+            self.web_results.add(signature)
         if call.name == "computer__run_command" and ok and isinstance(result, dict):
             args = json.loads(call.arguments) if isinstance(call.arguments, str) else call.arguments
             checked = referenced_outputs(args, result, self.pending_checks)
@@ -223,6 +236,10 @@ class Agent:
         self.toolbox = toolbox
         self.provider = provider
         if toolbox:
+            # Keep source links through the fresh MCP session after spoken approval.
+            if getattr(toolbox, "capabilities", None) and toolbox.capabilities.bindings:
+                self.web_urls.update(toolbox.capabilities.web_urls)
+                toolbox.capabilities.web_urls = self.web_urls
             toolbox._provider_calls = self.seen_ids
             toolbox.usage = self.usage
             if self.available is None:

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from franki import working
 from franki.destinations import mcp_headers, validate_url
+from franki.embeddings import SemanticSettings
 from franki.policy import BUILTIN_SERVERS, external_decision
 from franki.retention import DEFAULTS, validate
 from franki.security import Audit
@@ -114,15 +115,6 @@ class Settings:
         self.audit = Audit(directory)
         self.path = directory / "settings.json"
         self.data = json.loads(self.path.read_text()) if self.path.exists() else {}
-        flags = self.data.get("feature_flags", {})
-        if "obsidian_specialist" in flags:
-            flags.setdefault("mcp_subagents", flags.pop("obsidian_specialist"))
-        # Discard retired settings when upgrading an existing installation.
-        supported = FeatureFlags().public()
-        if "web" in self.data or flags.keys() - supported.keys():
-            self.data.pop("web", None)
-            self.data["feature_flags"] = {k: v for k, v in flags.items() if k in supported}
-            self.commit(self.data)
         if "device_token" not in self.data:
             self.save(secrets.token_urlsafe(32))
 
@@ -151,7 +143,6 @@ class Settings:
     @property
     def response(self) -> ResponseSettings:
         saved = self.data.get("response", {}).copy()
-        saved.pop("task_limits", None)  # Older installations stored limits here.
         return ResponseSettings(**saved)
 
     @property
@@ -206,6 +197,53 @@ class Settings:
             }
             for s in self.mcp_servers
         ]
+
+    @property
+    def web_search(self):
+        return self.data.get(
+            "web_search",
+            {
+                "enabled": False,
+                "server": "",
+                "search": "",
+                "read": "",
+                "limit": 5,
+            },
+        )
+
+    def save_web_search(self, body, catalog):
+        if not isinstance(body, dict) or set(body) != {
+            "enabled",
+            "server",
+            "url",
+            "search",
+            "read",
+            "limit",
+        }:
+            raise ValueError("Invalid web search settings.")
+        if (
+            type(body["enabled"]) is not bool
+            or type(body["limit"]) is not int
+            or not 1 <= body["limit"] <= 10
+            or not all(isinstance(body[k], str) for k in ("server", "url", "search", "read"))
+        ):
+            raise ValueError("Choose a server and a result count from 1 to 10.")
+        if not body["enabled"]:
+            config = {**self.web_search, "enabled": False}
+        else:
+            spec = self.configured_server(body["server"], body["url"])
+            for role in ("search", "read"):
+                name = body[role]
+                if role == "read" and not name:
+                    continue
+                if not name or "web_" + role not in catalog.get(name, ()):
+                    raise ValueError(f"Choose a compatible {role} tool.")
+                if external_decision(name, spec.get("permissions")) == "deny":
+                    raise ValueError(
+                        f"Review tools and grant permission for the {role} tool first."
+                    )
+            config = {k: v for k, v in body.items() if k != "url"}
+        self.commit({**self.data, "web_search": config})
 
     def save_mcp_servers(self, servers: list):
         if not isinstance(servers, list):
@@ -262,7 +300,13 @@ class Settings:
                 }
             )
             names.add(name)
-        self.commit({**self.data, "mcp_servers": saved})
+        data = {**self.data, "mcp_servers": saved}
+        source = self.web_search["server"]
+        if source and not any(
+            s["name"] == source and s["url"] == previous.get(source, {}).get("url") for s in saved
+        ):
+            data.pop("web_search", None)
+        self.commit(data)
 
     def commit(self, data: dict):
         write_private(self.path, json.dumps(data, ensure_ascii=False))
@@ -314,3 +358,37 @@ class Settings:
         )
         response = asdict(config)
         self.commit({**self.data, "response": response})
+
+    @property
+    def semantic(self):
+        return SemanticSettings(**self.data.get("semantic", {}))
+
+    def _save_memory_setting(self, name, value):
+        # A timeout or embedding change does not alter the pending tool approval.
+        write_private(self.path, json.dumps({**self.data, name: value}, ensure_ascii=False))
+        self.data[name] = value
+
+    def save_semantic(self, values):
+        config = self.semantic.updated(values)
+        self._save_memory_setting("semantic", asdict(config))
+
+    @property
+    def conversation(self):
+        return self.data.get("conversation", {"duration": 6, "unit": "hours"})
+
+    @property
+    def timeout(self):
+        return (
+            self.conversation["duration"]
+            * {"minutes": 60, "hours": 3600, "days": 86400}[self.conversation["unit"]]
+        )
+
+    def save_conversation(self, values):
+        if (
+            set(values) != {"duration", "unit"}
+            or type(values["duration"]) is not int
+            or not 1 <= values["duration"] <= 100000
+            or values["unit"] not in ("minutes", "hours", "days")
+        ):
+            raise ValueError("Choose a positive whole duration and a unit.")
+        self._save_memory_setting("conversation", dict(values))

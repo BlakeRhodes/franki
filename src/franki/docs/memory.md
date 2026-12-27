@@ -1,71 +1,58 @@
-# Topics, memory and forgetting
+# Conversations, knowledge and forgetting
 
-When [memory sharing](providers.md) is on, Franki uses recent conversation, the selected topic and relevant entries from a local archive. The browser and Echo share that archive. **A topic expiring does not delete its recordings or archive.**
+The browser and Echo share one local archive. With [memory sharing](providers.md) enabled, Franki chooses a conversation for each request. Try “Help me plan a trip to Venice,” followed by “How about in May?” Switch subjects, then say “Let’s go back to the Venice trip.” To force a fresh start, say “Start a new conversation.”
 
-## Try a memory
+## Conversation & memory
 
-1. With a reply provider and memory sharing enabled, ask “Remember that I prefer green tea.”
-2. Ask “What tea do I prefer?” Check the response and the `franki.tools` lines in **Debug log**.
-3. Return after 30 minutes without discussing that topic and ask again. Franki can search for the preference even after conversational context expires.
+Open **Franki configuration → Conversation & memory**. Enter a whole number, select minutes, hours or days, then save the duration. The default is six hours.
 
-## How Franki follows a conversation
+- **Active** is the current conversation. Its title and expiration appear in **Memory**.
+- **Dormant** conversations can resume before their individual timers expire. Activity in a different conversation leaves their timers alone.
+- **Archived** conversations can supply relevant historical excerpts to a fresh conversation. Expiration is permanent. Lengthening the timeout later does not reopen them.
 
-Ask “Suggest three herbs for a sunny windowsill.” Then ask “Which of those needs the least water?” Open **Debug log → Context** to see whether the first exchange was included in the follow-up.
+The reply model sees short previews of the active conversation and up to five alternatives when routing. It can ask for clarification. The answer receives only the selected conversation’s working history, including available summaries, pending tasks and recent complete exchanges. A fresh conversation has no earlier dialogue. Relevant knowledge and archived excerpts can still inform the answer. Provider capacity, tool schemas, the request and space for a reply determine how much fits.
 
-- **Recent exchanges** include eligible, complete questions and answers from the last 30 minutes across active topics, in order. The most recent exchanges take priority. A new topic or a failed routing request still keeps this history.
-- **Topics** add earlier turns from the selected conversation. The router gets up to 24 active topic titles, the active ID and a short preview of the last two exchanges in that topic. Each topic expires after 30 minutes of inactivity. The timers survive restarts.
-- **Related memories** come from a local keyword search. Franki can include up to four matching excerpts from saved notes or earlier conversations, skipping exchanges already in history. She can also search and read specific memories using tools. Try “What did we discuss yesterday about the garden?”
+## What Franki learns
 
-The history budget is about **300,000 tokens**. Franki adds each exchange once and drops whole pairs starting with the oldest when space runs out. Smaller models may have less room. Longer inputs can increase latency and provider charges.
+Say “I prefer green tea in the morning.” After Franki finishes speaking, give the background worker time to process it. Try “What tea do I prefer?” and “How do you know?” To correct it, say “Actually, I prefer black tea in the morning now, instead of green tea.”
 
-For smaller context windows Franki can keep a short summary of earlier observed file changes when the full exchanges no longer fit. During a long request she keeps tool calls with their results and can replace older rounds with a progress summary. These summaries use spare context space. The original exchanges stay in the archive.
+The reply provider can receive completed exchanges and related knowledge for summarization and extraction. These extra requests can incur charges. Franki looks for facts, preferences, relationships, decisions, project information and commitments. Each automatic entry links to supporting exchanges. Repetition can add evidence, a clear correction can replace an older entry, and conflicting information can be marked uncertain. Review sources before relying on a memory. Models can miss details or misinterpret a statement. Avoid speaking secrets.
 
-Open **Debug log → Context** to see the topic, recent and older exchange counts, completed tool count, memory matches and estimated history tokens. **DEBUG+** shows the latest included recording IDs and matching memory IDs. You can match these against the recording log and the Memory tab. Automatic history and retrieval are disabled when memory sharing is off.
+Turning off memory sharing disables automatic history, routing, learning and indexing. Franki still keeps a local archive. A private exchange remains unavailable to automatic recall. Pending eligible work can resume after restart. Completed tool names and observed file changes can accompany eligible history. Raw transcripts and spoken answers may contain private data.
 
-## See what Franki remembers
+## Semantic search
 
-You can ask “What do you remember about my garden?” with memory sharing on. To see the full archive locally, use the Memory tab.
+This feature starts disabled. Ordinary keyword searches need no external service.
 
-1. Sign in to the local host interface and open **Memory**. You can browse even if you have no reply provider configured.
-2. Search for words in a topic or its text. Leave the search empty to see the most recently updated entries. Choose **Conversations** or **Saved notes** to narrow the results. You can also pick the day the entry was created, using the host’s calendar. Select **Search**.
-3. Expand a result to read it. For a conversation, Franki shows up to two exchanges on either side from the same topic. An ellipsis marks a shortened neighboring exchange.
-4. Choose **Open exchange** to read it in full and keep following the topic. Choose **Back to match** to return. Use **Previous** and **Next** to browse more search results.
+1. Open **Franki configuration → Semantic search**. Choose **Ollama** or **OpenAI-compatible**. Enter the base URL, such as `http://127.0.0.1:11434` for Ollama or an endpoint ending in `/v1` for OpenAI-compatible services. Remote credentials require HTTPS.
+2. Enter an embedding model or use **Load models**. A listed chat model may lack embedding support. Supply a separate API key if required. A blank key retains the saved credential only for the same provider and server.
+3. Choose **Test connection** to send a fixed test phrase and detect dimensions. Enable semantic search and **Save settings** to authorize queries and eligible new data. This leaves the reply model and its credentials unchanged.
+4. Review **Index status**. Changes to the model or endpoint select a separate index. **Rebuild index** recreates eligible vectors for the saved configuration. Work runs in batches and resumes after a restart.
 
-The tab is read-only. It searches the full local archive, including entries hidden from the reply provider. These searches do not contact a model. Switching tabs clears the search and results.
+The embedding server receives search queries and eligible exchanges, knowledge and summaries. Vectors stay in SQLite on this host. Loopback servers index eligible history automatically. For other servers, **Include eligible existing history** starts unchecked. Enabling it authorizes sending existing eligible content to the displayed destination, including during rebuilds. The date and destination are saved. Changing servers requires fresh consent. Revocation cannot retract data already sent. A local proxy can still forward data elsewhere, so use a server you trust.
 
-## What is stored
+## Browse memory
 
-Franki archives transcripts and final answers in `.local/memory.sqlite3` and imports eligible older recordings on startup. Each exchange has one entry per recording. A successful retry updates the saved reply and keeps its original creation date.
+Sign in to the host and open **Memory**. The local browser can read entries hidden from the reply provider.
 
-With file and memory sharing on, each exchange can include completed tool names. When command sharing is also on, successful shell commands can record the working directory and up to eight verified paths in each group of created, modified or removed files. These details travel with eligible conversation history and are removed when you forget the exchange. Franki excludes raw tool arguments and results, shell commands, file contents and provider reasoning from these summaries. The transcript or spoken answer itself may still include private information.
+- **Conversations** shows titles, lifecycle states, summaries, tasks and ordered exchanges.
+- **Knowledge** shows learned information. Expand a record and follow a source link to inspect the original exchange.
+- **Search** offers local keyword, semantic or hybrid search. The last two send the query to the configured embedding provider when available. Hybrid combines keyword and vector rankings. Franki falls back to keywords when the provider is unavailable. Leave the query blank to browse by recency. Filter by type or the creation date on the host.
 
-Transcripts recorded without a configured reply provider are searchable as soon as processing finishes. These and older recordings imported without a known topic have no neighboring turns. An approval reply can be a separate exchange from the original request.
-
-## Memory tools
-
-| Tool | Purpose |
-| --- | --- |
-| `memory__remember_memory` | Save a fact, preference or decision. Identical notes are deduplicated. |
-| `memory__search_memory` | Search by keyword or list recent entries. Filter by `kind` (note or conversation) and `day` (today, yesterday or YYYY-MM-DD). Use `next_offset` to page through matches. |
-| `memory__read_memory` | Read one matching ID. Set `context` to 1, 2 or 3 for nearby exchanges on each side within that topic. |
-| `memory__forget_memory` | Remove one entry after spoken confirmation. |
-
-Search matches any of the first 32 keywords and gives extra weight to the exact phrase. A short, distinctive phrase often works best. The built-in MCP server runs in process without a separate listener. When you ask by voice, retrieved excerpts and requested entries can go to your chosen provider. [Provider privacy](providers.md) controls future retrieval and sharing. Turning off sharing leaves the archive in place.
+Expand an exchange to inspect up to two neighboring turns on each side. Choose **Open exchange** to see a full entry. Use **Previous** and **Next** to page through results. **Debug log → Context** shows routing, history size, retrieval time, fallback and matches. Select **DEBUG+** to inspect ranked candidate IDs and matches.
 
 ## Forget something
 
-Ask “Find the saved note about my tea preference and forget it.” Clarify which entry you mean. Listen to the proposed deletion and [confirm](security.md) one entry at a time. A note and the exchange that mentioned it may be separate entries. Deleting an exchange removes its whole entry, including other details within it. The rest of the topic stays in the archive.
+Ask “Find the saved note about my tea preference and forget it.” Listen to the proposed scope and [confirm](security.md) only the intended deletion. Forgetting a learned note also forgets its supporting exchanges in the archive. An exchange may contain other details. Forgetting an exchange invalidates dependent knowledge, summaries, queued work and vectors. Rebuilding the index cannot restore a forgotten record.
 
-To remove source files too, explicitly ask Franki to **forget the conversation and permanently delete its original recording and transcript**. Check that the prompt mentions both operations. For an archived conversation, you can make this request in the signed-in browser or through the paired Echo. Franki rechecks the source files before deletion.
-
-Ordinary forgetting leaves the original recording and transcript. Forgotten conversations are marked to prevent startup import or a retry from restoring them. Neither operation removes generated replies, synthesized audio, audit records, backups or copies already sent to providers. A later conversation can mention the same information again. See [storage and recovery](operations.md).
+Normal forgetting leaves the original files. To remove source files too, ask Franki to **forget the exchange and permanently delete its original recording and transcript**. Check that the confirmation mentions both operations. Franki rechecks the files before deletion. Neither operation removes audit records, generated reply files, backups, copies already sent to a provider or independent mentions in other conversations. See [storage and recovery](operations.md).
 
 ## Use a separate local MCP client
 
-For trusted integrations only, the standalone memory server can use standard input and output.
+For trusted integrations only, the local memory server provides `remember_memory`, `search_memory`, `read_memory` and `forget_memory` over standard input and output. Search by keyword or filter by day and kind. Use the returned IDs to read nearby turns and supporting sources.
 
 ```sh
 uv run --no-sync python -m franki.memory_mcp --database .local/memory.sqlite3
 ```
 
-An independent client with access to this database operates outside Franki’s voice confirmation and provider-sharing controls. Stop it before backing up or restoring the database.
+An independent client with database access operates outside the voice confirmation flow. Stop it before backing up or restoring the database.

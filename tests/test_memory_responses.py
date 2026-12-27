@@ -99,7 +99,6 @@ async def test_no_provider_archives_transcripts_immediately_without_inventing_a_
         entry = store.read(match["id"], context=2)
         assert entry["content"] == "User: Which bus goes north?"
         assert "before" not in entry and "after" not in entry
-        store.import_recordings(first.parent)
         assert len(store.search("")["matches"]) == 2
     finally:
         await worker.close()
@@ -180,7 +179,13 @@ async def test_topic_router_receives_metadata_without_other_topics_messages(tmp_
         return httpx.Response(
             200,
             json=response_output(
-                [final_message(json.dumps({"topic_id": "office", "title": "Office cables"}))]
+                [
+                    final_message(
+                        json.dumps(
+                            {"action": "continue", "topic_id": "A", "title": "Office cables"}
+                        )
+                    )
+                ]
             ),
         )
 
@@ -200,7 +205,7 @@ async def test_topic_router_receives_metadata_without_other_topics_messages(tmp_
     )
     assert decision["topic_id"] == "office"
     body = seen[0]
-    assert json.loads(body["input"])["topics"] == [{"id": "office", "title": "Office cables"}]
+    assert json.loads(body["input"])["topics"] == [{"id": "A", "title": "Office cables"}]
     assert "must-never-be-sent" not in json.dumps(body)
     assert "Custom persona" not in body["instructions"]
     assert body["text"]["format"]["strict"]
@@ -303,7 +308,11 @@ async def test_voice_response_worker_topic_context_expiry_and_long_term_tool(tmp
             self.histories = []
 
         async def choose_topic(self, text, config, candidates, active):
-            return {"topic_id": self.selected, "title": "Tea preferences"}
+            return {
+                "action": "continue" if self.selected else "new",
+                "topic_id": self.selected,
+                "title": "Tea preferences",
+            }
 
         async def generate(self, text, config, history, toolbox):
             self.histories.append(history)
@@ -462,7 +471,9 @@ async def test_automatic_private_result_is_spoken_locally_and_excluded_from_hist
 
     store = MemoryStore(data / "memory.sqlite3")
     model = ResponseClient()
-    model.choose_topic = AsyncMock(return_value={"topic_id": None, "title": "Reading"})
+    model.choose_topic = AsyncMock(
+        return_value={"action": "new", "topic_id": None, "title": "Reading"}
+    )
     worker = ResponseWorker(data, settings, model, conversations=Conversations(store))
     voice = worker.confirmations = VoiceConfirmations(settings)
     voice.begin(object())
@@ -528,9 +539,7 @@ async def test_retry_updates_archive_once_without_reopening_topic_or_getting_too
 
 
 @pytest.mark.parametrize("reply", ["cancel", "Yes. Confirmed."])
-async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
-    tmp_path, monkeypatch, reply
-):
+async def test_file_followup_uses_selected_conversation_target(tmp_path, monkeypatch, reply):
     """Reproduce the alphabet-table exchange through the real provider and MCP adapters."""
     from test_responses import config_body
 
@@ -553,7 +562,17 @@ async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
         if "text" in body:
             routes.append(json.loads(body["input"]))
             title = "Home directory" if len(routes) == 1 else "Hot dog emojis"
-            output = [final_message(json.dumps({"topic_id": None, "title": title}))]
+            output = [
+                final_message(
+                    json.dumps(
+                        {
+                            "topic_id": routes[-1]["active_topic_id"],
+                            "action": "continue" if len(routes) > 1 else "new",
+                            "title": title,
+                        }
+                    )
+                )
+            ]
         else:
             messages = body["input"]
             requests.append(messages)
@@ -631,9 +650,9 @@ async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
         store = MemoryStore(data / "memory.sqlite3")
         worker.conversations = Conversations(store)
         timing, second, _ = await record(edit, "atom-bbbb0000.wav")
-        assert first["topic"]["id"] != second["topic"]["id"]
-        assert routes[1]["active_topic_id"] == first["topic"]["id"]
-        assert str(target) in routes[1]["recent_exchanges"][1]["content"]
+        assert first["topic"]["id"] == second["topic"]["id"]
+        assert routes[1]["active_topic_id"] == routes[1]["topics"][0]["id"]
+        assert str(target) in routes[1]["topics"][0]["recent"][1]["content"]
         assert second["confirmation"] == "requested"
         assert target.read_text() == original
         assert voice.action.tool == "run_command" and voice.action.server == "computer"
@@ -648,12 +667,12 @@ async def test_file_followup_uses_recent_target_even_when_router_splits_topic(
         await record(reply, "atom-cccc0000.wav")
         approved = reply != "cancel"
         assert target.read_text() == (updated if approved else original)
-        restored = store.history(None, None, mask=3, rolling=True)
+        restored = store.history(first["topic"]["id"], None, mask=3)
         history = str(restored.messages)
         assert ("modified" in history) == approved
         assert "computer__run_command" in history
         assert "printf" not in history and "🌭" not in history
-        assert not store.history(None, None, mask=0, rolling=True).messages
+        assert not store.history(first["topic"]["id"], None, mask=0).messages
         assert len(requests) == (7 if approved else 5) and len(routes) == 2
     finally:
         voice.reset()
@@ -714,7 +733,9 @@ async def test_automatic_recall_reaches_only_current_user_input_and_respects_rev
         monkeypatch.setattr(responses, "ClientSession", session)
 
     agent = ResponseClient()
-    agent.choose_topic = AsyncMock(return_value={"topic_id": None, "title": "Plants"})
+    agent.choose_topic = AsyncMock(
+        return_value={"action": "continue", "topic_id": topic["id"], "title": "Plants"}
+    )
     worker = ResponseWorker(tmp_path, settings, agent, conversations=Conversations(store))
     text = "Where is Juniper?"
     turn = TurnTiming(tmp_path / "atom-abcd1234.wav", "capture_end_received")

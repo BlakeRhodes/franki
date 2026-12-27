@@ -148,7 +148,7 @@ async def test_small_provider_window_keeps_only_observed_changes_from_trimmed_pa
         monkeypatch.setattr(responses, "ollama_context_length", AsyncMock(return_value=8192))
         async with MCPRegistry(path).open() as box:
             for shared in (True, False):
-                history = store.history(topic["id"], "new.wav", mask=3, rolling=True)
+                history = store.history(topic["id"], "new.wav", mask=3)
                 context = TopicContext(topic, history, "existing")
                 from dataclasses import replace
 

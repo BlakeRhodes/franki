@@ -15,9 +15,10 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | `src/franki/static/` | Host interface and documentation styles |
 | `src/franki/docs/` | Markdown documentation in the Python package |
 | `src/franki/documentation.py` | Documentation navigation, allowed pages and HTML rendering |
+| `src/franki/utilities_mcp.py` | In-process calculator, unit conversion, dates, statistics and text comparison |
 | `src/franki/docs_mcp.py` | Read-only search and retrieval for spoken questions |
-| `src/franki/conversation.py` and `memory.py` | Topic selection, SQLite storage, permissions and forgetting |
-| `src/franki/retrieval.py` and `memory_mcp.py` | LangChain message window, archive search and memory tools |
+| `src/franki/conversation.py` and `memory.py` | Conversation discovery, isolated context, SQLite storage, permissions and forgetting |
+| `src/franki/retrieval.py` and `memory_mcp.py` | Message window, keyword and vector search, and memory tools |
 | `src/franki/mcp_tools.py` and `responses.py` | MCP discovery, LangChain tool calls and provider adapters |
 | `src/franki/agent.py` and `turns.py` | Provider loop, verification, spoken approval continuation and interruption |
 | `src/franki/working.py`, `grumbles/` and `speech.py` | Local cues, Piper speech and acknowledged browser and Echo playback |
@@ -35,7 +36,9 @@ The signed-in browser uses the same protocol over the loopback administration li
 
 ## Memory and tool flow
 
-SQLite remains the source of truth for [memory](memory.md). The router sees two short exchanges from the active topic. Franki merges the last 30 minutes of eligible exchanges with older pairs from the selected topic. LangChain Core estimates the rolling token count and trims complete pairs to fit smaller provider windows. A `BaseRetriever` runs full-text searches on a separate read-only connection through `ainvoke`. SQLite FTS5 ranks keyword and phrase matches. Automatic retrieval excludes the current recording, incomplete turns and IDs already in history. Up to four `Document` excerpts accompany the current user request as untrusted data. This requires no embedding service, additional model request or second archive.
+SQLite stores [conversations and knowledge](memory.md). The router sees the active conversation and up to five alternatives, each with recent exchanges and available summaries. Only the chosen conversation supplies working history. The provider budget trims complete pairs. Automatic recall combines eligible durable knowledge with archived material. SQLite FTS5 and normalized NumPy cosine rankings are combined by reciprocal rank fusion. The embedding provider is optional.
+
+The receiver runs resumable maintenance when idle. It records pending work in SQLite and checks that the job and permissions remain valid before publishing derived records. Knowledge links to evidence in exchanges. Replacing a search document invalidates its vectors. Keep the embedding identity and historical authorization separate from the reply provider.
 
 The OpenAI Responses and Ollama adapters keep their native protocols. Each turn exposes permitted MCP tools as LangChain `BaseTool` instances. A `ToolCall` goes through Franki’s policy, [spoken confirmation](security.md) and audit checks. A `ToolMessage` carries the result back with the corresponding call ID. Successful tool names and verified changes to shell targets can be stored in the exchange’s `activity` column. These summaries stay out of the full-text index and diagnostic lines. Franki disables LangSmith tracing for retrieval and tool invocation to keep private data local.
 
@@ -54,6 +57,8 @@ uv run --no-sync ruff check src tests scripts firmware/atom-echo/trust.py
 node tests/test_ui.mjs
 scripts/check-security.sh
 ```
+
+For a live routing evaluation, run `uv run --no-sync python tests/evaluate_memory.py MODEL` with an installed local Ollama chat model. The five utterances in each row of `tests/conversations.tsv` are labeled by column. They start a conversation, continue it, switch subjects, return after an hour and request recall after expiration. Append `--held-out` for 100 additional utterances from `tests/conversations_heldout.tsv`. The evaluation uses a temporary database and reports routing accuracy and top-five keyword recall. It leaves your real archive alone.
 
 The security script audits locked dependencies and checks the pinned speech assets. It needs network access for advisories and missing downloads. Use [the firmware build](firmware.md) to verify compilation separately. The upload command replaces device firmware.
 

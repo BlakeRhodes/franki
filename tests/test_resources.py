@@ -1,21 +1,6 @@
 import json
 
-from test_responses import config_body
 from test_turns import echo, reply, tool
-
-from franki.settings import Settings
-
-
-def test_old_limits_are_ignored_on_load_and_removed_on_save(tmp_path):
-    settings = Settings(tmp_path)
-    settings.save_response(config_body())
-    data = json.loads(settings.path.read_text())
-    data["response"]["task_limits"] = {"foreground_seconds": 1}
-    settings.path.write_text(json.dumps(data))
-    loaded = Settings(tmp_path)
-    assert "task_limits" not in loaded.response.public()
-    loaded.save_response(config_body())
-    assert "task_limits" not in loaded.data["response"]
 
 
 def test_active_time_and_usage_survive_approval(monkeypatch, tmp_path):

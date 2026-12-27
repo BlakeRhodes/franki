@@ -1,6 +1,6 @@
 # Models and privacy
 
-Open **Franki configuration → Model & character**. Choose one provider. Whisper handles English transcription on the host and Piper turns the answer into speech. The selected model handles topic selection and answers.
+Open **Franki configuration → Model & character**. Choose one provider. Whisper handles English transcription on the host and Piper turns the answer into speech. The selected model handles conversation routing, answers, summarization and knowledge extraction. Configure optional embeddings separately in [Semantic search](memory.md).
 
 Use the sidebar or the menu at the top on smaller screens to switch to **Provider privacy**. You can move between sections without losing edits. **Save settings** applies model, character and privacy together.
 
@@ -10,7 +10,7 @@ Use the sidebar or the menu at the top on smaller screens to switch to **Provide
 2. Select **OpenAI** and a model your API project can access. The dropdown is a list built into Franki. Its default is `gpt-6.3-astra`. Selecting a name does not confirm account access.
 3. Enter the key in **OpenAI API key**. On later saves, leaving this blank preserves it. To clear it, select **Remove saved API key** and save.
 
-Franki uses the Responses API. Topic selection and answering can make separate requests, with additional requests for tool results and verification. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
+Franki uses the Responses API. Conversation routing and answering can make separate requests, with additional requests for tool results and verification. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
 
 ## Ollama
 
@@ -23,9 +23,13 @@ ollama ls
 
 Select **Ollama**, enter the server base URL (normally `http://127.0.0.1:11434`), select **Load installed models** and choose the installed model. Franki does not install models for you. Local Ollama needs no OpenAI key.
 
-Franki checks the [loaded model’s context length](https://docs.ollama.com/api/ps) when preparing a tool session. When available, this lets Franki reserve room for the current request, instructions, tools and answer. If the server omits its allocation, Franki uses the normal history ceiling and the server may truncate a long request. Check [Ollama context length](https://docs.ollama.com/context-length) if earlier exchanges disappear.
+Franki checks the [loaded model’s context length](https://docs.ollama.com/api/ps) when preparing a tool session. When available, this lets Franki reserve room for the current request, instructions, tools and answer. If the server omits its allocation, Franki assumes a conservative 8,192-token window and the server may truncate a long request. Check [Ollama context length](https://docs.ollama.com/context-length) if earlier exchanges disappear.
 
 For local inference use a locally installed model on the host. A remote server or [cloud model](https://docs.ollama.com/quickstart) can send data off this computer. Use a trusted HTTPS endpoint for a remote service. Enter the final base URL without credentials, query parameters or `/api/chat`. Franki does not follow redirects.
+
+## Web search and privacy
+
+An external search service can receive queries and full URLs even when your reply model runs locally. Review [what leaves the host](web-search.md) before enabling search.
 
 ## Long requests
 
@@ -41,11 +45,11 @@ Both providers can make multiple model requests and tool calls in one conversati
 | Share command output with the reply provider | Keeps command results out of the model request, later history and retrieval. Command output can reach the model only when both file and command sharing are enabled. |
 | Share saved memories, topic titles and earlier conversation history | Omits the router preview, earlier exchanges, past tool summaries and automatic archive matches. Disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
 
-Franki can send text from the [documentation](tools.md) to the model even when all three options are off. She interprets spoken approvals locally. Those exchanges can still be archived and later shared as eligible conversation history.
+Franki can send [documentation and local utility results](tools.md) to the reply model even when all three options are off. The utilities run locally. A remote reply model still receives the transcript and the tool results. She interprets spoken approvals locally. Those exchanges can still be archived and later shared as eligible conversation history.
 
 If either file or command sharing is off, a shell call ends the request with a local response. Franki cannot pass its output back to the model for further steps or verification.
 
-The choices apply to future requests. Franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. The signed-in [Memory tab](memory.md) searches the full archive locally, even when sharing is off.
+The choices apply to future requests. Franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. The signed-in [Memory tab](memory.md) can browse the archive and search by keyword locally, even when sharing is off. Turning off memory sharing also pauses automatic indexing and learning.
 
 ## Save and test
 

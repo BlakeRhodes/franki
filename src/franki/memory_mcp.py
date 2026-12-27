@@ -67,7 +67,7 @@ def create_server(database: Path, *, allow_sources=False):
                 description=(
                     "Read one saved fact or exchange by ID from search_memory. For a conversation, "
                     "context optionally includes that many turns before and after in the same "
-                    "topic. Use the ID of a truncated turn to read it in full."
+                    "conversation. Notes include supporting exchange IDs and timestamps. Use the ID of a truncated turn to read it in full."
                 ),
                 inputSchema={
                     "type": "object",
@@ -89,7 +89,7 @@ def create_server(database: Path, *, allow_sources=False):
                 description=(
                     "Delete one saved fact or archived conversation by an ID from search_memory, "
                     "when the user asks to forget it. Removes the whole entry from retrieval and "
-                    "future topic context; forgotten recordings will not be reimported. "
+                    "future context. Forgetting a note also forgets its supporting exchanges. Forget individual source exchanges for summaries. "
                     + (
                         "Set remove_sources only if asked to permanently remove the original audio and transcript too. "
                         if allow_sources
@@ -119,15 +119,19 @@ def create_server(database: Path, *, allow_sources=False):
         if name == "remember_memory":
             return store.remember(arguments["topic"], arguments["content"])
         if name == "search_memory":
-            return await store.asearch(
+            page = await store.asearch(
                 arguments["query"],
                 arguments.get("limit", 5),
                 arguments.get("offset", 0),
                 kind=arguments.get("kind"),
                 day=arguments.get("day"),
             )
+            store.inherit_sources(page["matches"])
+            return page
         if name == "read_memory":
-            return store.read(arguments["memory_id"], context=arguments.get("context", 0))
+            entry = store.read(arguments["memory_id"], context=arguments.get("context", 0))
+            store.inherit_sources([entry, *entry.get("before", []), *entry.get("after", [])])
+            return entry
         if name == "forget_memory":
             if arguments.get("remove_sources"):
                 state = getattr(server.request_context.meta, "approved_state", None)

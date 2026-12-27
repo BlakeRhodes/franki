@@ -4,6 +4,8 @@ import re
 
 from langchain.agents.middleware import BM25ToolRetriever
 
+from franki.policy import UTILITY_TOOLS
+
 SEARCH = {
     "name": "tool_search",
     "description": (
@@ -19,6 +21,7 @@ SEARCH = {
     },
 }
 CORE = {
+    *("utilities__" + name for name in UTILITY_TOOLS),
     "docs__lookup",
     "memory__remember_memory",
     "memory__search_memory",
@@ -29,9 +32,9 @@ CORE = {
 # than incidental terms in argument schemas (e.g. "color" on a canvas node).
 ENTRY_POINTS = {
     "obsidian__delegate": "obsidian vault notes canvases tags backlinks projects",
-    "computer__delegate": "computer shell terminal directory folder rename mkdir time date",
+    "computer__delegate": "computer shell terminal directory folder rename mkdir",
     "memory__forget": "forget erase",
-    "computer__run_command": "shell terminal directory folder rename mkdir time date",
+    "computer__run_command": "shell terminal directory folder rename mkdir",
     "memory__forget_memory": "forget erase",
 }
 # A generic verb alone is a poor reason to load every integration's list or write tools.

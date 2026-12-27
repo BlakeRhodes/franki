@@ -95,7 +95,9 @@ async def test_ollama_failures_reach_ui_without_exception_groups_or_private_fiel
                         "done": True,
                         "done_reason": "stop",
                         "message": {
-                            "content": json.dumps({"topic_id": None, "title": "Greetings"})
+                            "content": json.dumps(
+                                {"action": "new", "topic_id": None, "title": "Greetings"}
+                            )
                         },
                     }
                 )

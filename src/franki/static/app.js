@@ -192,19 +192,22 @@ function logEntries(records, events, pending = null, notices = []) {
     if (usage && usage.reason !== 'running') log(answered, 'INFO', 'agent', usageSummary(usage));
     const selection = meta.context;
     if (reply?.topic_routing_error) log(ready, 'WARN', 'topic', selection ?
-      'Routing failed. Kept eligible recent exchanges.' : 'Routing failed, started fresh context');
+      'Routing failed. Started a fresh conversation.' : 'Routing failed, started fresh context');
     if (selection) {
       if (selection.route === 'disabled') {
         log(ready, 'INFO', 'context', 'Memory sharing off · no prior context sent');
       } else {
         const count = n => n.toLocaleString('en-US');
-        const route = {existing:'continued topic', new:'new topic', fallback:'routing fallback'}[selection.route];
+        const route = {continue:'continued', resume:'resumed', new:'new conversation', retry:'retry', clarify:'clarification', fallback:'routing fallback'}[selection.route];
         const parts = [
-          route, selection.recent + ' recent', selection.topic + ' older in topic',
+          route, selection.recent + ' recent',
           selection.actions + (selection.actions === 1 ? ' completed tool' : ' completed tools'),
           selection.memories.length + (selection.memories.length === 1 ? ' memory match' : ' memory matches'),
           '≈' + count(selection.tokens) + ' / ' + count(selection.budget) + ' history tokens',
         ];
+        if (selection.summary) parts.push('summary included');
+        if (selection.semantic) parts.push(selection.semantic + ' · retrieval ' + selection.retrieval_ms + ' ms');
+        if (selection.candidates?.length) log(ready, 'DEBUG', 'context', 'Ranked candidates  ' + selection.candidates.join(' '));
         if (selection.trimmed) parts.push('oldest exchanges omitted');
         if (selection.summarized_changes) parts.push(selection.summarized_changes + ' earlier file changes summarized');
         log(ready, 'INFO', 'context', parts.join(' · '));
@@ -505,6 +508,7 @@ function renderSecurity(data) {
 }
 
 let memoryVersion = 0;
+let memoryView = 'search';
 
 function memoryLine(tag, text, className = '') {
   const node = document.createElement(tag);
@@ -516,7 +520,7 @@ function memoryLine(tag, text, className = '') {
 function memoryEntry(match) {
   const details = document.createElement('details');
   const summary = document.createElement('summary');
-  const kind = match.kind === 'note' ? 'Saved note' : 'Conversation';
+  const kind = {note:'Knowledge · ' + match.status, thread:'Conversation · ' + match.state, summary:'Summary'}[match.kind] || 'Exchange';
   const when = stamp => new Date(stamp * 1000).toLocaleString();
   summary.append(
     memoryLine('span', match.topic, 'memory-title'),
@@ -529,7 +533,8 @@ function memoryEntry(match) {
     const pending = memoryLine('p', 'Loading entry…', 'hint');
     body.replaceChildren(pending);
     try {
-      const entry = await policyRequest('/memory/read', {id});
+      const thread = match.kind === 'thread' && id === match.id;
+      const entry = await policyRequest(thread ? '/memory/thread' : '/memory/read', {id});
       if (!pending.isConnected) return;
       if (!entry.found) {
         pending.textContent = 'This entry is no longer available.';
@@ -541,7 +546,15 @@ function memoryEntry(match) {
         back.onclick = () => showEntry(match.id, true);
         body.append(back);
       }
-      for (const turn of [...(entry.before || []), entry, ...(entry.after || [])]) {
+      if (thread) {
+        for (const key of ['summary','purpose','tasks','entities']) {
+          if (entry[key]) body.append(memoryLine('p', key.toUpperCase() + ' · ' + entry[key], 'memory-text'));
+        }
+      }
+      if (entry.classification) body.append(memoryLine('p',entry.classification + ' · ' + entry.status +
+        ' · confirmed ' + when(entry.confirmed_at),'memory-meta'));
+      const turns = thread ? entry.exchanges : [...(entry.before || []), entry, ...(entry.after || [])];
+      for (const turn of turns) {
         const current = turn.id === entry.id;
         const block = document.createElement('div');
         block.className = current ? 'memory-turn selected' : 'memory-turn';
@@ -555,9 +568,15 @@ function memoryEntry(match) {
           block.append(jump);
         }
         block.append(memoryLine('div', turn.content + (turn.truncated ? '…' : ''), 'memory-text'));
+        if (turn.activity) block.append(memoryLine('p',turn.activity,'memory-meta'));
         body.append(block);
       }
-      if (focus) body.querySelector('.selected').focus();
+      for (const source of entry.sources || []) {
+        const jump = memoryLine('button','Source · ' + when(source.created_at) + ' · ' + source.content,'memory-jump');
+        jump.onclick = () => showEntry(source.id,true);
+        body.append(jump);
+      }
+      if (focus) (body.querySelector('.selected') || summary).focus();
     } catch (error) { pending.textContent = error.message; }
   }
   details.ontoggle = () => {
@@ -573,16 +592,17 @@ async function loadMemory(offset = 0, filters = null) {
   const status = field('memory-status');
   const previous = field('memory-previous');
   const next = field('memory-next');
-  const search = filters || {
+  const search = filters || (memoryView === 'knowledge' ? {kind:'note'} : memoryView === 'conversations' ? {} : {
     query:field('memory-query').value.trim(),
     kind:field('memory-kind').value || null,
     day:field('memory-day').value || null,
-  };
+    mode:field('memory-mode').value || 'keyword',
+  });
   previous.disabled = next.disabled = true;
   results.replaceChildren();
   status.textContent = 'Searching…';
   try {
-    const page = await policyRequest('/memory/search', {...search, offset});
+    const page = await policyRequest(memoryView === 'conversations' ? '/memory/conversations' : '/memory/search', {...search, offset});
     if (version !== memoryVersion) return;
     results.replaceChildren(...page.matches.map(memoryEntry));
     const filtered = search.query || search.day || search.kind;
@@ -594,6 +614,7 @@ async function loadMemory(offset = 0, filters = null) {
       const range = (offset + 1) + '–' + (offset + page.matches.length);
       status.textContent = (filtered ? 'Matches ' : 'Recent entries ') + range;
     }
+    if (page.fallback) status.textContent += " · Semantic search unavailable, showing keyword results.";
     previous.disabled = page.previous_offset === null;
     next.disabled = page.next_offset === null;
     previous.onclick = () => loadMemory(page.previous_offset, search);
@@ -650,6 +671,13 @@ async function refresh() {
   try {
     const data = await readJson(await api('/settings'));
     talk.update(data);
+    field('active-conversation').textContent = data.conversation ?
+      'Active · ' + data.conversation.title + ' · expires ' + new Date(data.conversation.expires_at*1000).toLocaleString() :
+      'No active conversation';
+    if (!field('panel-franki').hidden && !field('config-semantic').hidden) {
+      try { renderIndex((await readJson(await api('/memory/settings'))).index); }
+      catch { field('index-status').textContent = 'Unable to load index status.'; }
+    }
     latestRecording = data.last_recording;
     retryAvailable = latestRecording && !data.confirmation && data.transcription?.status === 'completed' &&
       !['pending','generating'].includes(data.response?.status);
@@ -936,7 +964,10 @@ async function reviewTools(row) {
       try {
         const permissions = Object.fromEntries([...controls].map(([name, select]) => [name, select.value]));
         await policyRequest('/tool-policy', {...identity, permissions});
-        renderInventory((await readJson(await api('/mcp-settings'))).servers);
+        const updated = await readJson(await api('/mcp-settings'));
+        renderInventory(updated.servers);
+        webServers = updated.servers;
+        if (webEnabled.checked && webServer.value === identity.server) discoverWebTools();
         status.textContent = 'Permissions saved for ' + identity.server + '.';
       } catch (error) { status.textContent = error.message; }
       finally { save.disabled = false; }
@@ -1034,6 +1065,107 @@ function renderInventory(servers) {
   field('inventory').textContent = grants.join(' · ') || 'No external tools enabled.';
 }
 
+const webEnabled = field('web-enabled');
+const webServer = field('web-server');
+const webStatus = field('web-status');
+const webSearch = field('web-search');
+const webRead = field('web-read');
+let webServers = [];
+let webDiscovery = 0;
+
+function webIdentity() {
+  const server = webServers.find(s => s.name === webServer.value);
+  return {server:server?.name || '', url:server?.url || ''};
+}
+
+function webChoices(select, tools, role, saved) {
+  select.replaceChildren(new Option(role === 'web_search' ? 'Choose a tool' : 'None', ''));
+  for (const tool of tools.filter(t => t.web_roles.includes(role))) {
+    const option = new Option(tool.name + ' (' + tool.permission + ')', tool.name);
+    option.disabled = tool.permission === 'deny';
+    select.add(option);
+    if (tool.name === saved && !option.disabled) select.value = saved;
+  }
+}
+
+function showWebOptions() {
+  field('web-options').hidden = !webEnabled.checked;
+  field('web-limit').disabled = !webEnabled.checked;
+  field('web-discover').disabled = !webServer.value;
+}
+
+async function discoverWebTools() {
+  const request = ++webDiscovery;
+  const previous = [webSearch.value, webRead.value];
+  webChoices(webSearch, [], 'web_search');
+  webChoices(webRead, [], 'web_read');
+  showWebOptions();
+  if (!webServer.value) {
+    webStatus.textContent = 'Choose a saved MCP server.';
+    return;
+  }
+  webStatus.textContent = 'Checking compatible tools…';
+  try {
+    const {tools} = await policyRequest('/tool-catalog', webIdentity());
+    if (request !== webDiscovery) return;
+    webChoices(webSearch, tools, 'web_search', previous[0]);
+    webChoices(webRead, tools, 'web_read', previous[1]);
+    webStatus.textContent = webSearch.options.length === 1
+      ? 'No compatible search tool found on this server.'
+      : 'For disabled tools, use Review tools below, save permissions and refresh tools.';
+  } catch (error) {
+    if (request === webDiscovery) webStatus.textContent = error.message;
+  }
+}
+
+function renderWebSettings(servers, config) {
+  ++webDiscovery;
+  webServers = servers;
+  webEnabled.checked = config.enabled;
+  webServer.replaceChildren(new Option('Choose a saved server', ''));
+  for (const server of servers) webServer.add(new Option(server.name, server.name));
+  webServer.value = config.server;
+  const grants = servers.find(s => s.name === config.server)?.enabled || {};
+  for (const [select, name] of [[webSearch, config.search], [webRead, config.read]]) {
+    select.replaceChildren(new Option(name || 'None', name));
+  }
+  field('web-limit').value = config.limit;
+  showWebOptions();
+  webStatus.textContent = !config.enabled ? 'Off.' :
+    !grants[config.search] || (config.read && !grants[config.read])
+      ? 'A mapped tool lacks permission. Review tools below.'
+      : 'Enabled for ' + config.server + '. Refresh tools to change the mapping.';
+}
+
+webEnabled.onchange = () => {
+  showWebOptions();
+  webStatus.textContent = 'Save to apply this change.';
+  if (webEnabled.checked && webServer.value) discoverWebTools();
+  else ++webDiscovery;
+};
+webServer.onchange = () => {
+  webSearch.value = webRead.value = '';
+  discoverWebTools();
+};
+field('web-discover').onclick = discoverWebTools;
+field('web-settings').onsubmit = async event => {
+  event.preventDefault();
+  if (webEnabled.checked && (!webServer.value || !webSearch.value)) {
+    webStatus.textContent = 'Choose a server and a permitted search tool.';
+    return;
+  }
+  field('web-save').disabled = true;
+  webStatus.textContent = 'Saving…';
+  try {
+    const config = await policyRequest('/web-settings', {
+      ...webIdentity(), enabled:webEnabled.checked, search:webSearch.value,
+      read:webRead.value, limit:field('web-limit').valueAsNumber || 5
+    });
+    renderWebSettings(webServers, config);
+  } catch (error) { webStatus.textContent = error.message; }
+  finally { field('web-save').disabled = false; }
+};
+
 async function loadMcpSettings() {
   try {
     const data = await readJson(await api('/mcp-settings'));
@@ -1041,8 +1173,9 @@ async function loadMcpSettings() {
     computerSwitch.disabled = false;
     field('mcp-servers').replaceChildren();
     renderInventory(data.servers);
+    renderWebSettings(data.servers, data.web_search);
     data.servers.forEach(addMcpServer);
-    const conflict = data.servers.find(s => s.name === 'docs');
+    const conflict = data.servers.find(s => ['docs','utilities'].includes(s.name));
     if (conflict) {
       field('mcp-status').textContent = 'The name ' + conflict.name + ' is reserved. Rename the disabled external server and review its permissions.';
     }
@@ -1198,6 +1331,7 @@ field('login').onsubmit = async event => {
     }
     poll();
     loadResponseSettings();
+    loadMemorySettings();
     loadMcpSettings();
     manageFlags();
   } catch (error) { field('login-status').textContent = error.message; }
@@ -1248,4 +1382,109 @@ async function manageFlags(values) {
     if (values) status.textContent = 'Saved for new requests.';
   } catch (error) { status.textContent = error.message; }
   finally { controls.disabled = !field('flag-list').childElementCount; }
+}
+
+function renderIndex(index) {
+  field('index-status').textContent = index.status + ' · ' + index.indexed + ' / ' + index.total +
+    ' indexed · ' + (index.dimensions ? index.dimensions + ' dimensions' : 'Dimensions detected automatically');
+  field('semantic-rebuild').disabled = index.status === 'Disabled';
+}
+
+function showConsent() {
+  const url = field('semantic-url').value.trim();
+  let local = false;
+  try {
+    const host = new URL(url).hostname;
+    local = ['localhost','[::1]'].includes(host) || /^127\.\d+\.\d+\.\d+$/.test(host);
+  } catch { /* Server validation runs on save. */ }
+  field('semantic-history').disabled = local;
+  field('semantic-consent').textContent = local ?
+    'Eligible history is indexed automatically on this host.' :
+    'Checking this box authorizes sending eligible past conversations and learned information to ' +
+    (url || 'the selected server') + ', including during rebuilds. Changing servers requires new consent.';
+}
+
+function renderSemantic(config) {
+  field('semantic-enabled').checked = config.enabled;
+  field('semantic-provider').value = config.provider;
+  field('semantic-url').value = config.url;
+  field('semantic-model').value = config.model;
+  field('semantic-key').value = '';
+  field('semantic-key').placeholder = config.api_key_set ? 'Saved · leave blank to keep' : 'Optional';
+  field('semantic-clear').checked = false;
+  field('semantic-history').checked = config.historical;
+  showConsent();
+  if (config.authorized_at) field('semantic-consent').textContent +=
+    ' Authorized ' + new Date(config.authorized_at*1000).toLocaleString() + '.';
+}
+
+async function loadMemorySettings() {
+  try {
+    const data = await readJson(await api('/memory/settings'));
+    field('timeout-duration').value = data.conversation.duration;
+    field('timeout-unit').value = data.conversation.unit;
+    renderSemantic(data.semantic);
+    renderIndex(data.index);
+  } catch (error) { field('semantic-status').textContent = field('timeout-status').textContent = error.message; }
+}
+
+field('config-conversation').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    await policyRequest('/memory/settings/timeout', {
+      duration:Number(field('timeout-duration').value),unit:field('timeout-unit').value
+    });
+    field('timeout-status').textContent = 'Duration saved.';
+    refresh();
+  } catch (error) { field('timeout-status').textContent = error.message; }
+};
+
+for (const id of ['semantic-provider','semantic-url']) field(id).oninput = () => {
+  field('semantic-history').checked = false;
+  field('semantic-key').value = field('semantic-key').placeholder = '';
+  field('embedding-models').replaceChildren();
+  showConsent();
+};
+
+async function semanticAction(action) {
+  const status = field('semantic-status');
+  const url = field('semantic-url').value.trim().replace(/\/+$/, '');
+  const body = {
+    enabled:field('semantic-enabled').checked,provider:field('semantic-provider').value,
+    model:field('semantic-model').value.trim(),url,api_key:field('semantic-key').value,
+    clear_api_key:field('semantic-clear').checked,historical:field('semantic-history').checked,
+    destination:url
+  };
+  status.textContent = 'Working…';
+  try {
+    const data = await policyRequest('/memory/settings/' + action, action === 'rebuild' ? {} : body);
+    if (action === 'models') {
+      field('embedding-models').replaceChildren(...data.models.map(name => new Option(name,name)));
+      status.textContent = data.models.length + ' models loaded. Select an embedding model or enter its name.';
+      field('semantic-model').focus();
+    } else if (action === 'test') {
+      status.textContent = 'Connection successful · ' + data.dimensions + ' dimensions';
+    } else {
+      if (action === 'semantic') renderSemantic(data.semantic);
+      renderIndex(data.index);
+      status.textContent = action === 'rebuild' ? 'Rebuilding the saved index.' : 'Semantic search settings saved.';
+    }
+  } catch (error) { status.textContent = error.message; }
+}
+
+for (const action of ['models','test','rebuild']) {
+  field('semantic-' + action).onclick = () => semanticAction(action);
+}
+field('config-semantic').onsubmit = event => {
+  event.preventDefault();
+  semanticAction('semantic');
+};
+
+for (const button of document.querySelectorAll('#memory-views button')) {
+  button.onclick = () => {
+    for (const tab of button.parentElement.children) tab.setAttribute('aria-pressed',String(button === tab));
+    memoryView = button.value;
+    field('memory-search').hidden = memoryView !== 'search';
+    loadMemory();
+  };
 }

@@ -21,6 +21,7 @@ dependencies = [
     "tree-sitter-bash>=0.25,<0.26",
     "langchain>=1.7.1,<2",
     "numpy>=1.26,<3",
+    "pint>=0.24,<1",
 ]
 
 [project.scripts]

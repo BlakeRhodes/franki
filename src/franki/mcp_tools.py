@@ -28,6 +28,8 @@ from franki.resources import Usage
 from franki.shell import MAX_TIMEOUT
 from franki.timing import CallTrace, actor, current, stage
 from franki.tool_selection import SEARCH, ToolSelection
+from franki.utilities_mcp import create_server as create_utilities_server
+from franki.web_search import web_result
 
 MAX_TOOL_BYTES = 128 * 1024
 MAX_CATALOG_BYTES = 512 * 1024
@@ -488,6 +490,11 @@ class Toolbox:
                         payload = json.loads(payload)
                     except ValueError:
                         pass
+                web = getattr(self.policy.settings, "web_search", {})
+                if web.get("enabled") and server == web["server"]:
+                    for role in ("search", "read"):
+                        if original == web[role]:
+                            payload = web_result(payload, "web_" + role, web["limit"])
                 output = {"ok": ok, "result": payload}
         except CannotConfirm:
             log("deny", "unverified")
@@ -632,7 +639,8 @@ class MCPRegistry:
         self.external_servers = external_servers or []
         # Leave credentials for legacy servers untouched until the user renames them.
         self.conflicts = sorted(
-            {s["name"] for s in self.external_servers if settings is not None} & {"docs"}
+            {s["name"] for s in self.external_servers if settings is not None}
+            & {"docs", "utilities"}
         )
         self.external_servers = [
             s for s in self.external_servers if s["name"] not in self.conflicts
@@ -660,6 +668,11 @@ class MCPRegistry:
             create_computer_server(), read_timeout_seconds=timedelta(seconds=MAX_TIMEOUT + 30)
         )
 
+    def utilities_session(self):
+        return create_connected_server_and_client_session(
+            create_utilities_server(), read_timeout_seconds=timedelta(seconds=10)
+        )
+
     def docs_session(self):
         return create_connected_server_and_client_session(
             create_docs_server(), read_timeout_seconds=timedelta(seconds=30)
@@ -679,6 +692,7 @@ class MCPRegistry:
                 "memory": self.memory_session,
                 "computer": self.computer_session,
                 "docs": self.docs_session,
+                "utilities": self.utilities_session,
             }
             if self.policy.settings is not None and not self.policy.settings.computer_enabled:
                 del builtins["computer"]

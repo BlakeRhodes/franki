@@ -11,7 +11,10 @@ class Decision(StrEnum):
     DENY = "deny"
 
 
-BUILTIN_SERVERS = frozenset({"memory", "computer", "docs"})
+BUILTIN_SERVERS = frozenset({"memory", "computer", "docs", "utilities"})
+UTILITY_TOOLS = frozenset(
+    {"calculate", "convert_units", "date_time", "statistics", "count_compare"}
+)
 
 # Apply these limits to every external server, regardless of its name.
 BLOCKED = frozenset({"activate_tool", "activate_tools"})
@@ -56,6 +59,8 @@ class ToolPolicy:
                 return Decision.DENY
             if server not in BUILTIN_SERVERS and not self.privacy.share_files:
                 return Decision.DENY
+        if server == "utilities":
+            return Decision.ALLOW if tool in UTILITY_TOOLS else Decision.DENY
         if server == "docs":
             return Decision.ALLOW if tool == "lookup" else Decision.DENY
         if server == "memory":

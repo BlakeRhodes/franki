@@ -2,6 +2,8 @@
 
 The host runs local tools under the Linux user running Franki. Speak through the paired Echo or use **Talk** in a signed-in browser on the host. The administration page stays on the host.
 
+See [Web search and privacy](web-search.md) to connect a search provider and review what it receives.
+
 ## How Franki chooses tools
 
 Franki checks connected tools and permissions at the start of a request. She sends the model a small set of common tools plus likely matches for your request. Naming an integration, such as “Search my Obsidian vault for garden notes,” helps narrow the selection.
@@ -11,6 +13,24 @@ If a tool is missing, Franki can use `tool_search` to search the permitted catal
 In **Debug log**, look for the available tool count at connection time and the selected count on each model request. The selected count includes discovery when present. Schema token counts are local estimates. They exclude the conversation, instructions and tool results.
 
 See [Feature flags](development.md) for specialist routing and comparisons.
+
+## Local utilities
+
+Franki can use five built-in tools in live conversations. They run on the host, require no API key or approval and work with shell commands, web search and external sharing disabled. In **Debug log → Latest request**, look for a completed call under the name in the table.
+
+| Tool | Try asking |
+| --- | --- |
+| `utilities.calculate` | “What is 15 percent of 249?” |
+| `utilities.convert_units` | “Convert 1,200 pounds to grams.” |
+| `utilities.date_time` | “What time is it in London?” or “How many days are there between April 1 and June 1 this year?” |
+| `utilities.statistics` | “What are the mean and median of 4, 5, 7 and 20?” |
+| `utilities.count_compare` | “How many times does the letter r occur in strawberry?” |
+
+The calculator handles decimal arithmetic, percentages, integer powers, parentheses, pi, square roots, absolute values, floor and ceiling. It accepts a limited expression grammar. It cannot run programs. Unit conversion uses Pint. Specify US or imperial measures when they differ. Dates default to the host’s local zone. Calendar days and elapsed hours can differ across a daylight-saving change. For a repeated hour, give the UTC offset. Text matching is case-sensitive and counts non-overlapping matches. Spoken text is counted as transcribed, including any punctuation.
+
+For example, if a hypothetical load limit is 1,200 lb and each item weighs 8.75 g, the conversion gives 544,310.844 g. Rounding the quotient down gives 62,206 whole items. This example only considers weight. The model chooses inputs, formulas and which results to speak. Verify important assumptions and check the transcript if a number sounds wrong.
+
+**Privacy.** These tools work on their inputs and the host clock and time zone data. They make no network requests or changes to your files. Franki still sends your transcript and tool results to the selected [reply model](providers.md), which may be remote. A request can also use separately configured services such as [web search](web-search.md). The local audit records the utility name and outcome. Recordings, replies and [conversation history](memory.md) can contain the values you supplied.
 
 ## Ask Franki about the documentation
 
@@ -44,7 +64,7 @@ Franki has one built-in computer tool. The model calls `computer__run_command` a
 
 | Request | Example command | When it runs |
 | --- | --- | --- |
-| “What time is it?” | `date` | Immediately |
+| “Run the date command.” | `date` | Immediately |
 | “Who am I?” | `whoami` | Immediately |
 | “List my home directory, including hidden names.” | `ls -la ~` | Immediately |
 | “Read groceries.” | `cat -- groceries` | Immediately |

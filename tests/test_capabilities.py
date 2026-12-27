@@ -19,36 +19,6 @@ OFF = FeatureFlags().public()
 ALL = dict.fromkeys(OFF, True)
 
 
-def test_upgrade_removes_obsolete_configuration_without_changing_integrations(tmp_path):
-    settings = Settings(tmp_path)
-    settings.save_mcp_servers(
-        [
-            {
-                "name": "external",
-                "url": "https://example.invalid/mcp",
-                "headers": {"x-api-key": "private-key"},
-            }
-        ]
-    )
-    settings.commit(
-        {
-            **settings.data,
-            "feature_flags": {
-                "mcp_subagents": True,
-                "document_workflow": True,
-                "web_specialist": True,
-            },
-            "web": {"resources": [{"token": "retired-key"}]},
-        }
-    )
-    upgraded = Settings(tmp_path)
-    assert upgraded.feature_flags == FeatureFlags(mcp_subagents=True)
-    assert upgraded.mcp_servers == settings.mcp_servers
-    assert "retired-key" not in upgraded.path.read_text()
-    assert "web" not in upgraded.data
-    assert upgraded.data["feature_flags"] == {"mcp_subagents": True}
-
-
 async def test_routing_configuration_is_private_atomic_and_persistent(tmp_path):
     receiver = Receiver(tmp_path)
     settings = receiver.settings
@@ -97,6 +67,11 @@ async def test_supervisor_catalog_and_hidden_tool_dispatch(tmp_path):
             "memory__recall",
             "memory__forget",
             "docs__lookup",
+            "utilities__calculate",
+            "utilities__convert_units",
+            "utilities__date_time",
+            "utilities__statistics",
+            "utilities__count_compare",
         }
         for name in (
             "tool_search",
@@ -283,19 +258,6 @@ async def test_internal_narration_repaired_without_repeating_operation(tmp_path,
         assert any(
             "Model request 5 · spoken delivery repair" in e and "returned" in e for e in events
         )
-
-
-@pytest.mark.parametrize("enabled", [False, True])
-def test_mcp_flag_inherits_saved_obsidian_choice(tmp_path, enabled):
-    saved = Settings(tmp_path)
-    legacy = dict(OFF, obsidian_specialist=enabled)
-    del legacy["mcp_subagents"]
-    saved.path.write_text(json.dumps({**saved.data, "feature_flags": legacy}))
-    restored = Settings(tmp_path)
-    expected = dict(OFF, mcp_subagents=enabled)
-    assert restored.feature_flags.public() == expected
-    restored.save_feature_flags(expected)
-    assert json.loads(saved.path.read_text())["feature_flags"] == expected
 
 
 @pytest.mark.parametrize("full", [False, True])

@@ -6,6 +6,7 @@ from pathlib import Path
 from weakref import WeakValueDictionary
 
 from franki.confirmation import CannotConfirm
+from franki.policy import BUILTIN_SERVERS
 from franki.resources import action_signature
 from franki.shell import plan_command
 from franki.transcription import TranscriptionWorker
@@ -54,7 +55,7 @@ class LiveTurn:
     @asynccontextmanager
     async def dispatch(self, server, tool, arguments):
         targets = []
-        effect = server not in {"computer", "docs", "memory"} or tool in {
+        effect = server not in BUILTIN_SERVERS or tool in {
             "remember_memory",
             "forget_memory",
         }

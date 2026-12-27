@@ -163,7 +163,11 @@ async def details(box, server, tool, args):
                 "Permanently delete the original recording and transcript and forget the "
                 f"conversation about {entry['topic'][:80]}, ending in ID {entry['id'][-6:]}"
             )
+        if entry["kind"] == "summary":
+            raise CannotConfirm
         kind = "conversation" if entry["kind"] == "conversation" else "note"
+        if entry.get("sources"):
+            kind += f" and its {len(entry['sources'])} supporting exchanges"
         return (
             entry,
             f"Forget one whole {kind} about {entry['topic'][:80]}, ending in ID {entry['id'][-6:]}",

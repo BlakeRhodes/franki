@@ -272,3 +272,16 @@ details[open] .memory-excerpt{display:none}
   .talk-controls button { padding-inline: 8px }
   #talk-button { min-width: 80px }
 }
+
+#memory-search[hidden]{display:none}
+#memory-views,.embedding-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#memory-views button,.embedding-row button{margin:0}
+#memory-views button{padding:8px 12px;background:transparent;font-size:14px}
+#memory-views button[aria-pressed=true]{background:#263b32;border-color:#729886;color:#abe5c7}
+#active-conversation{color:#abe5c7;overflow-wrap:anywhere}
+.embedding-row input{flex:1;min-width:150px}
+#config-semantic h4{border-top:1px solid #35404a;padding-top:15px;margin-bottom:10px}
+#config-semantic .config-save{margin-top:16px}
+#memory-search{flex-wrap:wrap}
+#memory-search input[type=search]{min-width:min(165px,100%)}
+@media(max-width:650px){#memory-search input[type=search]{grid-column:1/-1}}

@@ -1,4 +1,4 @@
-"""LangChain history and retrieval over Franki's existing SQLite archive."""
+"""Conversation windows and permission-filtered hybrid archive search."""
 
 import json
 import re
@@ -6,9 +6,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from pathlib import Path
 
-from langchain_core.documents import Document
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -16,11 +14,10 @@ from langchain_core.messages import (
     trim_messages,
 )
 from langchain_core.messages.utils import count_tokens_approximately
-from langchain_core.retrievers import BaseRetriever
 
-HISTORY_TOKENS = 300_000
+MAX_RECENT_TOKENS = 32768
 QUERY_CHARS = 512
-RECALL_LIMIT = 4
+RECALL_LIMIT = 5
 
 # Conversational filler can otherwise pull in unrelated personal conversations
 # just because the user said "yes" or "can you do that again?".
@@ -71,7 +68,7 @@ class History:
     recent: int = 0
     actions: list[int] = field(default_factory=list)
     tokens: int = 0
-    budget: int = HISTORY_TOKENS
+    budget: int = MAX_RECENT_TOKENS
     trimmed: bool = False
     # Keep a few eligible file changes available if a smaller model drops those turns.
     changes: list[tuple[str, dict]] = field(default_factory=list)
@@ -120,7 +117,7 @@ def recent_history(rows, *, share_files: bool) -> History:
                             break
         pair = HumanMessage(row["user_text"]), AIMessage(answer)
         cost = count_tokens_approximately(pair)
-        if history.tokens + cost > HISTORY_TOKENS:
+        if history.tokens + cost > MAX_RECENT_TOKENS:
             history.trimmed = True
             break
         pairs.append(pair)
@@ -135,89 +132,144 @@ def recent_history(rows, *, share_files: bool) -> History:
     return history
 
 
-class ArchiveRetriever(BaseRetriever):
-    """Return excerpts and stable IDs only. Apply permissions before ranking and paging."""
+class CosineSearch:
+    """Score normalized float32 vectors in bounded chunks."""
 
-    database: Path
-    mask: int
-    exclude_recording: str | None
-    kind: str | None
-    bounds: tuple[float, float] | None
-    limit: int
-    offset: int
-    # None is an explicit archive search, including unanswered transcripts.
-    history_ids: list[str] | None = None
+    def rank(self, rows, vector, minimum):
+        import numpy as np
 
-    def _get_relevant_documents(self, query: str, *, run_manager) -> list[Document]:
-        params = {
-            "mask": self.mask,
-            "current": self.exclude_recording,
-            "kind": self.kind,
-            "limit": self.limit + 1,
-            "offset": self.offset,
-        }
-        # Only fixed SQL fragments are used below. Model and user inputs are bound.
-        columns = "e.id, e.kind, e.topic, e.created_at, e.updated_at"
-        dates = ""
-        if self.bounds:
-            dates = "AND e.created_at >= :start AND e.created_at < :end"
-            params["start"], params["end"] = self.bounds
-        automatic = ""
-        if self.history_ids is not None:
-            automatic = """AND (e.kind='note' OR (e.user_text != '' AND e.assistant_text != ''))
-                           AND e.id NOT IN (SELECT value FROM json_each(:history))"""
-            params["history"] = json.dumps(self.history_ids)
-        if query.strip():
-            words = re.findall(r"\w+", query)[:32]
-            if not words:
-                return []
-            # Match any literal keyword but give the complete phrase an extra BM25 hit.
-            terms = list(dict.fromkeys(words))
-            if len(words) > 1:
-                terms.append(" ".join(words))
-            params["query"] = " OR ".join(f'"{term}"' for term in terms)
-            select = f"""
-                SELECT {columns}, substr(snippet(entries_search,1,'','',' … ',32),1,320) AS excerpt
-                FROM entries_search JOIN entries e ON e.rowid=entries_search.rowid
-                WHERE entries_search MATCH :query AND
-            """
-            rank = "bm25(entries_search),"
-        else:
-            select = f"SELECT {columns}, substr(e.content,1,320) AS excerpt FROM entries e WHERE"
-            rank = ""
-        # ainvoke runs here on a worker thread. Keep the writer on the receiver
-        # thread and release this read-only connection before returning results.
-        uri = self.database.absolute().as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as connection:
-            connection.row_factory = sqlite3.Row
-            rows = connection.execute(
-                f"""
-                {select} (e.exposure & ~:mask)=0
-                AND (:current IS NULL OR e.recording IS NOT :current)
-                AND (:kind IS NULL OR e.kind=:kind)
-                {dates} {automatic}
-                ORDER BY {rank} e.updated_at DESC, e.rowid DESC LIMIT :limit OFFSET :offset
-                """,
+        hits = []
+        while batch := rows.fetchmany(512):
+            matrix = np.stack([np.frombuffer(row["vector"], dtype="<f4") for row in batch])
+            scores = matrix @ vector
+            hits.extend(
+                (float(score), row["id"]) for row, score in zip(batch, scores) if score >= minimum
+            )
+        return [identifier for _, identifier in sorted(hits, reverse=True)]
+
+
+def fused(*rankings):
+    scores = {}
+    for ranking in rankings:
+        for rank, identifier in enumerate(ranking, 1):
+            scores[identifier] = scores.get(identifier, 0) + 1 / (60 + rank)
+    return sorted(scores, key=scores.get, reverse=True)
+
+
+DISCOVERY_MIN = 0.34
+RECALL_MIN = 0.52
+
+
+def retrieve(
+    path,
+    query,
+    *,
+    mask,
+    recording=None,
+    kind=None,
+    bounds=None,
+    limit=5,
+    offset=0,
+    embedding=None,
+    mode="keyword",
+    discovery=False,
+    exclude=None,
+    vectors=None,
+):
+    """Filter both rankings in SQLite before fusion. Never export archive text to score it."""
+    if mode not in ("keyword", "semantic", "hybrid"):
+        raise ValueError("Unknown search mode.")
+    params = {"mask": mask, "recording": recording, "kind": kind, "skip": json.dumps(exclude or [])}
+    where = """(d.exposure & ~:mask)=0 AND (:recording IS NULL OR d.recording IS NOT :recording)
+        AND (:kind IS NULL OR d.kind=:kind) AND d.status!='superseded'
+        AND d.id NOT IN (SELECT value FROM json_each(:skip))"""
+    if bounds:
+        params["start"], params["end"] = bounds
+        where += " AND d.created_at>=:start AND d.created_at<:end"
+    if discovery:
+        where += " AND d.conversation_id IN (SELECT id FROM conversations WHERE state!='archived' AND (exposure & ~:mask)=0)"
+    elif exclude is not None:
+        where += """ AND d.complete AND (d.kind='note' OR d.conversation_id IS NULL OR
+                  d.conversation_id IN (SELECT id FROM conversations WHERE state='archived'))"""
+    if embedding is None or not query.strip():
+        mode = "keyword"
+    uri = path.absolute().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
+        db.row_factory = sqlite3.Row
+        if mode == "hybrid":
+            query = recall_query(query) or query
+        words = re.findall(r"\w+", query)[:32]
+        ranks = []
+        if mode != "semantic" and (words or not query.strip()):
+            join = order = ""
+            if words:
+                terms = list(dict.fromkeys(words))
+                if len(words) > 1:
+                    terms.append(" ".join(words))
+                params["q"] = " OR ".join(f'"{term}"' for term in terms)
+                join = "JOIN documents_search ON documents_search.rowid=d.rowid"
+                order = "bm25(documents_search),"
+            match = " AND documents_search MATCH :q" if words else ""
+            ranks.append(
+                [
+                    r[0]
+                    for r in db.execute(
+                        f"""SELECT d.id FROM documents d {join}
+                WHERE {where} {match} ORDER BY {order} d.updated_at DESC,d.rowid DESC""",
+                        params,
+                    )
+                ]
+            )
+        if mode != "keyword":
+            params["idx"], vector, params["cutoff"] = embedding
+            rows = db.execute(
+                f"""SELECT d.id,v.vector FROM documents d JOIN embeddings v ON v.source_id=d.id
+                WHERE {where} AND v.index_id=:idx AND d.origin>=:cutoff""",
                 params,
-            ).fetchall()
-        documents = []
-        for row in rows:
-            metadata = dict(row)
-            documents.append(
-                Document(
-                    id=metadata.pop("id"), page_content=metadata.pop("excerpt"), metadata=metadata
+            )
+            ranks.append(
+                (vectors or CosineSearch()).rank(
+                    rows, vector, DISCOVERY_MIN if discovery else RECALL_MIN
                 )
             )
-        return documents
-
-    def page(self, docs: list[Document], as_of: float) -> dict:
+        ordered = fused(*ranks)
+        matches = []
+        seen = set()
+        for identifier in ordered:
+            row = db.execute(
+                f"""SELECT d.id,d.kind,d.topic,d.created_at,d.updated_at,
+                d.conversation_id,d.status,substr(d.content,1,480) excerpt,d.origin
+                FROM documents d WHERE d.id=:id AND {where}""",
+                dict(params, id=identifier),
+            ).fetchone()
+            if not row:
+                continue
+            entry = dict(row)
+            if words and mode != "semantic":
+                snippet = db.execute(
+                    """SELECT snippet(documents_search,1,'','',' … ',44)
+                    FROM documents_search WHERE documents_search MATCH ? AND rowid=(SELECT rowid FROM documents WHERE id=?)""",
+                    (params["q"], identifier),
+                ).fetchone()
+                if snippet:
+                    entry["excerpt"] = snippet[0][:480]
+            if discovery:
+                key = row["conversation_id"]
+            elif exclude is not None:
+                key = row["excerpt"].casefold()
+            else:
+                key = identifier
+            if key in seen:
+                continue
+            seen.add(key)
+            if len(seen) <= offset:
+                continue
+            matches.append(entry)
+            if len(matches) > limit:
+                break
         return {
-            "matches": [
-                {"id": doc.id, **doc.metadata, "excerpt": doc.page_content}
-                for doc in docs[: self.limit]
-            ],
-            "offset": self.offset,
-            "previous_offset": max(0, self.offset - self.limit) if self.offset else None,
-            "next_offset": self.offset + self.limit if len(docs) > self.limit else None,
-            "as_of": as_of,
+            "matches": matches[:limit],
+            "offset": offset,
+            "previous_offset": max(0, offset - limit) if offset else None,
+            "next_offset": offset + limit if len(matches) > limit else None,
         }

@@ -194,7 +194,12 @@ async def test_unavailable_external_server_does_not_disable_local_memory(tmp_pat
     )
     async with registry.open() as tools:
         assert tools.errors == ["MCP server devices is unavailable."]
-        assert {t["name"].split("__")[0] for t in tools.tools} == {"computer", "memory", "docs"}
+        assert {t["name"].split("__")[0] for t in tools.tools} == {
+            "computer",
+            "memory",
+            "docs",
+            "utilities",
+        }
         assert json.loads(await tools.call("memory__search_memory", {"query": ""}))["ok"]
 
 

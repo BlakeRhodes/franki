@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Franki · Host</title>
-  <link rel="stylesheet" href="/static/style.css?v=voice2">
+  <link rel="stylesheet" href="/static/style.css?v=memory3">
 </head>
 <body>
 <main>
@@ -93,13 +93,23 @@
   </section>
   <section id="panel-memory" class="tab-panel" role="tabpanel" aria-labelledby="tab-memory" hidden>
     <h2>Memory</h2>
-    <p class="hint">Browse conversations and saved notes on this host, including entries hidden from the model. Searches stay local. <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">How memory works ↗</a></p>
+    <p id="active-conversation"></p>
+    <div id="memory-views" role="group" aria-label="Memory views">
+      <button type="button" value="conversations" aria-pressed="false">Conversations</button>
+      <button type="button" value="knowledge" aria-pressed="false">Knowledge</button>
+      <button type="button" value="search" aria-pressed="true">Search</button>
+    </div>
+    <p class="hint">Browse conversations and saved notes on this host, including entries hidden from the model. Keyword searches stay local. Semantic and hybrid searches send your query to the configured embedding server. <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">How memory works ↗</a></p>
     <form id="memory-search" role="search">
       <input id="memory-query" type="search" maxlength="512" autocomplete="off" spellcheck="false" aria-label="Search memory" placeholder="Search topics and text">
       <select id="memory-kind" aria-label="Entry type">
         <option value="">All entries</option>
         <option value="conversation">Conversations</option>
-        <option value="note">Saved notes</option>
+        <option value="note">Knowledge</option>
+        <option value="summary">Summaries</option>
+      </select>
+      <select id="memory-mode" aria-label="Search method">
+        <option value="keyword">Keyword</option><option value="semantic">Semantic</option><option value="hybrid">Hybrid</option>
       </select>
       <input id="memory-day" type="date" aria-label="Date created" title="Date created on this host. Leave blank for all dates.">
       <button type="submit">Search</button>
@@ -117,6 +127,8 @@
       <nav class="config-nav" aria-label="Configuration sections">
         <div class="config-links">
           <button type="button" aria-controls="config-model" aria-current="true">Model &amp; character</button>
+          <button type="button" aria-controls="config-conversation">Conversation &amp; memory</button>
+          <button type="button" aria-controls="config-semantic">Semantic search</button>
           <button type="button" aria-controls="config-privacy">Provider privacy</button>
           <button type="button" aria-controls="working-sounds">Working sounds</button>
           <button type="button" aria-controls="retention">Storage and retention</button>
@@ -167,7 +179,7 @@
             <label class="checkbox"><input type="checkbox" id="share-files"> Share file contents and external tool results</label>
             <label class="checkbox"><input type="checkbox" id="share-commands"> Share command output with the reply provider</label>
             <label class="checkbox"><input type="checkbox" id="share-memory"> Share saved memories, topic titles and earlier conversation history</label>
-            <p class="hint">While memory sharing is on, Franki can use recent exchanges across topics, earlier turns from the selected topic and relevant archive excerpts. The history limit is about 300,000 tokens. Larger requests can increase model charges. See <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">how memory works</a>.</p>
+            <p class="hint">While memory sharing is on, Franki can use the selected conversation, learned knowledge and relevant archive excerpts. The reply provider also routes requests and maintains memory in the background. Larger requests can increase model charges. See <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">how memory works</a>.</p>
             <p class="hint">Disabling a category also hides older entries that may contain it. External tools require file sharing. Unless both file and command sharing are on, a shell call ends the request with a local reply.</p>
           </fieldset>
           <div class="config-save">
@@ -175,6 +187,47 @@
             <p class="hint">Saves model, character and privacy together. Interrupts the current request and clears pending approvals.</p>
           </div>
           <p id="response-settings-status" role="status"></p>
+        </form>
+        <form id="config-conversation" hidden>
+          <h3>Conversation &amp; memory</h3>
+          <label for="timeout-duration">Archive after inactivity</label>
+          <div class="model-fields">
+            <input type="number" id="timeout-duration" min="1" max="100000" required value="6">
+            <select id="timeout-unit" aria-label="Time unit"><option>minutes</option><option selected>hours</option><option>days</option></select>
+          </div>
+          <p class="hint">Each conversation has its own timer. Shortening this period can archive conversations immediately. Archived conversations stay searchable and cannot be resumed.</p>
+          <p class="hint">With memory sharing enabled, the reply provider summarizes conversations and extracts supported facts in the background. These calls may incur charges.</p>
+          <button type="submit">Save duration</button>
+          <p id="timeout-status" role="status"></p>
+        </form>
+        <form id="config-semantic" hidden>
+          <h3>Semantic search</h3>
+          <label class="checkbox"><input id="semantic-enabled" type="checkbox"> Enable semantic search</label>
+          <p class="hint">Enabling sends search queries, eligible new exchanges, summaries and knowledge to this embedding server. It can be different from the reply provider. Vectors stay on this host. Keyword search works offline.</p>
+          <label for="semantic-provider">Provider</label>
+          <select id="semantic-provider"><option value="ollama">Ollama</option><option value="openai">OpenAI-compatible</option></select>
+          <label for="semantic-url">Server URL</label>
+          <input id="semantic-url" type="url" required placeholder="http://127.0.0.1:11434">
+          <label for="semantic-model">Embedding model</label>
+          <div class="embedding-row">
+            <input id="semantic-model" list="embedding-models" placeholder="Enter or choose a model" autocomplete="off">
+            <datalist id="embedding-models"></datalist>
+            <button type="button" id="semantic-models">Load models</button>
+          </div>
+          <label for="semantic-key">API key</label>
+          <input id="semantic-key" type="password" autocomplete="new-password">
+          <label class="checkbox"><input type="checkbox" id="semantic-clear"> Remove saved key</label>
+          <h4>Historical indexing</h4>
+          <label class="checkbox"><input id="semantic-history" type="checkbox"> Include eligible existing history</label>
+          <p class="hint" id="semantic-consent"></p>
+          <div class="config-save">
+            <button type="button" id="semantic-test">Test connection</button>
+            <button type="submit">Save settings</button>
+          </div>
+          <p role="status" id="semantic-status"></p>
+          <h4>Index status</h4>
+          <p class="hint" id="index-status"></p>
+          <button type="button" id="semantic-rebuild">Rebuild index</button>
         </form>
         <form id="feature-flags" hidden>
           <fieldset id="flag-controls" disabled>
@@ -225,7 +278,7 @@
         <div id="config-tools" hidden>
           <h3>Long-term memory and MCP tools</h3>
           <p class="hint">Read about <a href="/docs/providers.md" target="_blank" rel="noopener noreferrer">provider privacy</a> and <a href="/docs/security.md" target="_blank" rel="noopener noreferrer">security and confirmations</a> before enabling tools.</p>
-          <p class="hint">Franki’s local memory MCP is built in. Past conversations stay searchable, while each topic’s working context expires after 30 minutes of inactivity. Older details are retrieved only when needed.</p>
+          <p class="hint">Franki’s local memory MCP is built in. Set the inactivity period under Conversation &amp; memory. Archived conversations stay searchable.</p>
           <h3>Computer access</h3>
           <label class="checkbox"><input type="checkbox" id="computer-enabled" disabled> Enable computer tools</label>
           <p id="computer-status" role="status" class="hint"></p>
@@ -233,6 +286,26 @@
           <p class="hint">Check Debug log → Confirmations. After the prompt finishes, use the same device to say “Yes” or “Go ahead” to approve, or “No” or “Cancel” to stop. If Franki asks again, the original 60-second countdown continues.</p>
           <h3>Enabled external tools</h3>
           <p id="inventory" class="hint"></p>
+          <h3>Web search</h3>
+          <form id="web-settings">
+            <p class="hint">Search is off by default. Save a server under External servers and review its permissions first. Choose only public search and read tools you trust.</p>
+            <label class="checkbox"><input id="web-enabled" type="checkbox"> Enable web search</label>
+            <div id="web-options" hidden>
+              <label>MCP server<select id="web-server"></select></label>
+              <button type="button" id="web-discover">Refresh tools</button>
+              <div class="periods">
+                <label>Search tool<select id="web-search"></select></label>
+                <label>Page reader (optional)<select id="web-read"></select></label>
+              </div>
+              <label>Results per search<input id="web-limit" type="number" min="1" max="10" required value="5"></label>
+              <p class="hint">Franki requests this many results when the server supports a count. A question may need multiple calls.</p>
+            </div>
+            <p class="hint">Franki can list tools on saved servers even with search off. Searches send terms or full URLs to the MCP service, which may reveal private details. Results go to your reply model. Services may log requests or charge per call. Use Confirm to review each call. <a href="/docs/web-search.md" target="_blank" rel="noopener noreferrer">Setup and data flow</a></p>
+            <div class="config-save">
+              <button type="submit" id="web-save">Save web search</button>
+              <p id="web-status" role="status" class="hint"></p>
+            </div>
+          </form>
           <h3>External servers</h3>
           <form id="mcp-settings">
             <p class="hint">Use HTTPS for remote servers with a bearer token or custom headers. Changing the server name or URL clears saved credentials and permissions. Save before reviewing tools. New tools start disabled.</p>
@@ -270,7 +343,7 @@
   </section>
   </div>
 </main>
-<script src="/static/talk.js?v=voice2"></script>
-<script src="/static/app.js?v=voice2"></script>
+<script src="/static/talk.js?v=memory3"></script>
+<script src="/static/app.js?v=memory3"></script>
 </body>
 </html>

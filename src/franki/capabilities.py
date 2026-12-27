@@ -9,6 +9,7 @@ from franki.confirmation import PromptRequired
 from franki.mcp_tools import MCPTool, Toolbox, tool_alias
 from franki.policy import BUILTIN_SERVERS
 from franki.timing import actor, current
+from franki.web_search import OPERATIONS, READ, binding, source_urls
 
 ASSIGNMENT = {
     "type": "object",
@@ -43,6 +44,10 @@ class Capabilities:
         self.domains = {}
         self.hidden = set()
         self.virtual = {}
+        self.web = getattr(box.policy.settings, "web_search", {})
+        self.bindings = {}
+        self.mapped = set()
+        self.web_urls = source_urls(original) if self.web.get("enabled") else set()
         self._build()
         box.capabilities = self
 
@@ -75,7 +80,36 @@ class Capabilities:
                 core=core,
             )
 
+    def _build_web(self):
+        if not self.web.get("server"):
+            return
+        for operation, (key, description) in OPERATIONS.items():
+            name = self.web[operation.removeprefix("web_")]
+            if not name:
+                continue
+            source = tool_alias(self.web["server"], name)
+            self.mapped.add(source)
+            if not self.web["enabled"]:
+                continue
+            tool = self.box._tools.get(source)
+            adapter = binding(operation, tool.args_schema) if tool else None
+            if not adapter:
+                self.box.errors.append(
+                    f"{operation} is unavailable. Check the MCP connection, tool mapping and permissions."
+                )
+                continue
+            if self.box.policy.classify(self.web["server"], name) == "confirm":
+                description += " Requires separate spoken confirmation."
+            schema = {
+                **EMPTY,
+                "properties": {key: {"type": "string", "minLength": 1, "maxLength": 2048}},
+                "required": [key],
+            }
+            self.bindings[operation] = (source, adapter)
+            self._add(operation, description, schema, core=True)
+
     def _build(self):
+        self._build_web()
         flags = self.flags
         if flags.mcp_subagents:
             servers = {server for server, _, _ in self.box.routes.values()}
@@ -112,9 +146,15 @@ class Capabilities:
                 )
 
     def catalog(self, allowed):
+        raw = allowed
+        allowed = {n: t for n, t in allowed.items() if n not in self.mapped}
         visible = {n: t for n, t in allowed.items() if self.box.routes[n][0] not in self.hidden}
         servers = {self.box.routes[n][0] for n in allowed}
         for name, tool in self.virtual.items():
+            if name in self.bindings and (
+                self.bindings[name][0] not in raw or self.web != self.box.policy.settings.web_search
+            ):
+                continue
             domain = self.domains.get(name)
             if domain and domain.removeprefix("external:") not in servers:
                 continue
@@ -130,6 +170,20 @@ class Capabilities:
             return json.dumps(failure("Request or permission changed."))
         if timing := current.get():
             timing.event("capability", name)
+        if name in self.bindings:
+            source, adapter = self.bindings[name]
+            try:
+                mapped = adapter.arguments(args, self.web["limit"])
+            except ValueError as error:
+                return json.dumps(failure(str(error)))
+            if name == READ and args["url"].strip() not in self.web_urls:
+                return json.dumps(
+                    failure(
+                        "That URL was not in the request or search results. Use web_search to find "
+                        "the page, then copy the exact URL. Never guess a link."
+                    )
+                )
+            return await self.box._dispatch(source, mapped)
         if name in self.aliases:
             return await self.box._dispatch(self.aliases[name], args)
         if name == "memory__recall":
@@ -163,7 +217,7 @@ class Capabilities:
         child.usage = parent.usage
         for name, tool in parent._tools.items():
             server = parent.routes[name][0]
-            if child.domain.removeprefix("external:") == server:
+            if child.domain.removeprefix("external:") == server and name not in self.mapped:
                 child.routes[name] = parent.routes[name]
                 child.schemas[name] = parent.schemas[name]
                 child._tools[name] = tool.model_copy(update={"dispatch": child._dispatch})

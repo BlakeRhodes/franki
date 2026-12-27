@@ -1,451 +1,564 @@
-"""Rolling conversation history, topic context and a searchable local archive."""
+"""SQLite conversation archive, evidence and work queue."""
 
+import asyncio
 import json
 import sqlite3
 import time
-from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
-from langsmith import tracing_context
-
+from franki.formation import SECRET
 from franki.retention import remove_sources, source_state
 from franki.retrieval import (
     QUERY_CHARS,
     RECALL_LIMIT,
-    ArchiveRetriever,
-    History,
     day_bounds,
     recall_query,
     recent_history,
+    retrieve,
 )
 
-TOPIC_TIMEOUT = 30 * 60
-ARCHIVE_TOPIC = "recording_archive"
+TOPIC_TIMEOUT = 6 * 3600
 MAX_CONTEXT = 3
-MAX_TOPICS = 24
 
 
 class MemoryStore:
-    def __init__(self, path: Path, clock=time.time):
-        self.path = path
-        self.clock = clock
-        # Bit 1 permits external content, bit 2 command results.
-        # Unclassified legacy entries require both. A provider-facing store
-        # receives the narrower mask from the active administration settings.
+    def __init__(self, path: Path, clock=time.time, timeout=TOPIC_TIMEOUT):
+        self.path, self.clock, self.timeout = path, clock, timeout
         self.sharing_mask = 3
         self.exclude_recording = None
+        self.index = None
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not path.exists():
             path.touch(mode=0o600)
         self.connection = sqlite3.connect(path, timeout=10)
         self.connection.row_factory = sqlite3.Row
-        first_index = (
-            self.connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE name='entries_search'"
-            ).fetchone()
-            is None
-        )
-        self.connection.executescript("""
-            PRAGMA foreign_keys=ON;
-            BEGIN;
-            CREATE TABLE IF NOT EXISTS topics (
-                id TEXT PRIMARY KEY, title TEXT NOT NULL,
-                created_at REAL NOT NULL, last_active REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT);
-            CREATE TABLE IF NOT EXISTS forgotten_recordings (recording TEXT PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS entries (
-                id TEXT PRIMARY KEY, kind TEXT NOT NULL, topic TEXT NOT NULL,
-                content TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL,
-                topic_id TEXT REFERENCES topics(id), recording TEXT UNIQUE,
-                user_text TEXT, assistant_text TEXT
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS unique_notes ON entries(topic,content) WHERE kind='note';
-            CREATE INDEX IF NOT EXISTS topic_turns ON entries(topic_id,created_at);
-            CREATE INDEX IF NOT EXISTS recent_entries ON entries(updated_at);
-            CREATE INDEX IF NOT EXISTS entries_by_date ON entries(created_at);
-            CREATE INDEX IF NOT EXISTS recent_topics ON topics(last_active);
-            CREATE VIRTUAL TABLE IF NOT EXISTS entries_search USING fts5(
-                topic, content, content='entries', content_rowid='rowid'
-            );
-            CREATE TRIGGER IF NOT EXISTS entries_insert AFTER INSERT ON entries BEGIN
-                INSERT INTO entries_search(rowid, topic, content)
-                VALUES (new.rowid, new.topic, new.content);
-            END;
-            CREATE TRIGGER IF NOT EXISTS entries_update AFTER UPDATE ON entries BEGIN
-                INSERT INTO entries_search(entries_search, rowid, topic, content)
-                VALUES ('delete', old.rowid, old.topic, old.content);
-                INSERT INTO entries_search(rowid, topic, content)
-                VALUES (new.rowid, new.topic, new.content);
-            END;
-            CREATE TRIGGER IF NOT EXISTS entries_delete AFTER DELETE ON entries BEGIN
-                INSERT INTO entries_search(entries_search, rowid, topic, content)
-                VALUES ('delete', old.rowid, old.topic, old.content);
-            END;
-        """)
-
-        with self.connection:
-            columns = {row[1] for row in self.connection.execute("PRAGMA table_info(entries)")}
-            if "exposure" not in columns:
-                self.connection.execute(
-                    "ALTER TABLE entries ADD COLUMN exposure INTEGER NOT NULL DEFAULT 3"
-                )
-            if "activity" not in columns:
-                # Keep tool metadata out of the FTS index, reply text and audit logs.
-                self.connection.execute("ALTER TABLE entries ADD COLUMN activity TEXT")
-            if first_index:
-                # External-content FTS triggers only index future writes.
-                self.connection.execute(
-                    "INSERT INTO entries_search(entries_search) VALUES ('rebuild')"
-                )
+        self.connection.executescript(Path(__file__).with_suffix(".sql").read_text())
 
     def close(self):
         self.connection.close()
 
-    def active_topics(self, mask=3) -> list[dict]:
-        rows = self.connection.execute(
-            """SELECT id,title,last_active FROM topics WHERE last_active > ?
-               AND EXISTS (SELECT 1 FROM entries WHERE topic_id=topics.id AND (exposure & ~?)=0)
-               ORDER BY last_active DESC,rowid DESC LIMIT ?""",
-            (self.clock() - TOPIC_TIMEOUT, mask, MAX_TOPICS),
-        ).fetchall()
-        return [dict(row) for row in rows]
-
-    def current_topic(self) -> dict | None:
-        row = self.connection.execute(
-            """
-            SELECT t.id,t.title,t.last_active FROM topics t JOIN state s ON s.value=t.id
-            WHERE s.key='active_topic' AND t.last_active > ?
-        """,
-            (self.clock() - TOPIC_TIMEOUT,),
-        ).fetchone()
+    def one(self, sql, *args):
+        row = self.connection.execute(sql, args).fetchone()
         return dict(row) if row else None
 
-    def topic_for_recording(self, recording: str, *, mask=3) -> dict | None:
-        row = self.connection.execute(
-            """
-            SELECT t.id,t.title,t.last_active FROM topics t JOIN entries e ON e.topic_id=t.id
-            WHERE e.recording=? AND t.last_active > ? AND (e.exposure & ~?)=0
-        """,
-            (recording, self.clock() - TOPIC_TIMEOUT, mask),
-        ).fetchone()
-        return dict(row) if row else None
+    def rows(self, sql, *args):
+        return [dict(row) for row in self.connection.execute(sql, args)]
 
-    def select_topic(self, topic_id: str | None, title: str) -> dict:
-        now = self.clock()
-        existing = self.connection.execute(
-            "SELECT id,title FROM topics WHERE id=? AND last_active > ?",
-            (topic_id, now - TOPIC_TIMEOUT),
-        ).fetchone()
+    def enqueue(self, operation, target):
+        self.connection.execute(
+            "INSERT OR REPLACE INTO maintenance_jobs(operation,target) VALUES(?,?)",
+            (operation, target),
+        )
+
+    def defer(self, seq):
         with self.connection:
-            if existing:
-                topic_id, title = existing["id"], existing["title"]
-                self.connection.execute(
-                    "UPDATE topics SET last_active=? WHERE id=?", (now, topic_id)
-                )
-            else:
+            self.connection.execute(
+                """UPDATE maintenance_jobs SET attempts=attempts+1,
+                due=?+min(3600,10*(1<<min(attempts,9))) WHERE seq=?""",
+                (self.clock(), seq),
+            )
+
+    def expire(self):
+        with self.connection:
+            for row in self.connection.execute(
+                """UPDATE conversations SET state='archived'
+                WHERE state!='archived' AND last_active<=? RETURNING id""",
+                (self.clock() - self.timeout,),
+            ).fetchall():
+                self.enqueue("summarize", row["id"])
+
+    def change_timeout(self, seconds):
+        self.expire()
+        self.timeout = seconds
+        self.expire()
+
+    def active_topics(self, mask=3):
+        self.expire()
+        return self.rows(
+            """SELECT id,title,last_active,state FROM conversations c WHERE state!='archived'
+            AND (exposure & ~?)=0 AND EXISTS(SELECT 1 FROM exchanges WHERE conversation_id=c.id AND (exposure & ~?)=0)
+            ORDER BY last_active DESC,rowid DESC""",
+            mask,
+            mask,
+        )
+
+    def current_topic(self):
+        self.expire()
+        return self.one(
+            "SELECT id,title,last_active,last_active+? expires_at FROM conversations WHERE state='active'",
+            self.timeout,
+        )
+
+    def topic_for_recording(self, recording, *, mask=3):
+        return self.one(
+            """SELECT c.*,e.origin FROM conversations c JOIN exchanges e ON c.id=e.conversation_id
+            WHERE e.recording=? AND ((c.exposure|e.exposure) & ~?)=0""",
+            recording,
+            mask,
+        )
+
+    def select_topic(self, topic_id, title, *, exposure=0):
+        self.expire()
+        now = self.clock()
+        with self.connection:
+            self.connection.execute("UPDATE conversations SET state='dormant' WHERE state='active'")
+            changed = self.connection.execute(
+                """UPDATE conversations SET state='active',last_active=?,
+                title=?,exposure=exposure|? WHERE id=? AND state='dormant'""",
+                (now, title, exposure, topic_id),
+            )
+            if not changed.rowcount:
                 topic_id = uuid4().hex
                 self.connection.execute(
-                    "INSERT INTO topics VALUES (?,?,?,?)", (topic_id, title, now, now)
+                    "INSERT INTO conversations VALUES(?,?,?,?,'active',?)",
+                    (topic_id, title, now, now, exposure),
                 )
-            self.connection.execute(
-                "INSERT INTO state VALUES ('active_topic',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (topic_id,),
-            )
         return {"id": topic_id, "title": title, "last_active": now}
 
-    def context(self, topic_id: str, exclude_recording: str | None = None, *, mask=3) -> list[dict]:
+    def context(self, topic_id, exclude_recording=None, *, mask=3):
         return self.history(topic_id, exclude_recording, mask=mask).messages
 
-    def history(self, topic_id, recording, *, mask, rolling=False, limit=-1) -> History:
-        # Disjoint date ranges let SQLite stream from the date and topic indexes
-        # without sorting, duplicating exchanges or scanning the entire archive.
+    def history(self, topic_id, recording, *, mask, limit=12):
+        self.expire()
         rows = self.connection.execute(
-            """
-            WITH eligible AS NOT MATERIALIZED (
-                SELECT e.rowid AS seq,e.created_at,e.topic_id,e.id,e.recording,
-                       e.user_text,e.assistant_text,e.activity,e.created_at > :cutoff AS recent
-                FROM entries e JOIN topics t ON e.topic_id=t.id
-                WHERE t.last_active > :cutoff AND t.id != :archive AND e.kind='conversation'
-                  AND e.user_text != '' AND e.assistant_text != ''
-                  AND e.recording IS NOT :current AND (e.exposure & ~:mask)=0
-            )
-            SELECT * FROM eligible WHERE :rolling AND created_at > :cutoff
-            UNION ALL
-            SELECT * FROM eligible WHERE topic_id=:topic AND (NOT :rolling OR created_at <= :cutoff)
-            ORDER BY created_at DESC,seq DESC LIMIT :limit
-        """,
-            {
-                "topic": topic_id,
-                "current": recording,
-                "mask": mask,
-                "rolling": rolling,
-                "archive": ARCHIVE_TOPIC,
-                "cutoff": self.clock() - TOPIC_TIMEOUT,
-                "limit": limit,
-            },
+            """SELECT e.*,1 recent FROM exchanges e JOIN conversations c
+            ON c.id=e.conversation_id WHERE c.state!='archived' AND c.id=? AND e.recording IS NOT ?
+            AND user_text!='' AND assistant_text!='' AND (e.exposure & ~?)=0
+            ORDER BY seq DESC LIMIT ?""",
+            (topic_id, recording, mask, limit),
         )
-        with closing(rows):
-            return recent_history(rows, share_files=bool(mask & 1))
+        return recent_history(rows, share_files=bool(mask & 1))
 
-    async def recall(self, text, recording, *, mask, history_ids):
-        """Look up a few related excerpts without changing the local browser's permissions."""
+    def summary(self, topic_id, mask):
+        return (
+            self.one(
+                """SELECT summary,purpose,tasks,entities,origin FROM conversation_summaries
+            WHERE conversation_id=? AND (exposure & ~?)=0""",
+                topic_id,
+                mask,
+            )
+            or {}
+        )
+
+    async def recall(self, text, recording, *, mask, history_ids, embedding=None):
         query = recall_query(text)
         if not query:
             return []
-        retriever = ArchiveRetriever(
-            database=self.path,
+        page = await asyncio.to_thread(
+            retrieve,
+            self.path,
+            query,
             mask=mask,
-            exclude_recording=recording,
-            history_ids=history_ids,
-            kind=None,
-            bounds=None,
+            recording=recording,
+            exclude=history_ids,
             limit=RECALL_LIMIT,
-            offset=0,
+            mode="hybrid",
+            embedding=embedding,
         )
-        with tracing_context(enabled=False, parent=False):
-            docs = await retriever.ainvoke(query)
-        return retriever.page(docs, self.clock())["matches"]
+        return sorted(page["matches"], key=lambda m: m["kind"] != "note")
 
-    def touch_topic(self, topic_id: str):
-        now = self.clock()
-        with self.connection:
-            self.connection.execute(
-                "UPDATE topics SET last_active=? WHERE id=? AND last_active > ?",
-                (now, topic_id, now - TOPIC_TIMEOUT),
-            )
+    def document(
+        self,
+        identifier,
+        kind,
+        title,
+        content,
+        created,
+        updated,
+        mask,
+        origin,
+        conversation=None,
+        recording=None,
+        complete=True,
+        status="current",
+    ):
+        self.connection.execute("DELETE FROM documents WHERE id=?", (identifier,))
+        self.connection.execute(
+            "INSERT INTO documents VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                identifier,
+                kind,
+                title,
+                content,
+                created,
+                updated,
+                mask,
+                origin,
+                conversation,
+                recording,
+                complete and not SECRET.search(content),
+                status,
+            ),
+        )
+
+    def invalidate(self, exchange):
+        db = self.connection
+        cid = exchange["conversation_id"]
+        db.execute(
+            """DELETE FROM knowledge WHERE id IN
+            (SELECT knowledge_id FROM knowledge_sources WHERE exchange_id=?)""",
+            (exchange["id"],),
+        )
+        db.execute("DELETE FROM conversation_summaries WHERE conversation_id=?", (cid,))
+        db.execute("DELETE FROM maintenance_jobs WHERE target IN (?,?)", (cid, exchange["id"]))
+        if cid:
+            db.execute("UPDATE conversations SET title='Conversation' WHERE id=?", (cid,))
+            # The old title may itself be derived from a forgotten utterance.
+            db.execute("UPDATE documents SET topic='Conversation' WHERE conversation_id=?", (cid,))
 
     def archive_turn(
         self,
-        topic: dict,
-        recording: str,
-        user_text: str,
-        assistant_text: str,
-        created_at: float | None = None,
+        topic,
+        recording,
+        user_text,
+        assistant_text,
+        created_at=None,
         *,
         exposure=3,
         activity=None,
+        origin=None,
     ):
+        self.expire()
+        db = self.connection
         now = self.clock()
-        content = f"User: {user_text}"
-        if assistant_text:
-            content += f"\nFranki: {assistant_text}"
-        with self.connection:
-            self.connection.execute(
-                """
-                INSERT INTO entries
-                (id,kind,topic,content,created_at,updated_at,topic_id,recording,user_text,assistant_text,exposure,activity)
-                SELECT ?,'conversation',?,?,?,?,?,?,?,?,?,?
-                WHERE NOT EXISTS (SELECT 1 FROM forgotten_recordings WHERE recording=?)
-                ON CONFLICT(recording) DO UPDATE SET
-                    topic=excluded.topic, content=excluded.content, updated_at=excluded.updated_at,
-                    topic_id=excluded.topic_id, user_text=excluded.user_text,
-                    assistant_text=excluded.assistant_text, exposure=entries.exposure | excluded.exposure,
-                    activity=coalesce(excluded.activity,entries.activity)
-                WHERE excluded.assistant_text != ''
-            """,
+        with db:
+            if self.one("SELECT 1 FROM forgotten_recordings WHERE recording=?", recording):
+                return
+            old = self.one("SELECT * FROM exchanges WHERE recording=?", recording)
+            if old and not assistant_text:
+                return old["id"]
+            if old and old["assistant_text"]:
+                self.invalidate(old)
+            cid = old["conversation_id"] if old else (topic and topic["id"])
+            if cid and not self.one("SELECT 1 FROM conversations WHERE id=?", cid):
+                return
+            created = old["created_at"] if old else (now if created_at is None else created_at)
+            origin = min(
+                created,
+                old["origin"] if old else created,
+                origin if origin is not None else created,
+            )
+            if topic and "origin" in topic:
+                origin = min(origin, topic["origin"])
+            identifier = old["id"] if old else uuid4().hex
+            exposure |= old["exposure"] if old else 0
+            db.execute(
+                """INSERT INTO exchanges(id,conversation_id,recording,user_text,assistant_text,
+                activity,created_at,updated_at,exposure,origin) VALUES(?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(recording) DO UPDATE SET user_text=excluded.user_text,
+                assistant_text=excluded.assistant_text,updated_at=excluded.updated_at,
+                activity=coalesce(excluded.activity,activity),exposure=excluded.exposure,origin=excluded.origin""",
                 (
-                    uuid4().hex,
-                    topic["title"],
-                    content,
-                    created_at if created_at is not None else now,
-                    created_at if created_at is not None else now,
-                    topic["id"],
+                    identifier,
+                    cid,
                     recording,
                     user_text,
                     assistant_text,
-                    exposure,
                     json.dumps(activity, ensure_ascii=False) if activity else None,
-                    recording,
+                    created,
+                    now,
+                    exposure,
+                    origin,
                 ),
             )
+            content = (
+                "User: " + user_text + ("\nFranki: " + assistant_text if assistant_text else "")
+            )
+            title = topic["title"] if topic else "Transcript"
+            if old and old["assistant_text"]:
+                title = "Conversation" if cid else "Transcript"
+            self.document(
+                identifier,
+                "conversation",
+                title,
+                content,
+                created,
+                now,
+                exposure,
+                origin,
+                cid,
+                recording,
+                bool(assistant_text),
+            )
+            if assistant_text and not exposure & 4:
+                # An explicit save may precede a local-only tool result in this turn.
+                for k in self.rows(
+                    "SELECT knowledge_id FROM knowledge_sources WHERE exchange_id=?", identifier
+                ):
+                    db.execute(
+                        "UPDATE knowledge SET exposure=exposure|?,origin=min(origin,?) WHERE id=?",
+                        (exposure, origin, k["knowledge_id"]),
+                    )
+                    self.publish(k["knowledge_id"])
+                if cid and topic and not (old and old["assistant_text"]):
+                    db.execute(
+                        "UPDATE conversations SET last_active=? WHERE id=? AND state!='archived'",
+                        (now, cid),
+                    )
+                self.enqueue("extract", identifier)
+                if cid:
+                    self.enqueue("summarize", cid)
+            return identifier
 
-    def _archive_topic(self):
-        legacy = {"id": ARCHIVE_TOPIC, "title": "Earlier conversations"}
+    def archive_unrouted(self, path, text, answer="", *, exposure):
+        topic = self.topic_for_recording(path.name, mask=7)
+        self.archive_turn(
+            topic,
+            path.name,
+            text,
+            answer,
+            path.stat().st_mtime if path.exists() else None,
+            exposure=exposure,
+        )
+
+    def inherit_sources(self, items):
+        """A tool reply that used past records inherits their remote indexing cutoff."""
+        if not self.exclude_recording or not items:
+            return
+        ids = json.dumps([item["id"] for item in items if item.get("id")])
         with self.connection:
             self.connection.execute(
-                "INSERT OR IGNORE INTO topics VALUES (?,?,?,?)",
-                (legacy["id"], legacy["title"], self.clock(), self.clock() - TOPIC_TIMEOUT - 1),
+                """UPDATE exchanges SET origin=min(origin,coalesce(
+                (SELECT min(origin) FROM documents WHERE id IN (SELECT value FROM json_each(?))),origin))
+                WHERE recording=? AND assistant_text=''""",
+                (ids, self.exclude_recording),
             )
-        return legacy
 
-    def archive_unrouted(self, path: Path, text: str, answer: str = "", *, exposure: int):
-        """Keep an offline transcript or retry without reviving a topic or routing it again."""
-        row = self.connection.execute(
-            "SELECT topic_id AS id, topic AS title FROM entries WHERE recording=?",
-            (path.name,),
-        ).fetchone()
-        if row and not answer:
-            return
-        created_at = None
-        if not row:
-            try:
-                created_at = path.stat().st_mtime
-            except FileNotFoundError:
-                pass  # Retention can remove the audio before a transcript is retried.
-        self.archive_turn(
-            row or self._archive_topic(), path.name, text, answer, created_at, exposure=exposure
-        )
-
-    def import_recordings(self, directory: Path):
-        """Archive old recordings without pretending their topics were classified."""
-        legacy = self._archive_topic()
-        for path in sorted(directory.glob("*.wav")):
-            if self.connection.execute(
-                "SELECT 1 FROM forgotten_recordings WHERE recording=?", (path.name,)
-            ).fetchone():
-                continue
-            if self.connection.execute(
-                "SELECT 1 FROM entries WHERE recording=?", (path.name,)
-            ).fetchone():
-                continue
-            try:
-                transcript = json.loads(path.with_suffix(".json").read_text())
-                if transcript.get("status") != "completed" or not transcript.get("text"):
-                    continue
-                try:
-                    response = json.loads(path.with_suffix(".response.json").read_text())
-                except (OSError, ValueError):
-                    response = {}
-                answer = response.get("text", "") if response.get("status") == "completed" else ""
-                self.archive_turn(
-                    legacy,
-                    path.name,
-                    transcript["text"],
-                    answer,
-                    path.stat().st_mtime,
-                    exposure=3,
-                )
-            except (OSError, ValueError, TypeError, AttributeError):
-                continue
-
-    def remember(self, topic: str, content: str) -> dict:
+    def remember(self, topic, content):
+        if SECRET.search(topic + " " + content):
+            raise ValueError("Sensitive information cannot be saved as knowledge.")
         if not topic.strip() or not content.strip():
             raise ValueError("A topic and non-empty memory are required.")
-        now = self.clock()
+        source = self.one("SELECT * FROM exchanges WHERE recording=?", self.exclude_recording)
         with self.connection:
-            row = self.connection.execute(
-                """
-                INSERT INTO entries (id,kind,topic,content,created_at,updated_at,exposure)
-                VALUES (?,'note',?,?,?,?,?)
-                ON CONFLICT(topic,content) WHERE kind='note' DO UPDATE SET updated_at=excluded.updated_at
-                RETURNING id
-            """,
-                (uuid4().hex, topic.strip(), content.strip(), now, now, self.sharing_mask),
-            ).fetchone()
-        return {"saved": True, "id": row["id"], "topic": topic.strip()}
+            identifier = self.learn("fact", topic.strip(), content.strip(), source)
+        return {"saved": True, "id": identifier, "topic": topic.strip()}
 
-    def _retriever(self, query, limit, offset, kind, day):
-        if (
-            type(limit) is not int
-            or type(offset) is not int
-            or not 1 <= limit <= 100
-            or not 0 <= offset < 2**63
-        ):
-            raise ValueError("Use 1 to 100 results and a non-negative offset.")
-        if kind not in (None, "conversation", "note"):
-            raise ValueError("Choose conversation or note.")
-        if not isinstance(query, str) or len(query) > QUERY_CHARS:
-            raise ValueError(f"Use at most {QUERY_CHARS} search characters.")
-        return ArchiveRetriever(
-            database=self.path,
-            mask=self.sharing_mask,
-            exclude_recording=self.exclude_recording,
-            kind=kind,
-            bounds=day_bounds(day, self.clock()),
-            limit=limit,
-            offset=offset,
+    def publish(self, identifier):
+        k = self.one("SELECT * FROM knowledge WHERE id=?", identifier)
+        self.document(
+            identifier,
+            "note",
+            k["scope"],
+            k["content"],
+            k["created_at"],
+            k["confirmed_at"],
+            k["exposure"],
+            k["origin"],
+            status=k["status"],
         )
 
-    def search(self, query: str, limit: int = 5, offset: int = 0, *, kind=None, day=None) -> dict:
-        retriever = self._retriever(query, limit, offset, kind, day)
-        # Do not let environment-based LangSmith tracing export private queries or results.
-        with tracing_context(enabled=False, parent=False):
-            return retriever.page(retriever.invoke(query), self.clock())
+    def learn(self, classification, scope, content, source, *, related=None, operation="add"):
+        now = self.clock()
+        db = self.connection
+        mask = source["exposure"] if source else self.sharing_mask
+        origin = source["origin"] if source else now
+        match = self.one(
+            """SELECT * FROM knowledge WHERE lower(trim(content,'. '))=lower(trim(?,'. ')) AND (scope=? OR ? IS NOT NULL)
+            AND status!='superseded' AND (exposure & ~?)=0""",
+            content,
+            scope,
+            related,
+            mask,
+        )
+        other = self.one(
+            "SELECT * FROM knowledge WHERE id=? AND status!='superseded' AND (exposure & ~?)=0",
+            related,
+            mask,
+        )
+        status = "current"
+        if other:
+            origin = min(origin, other["origin"])
+        if other and operation in ("reinforce", "merge"):
+            match = other
+            if operation == "reinforce":
+                content = other["content"]
+        elif (
+            other
+            and operation in ("correct", "conflict")
+            and other["id"] != (match or {}).get("id")
+        ):
+            db.execute(
+                "UPDATE knowledge SET status=? WHERE id=?",
+                ("superseded" if operation == "correct" else "uncertain", other["id"]),
+            )
+            self.publish(other["id"])
+            if operation == "conflict":
+                status = "uncertain"
+        identifier = match["id"] if match else uuid4().hex
+        if match:
+            mask |= match["exposure"]
+            origin = min(origin, match["origin"])
+        db.execute(
+            """INSERT INTO knowledge VALUES(?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET content=excluded.content,classification=excluded.classification,
+            confirmed_at=excluded.confirmed_at,exposure=excluded.exposure,origin=excluded.origin,status=excluded.status""",
+            (identifier, classification, scope, content, now, now, mask, origin, status),
+        )
+        if source:
+            db.execute(
+                "INSERT OR IGNORE INTO knowledge_sources VALUES(?,?)", (identifier, source["id"])
+            )
+        self.publish(identifier)
+        return identifier
 
-    async def asearch(
-        self, query: str, limit: int = 5, offset: int = 0, *, kind=None, day=None
-    ) -> dict:
-        retriever = self._retriever(query, limit, offset, kind, day)
-        with tracing_context(enabled=False, parent=False):
-            return retriever.page(await retriever.ainvoke(query), self.clock())
+    def search(
+        self, query, limit=5, offset=0, *, kind=None, day=None, mode="keyword", embedding=None
+    ):
+        if (
+            type(limit) is not int
+            or not 1 <= limit <= 100
+            or type(offset) is not int
+            or not 0 <= offset < 2**63
+            or kind not in (None, "conversation", "note", "summary")
+            or not isinstance(query, str)
+            or len(query) > QUERY_CHARS
+        ):
+            raise ValueError("Invalid search.")
+        now = self.clock()
+        page = retrieve(
+            self.path,
+            query,
+            mask=self.sharing_mask,
+            recording=self.exclude_recording,
+            kind=kind,
+            bounds=day_bounds(day, now),
+            limit=limit,
+            offset=offset,
+            mode=mode,
+            embedding=embedding,
+        )
+        if query and mode != "keyword" and embedding is None:
+            page["fallback"] = True
+        return dict(page, as_of=now)
 
-    def read(self, memory_id: str, *, context: int = 0) -> dict:
-        if type(context) is not int or not 0 <= context <= MAX_CONTEXT:
-            raise ValueError(f"Use 0 to {MAX_CONTEXT} surrounding turns.")
-        row = self.connection.execute(
-            """SELECT id,kind,topic,content,created_at,updated_at,topic_id,rowid
-               FROM entries WHERE id=? AND (exposure & ~?)=0
-                 AND (? IS NULL OR recording IS NOT ?)""",
-            (memory_id, self.sharing_mask, self.exclude_recording, self.exclude_recording),
-        ).fetchone()
-        if not row:
+    async def asearch(self, query, limit=5, offset=0, *, kind=None, day=None, mode="keyword"):
+        vector = None
+        if (
+            mode in ("semantic", "hybrid")
+            and self.index
+            and isinstance(query, str)
+            and len(query) <= QUERY_CHARS
+        ):
+            vector = await self.index.query(query)
+        return await asyncio.to_thread(
+            self.search, query, limit, offset, kind=kind, day=day, mode=mode, embedding=vector
+        )
+
+    def browse(self, offset):
+        self.expire()
+        rows = self.rows(
+            """SELECT c.id,c.title topic,c.created_at,c.last_active updated_at,c.state,
+            'thread' kind,coalesce(s.summary,s.purpose,'') excerpt FROM conversations c
+            LEFT JOIN conversation_summaries s ON s.conversation_id=c.id
+            ORDER BY c.last_active DESC,c.rowid DESC LIMIT 11 OFFSET ?""",
+            offset,
+        )
+        return {
+            "matches": rows[:10],
+            "previous_offset": max(0, offset - 10) if offset else None,
+            "next_offset": offset + 10 if len(rows) > 10 else None,
+        }
+
+    def thread(self, cid):
+        c = self.one("SELECT * FROM conversations WHERE id=?", cid)
+        if not c:
             return {"found": False}
-        entry = dict(row)
-        topic_id = entry.pop("topic_id")
-        rowid = entry.pop("rowid")
-        # Imported recordings share a placeholder topic, not a real conversation.
-        if context and topic_id and topic_id != ARCHIVE_TOPIC:
+        return dict(
+            found=True,
+            **c,
+            **self.summary(cid, 7),
+            exchanges=self.rows(
+                """SELECT d.id,d.created_at,d.content,e.activity
+            FROM exchanges e JOIN documents d ON d.id=e.id WHERE e.conversation_id=? ORDER BY e.seq""",
+                cid,
+            ),
+        )
+
+    def read(self, memory_id, *, context=0):
+        if type(context) is not int or not 0 <= context <= MAX_CONTEXT:
+            raise ValueError("Invalid context range.")
+        item = self.one(
+            """SELECT id,kind,topic,content,created_at,updated_at,conversation_id,status
+            FROM documents WHERE id=? AND (exposure & ~?)=0 AND (? IS NULL OR recording IS NOT ?)""",
+            memory_id,
+            self.sharing_mask,
+            self.exclude_recording,
+            self.exclude_recording,
+        )
+        if not item:
+            return {"found": False}
+        if item["kind"] == "note":
+            item.update(
+                self.one(
+                    "SELECT classification,scope,confirmed_at FROM knowledge WHERE id=?", memory_id
+                )
+            )
+            item["sources"] = self.rows(
+                """SELECT d.id,d.created_at,substr(d.content,1,500) content
+                FROM knowledge_sources k JOIN documents d ON d.id=k.exchange_id
+                WHERE knowledge_id=? AND (exposure & ~?)=0 AND recording IS NOT ? ORDER BY d.created_at""",
+                memory_id,
+                self.sharing_mask,
+                self.exclude_recording,
+            )
+        if context and item["conversation_id"] and item["kind"] == "conversation":
             for side, comparison, order in (("before", "<", "DESC"), ("after", ">", "ASC")):
-                rows = self.connection.execute(
-                    f"""SELECT id,created_at,substr(content,1,2000) AS content,
-                               length(content)>2000 AS truncated
-                        FROM entries WHERE topic_id=? AND kind='conversation'
-                          AND (created_at,rowid) {comparison} (?,?)
-                          AND (exposure & ~?)=0 AND (? IS NULL OR recording IS NOT ?)
-                        ORDER BY created_at {order},rowid {order} LIMIT ?""",
-                    (
-                        topic_id,
-                        row["created_at"],
-                        rowid,
-                        self.sharing_mask,
-                        self.exclude_recording,
-                        self.exclude_recording,
-                        context,
-                    ),
-                ).fetchall()
-                entry[side] = [
-                    {**item, "truncated": bool(item["truncated"])}
-                    for item in (reversed(rows) if side == "before" else rows)
+                rows = self.rows(
+                    f"""SELECT d.id,d.created_at,substr(d.content,1,2000) content,length(d.content)>2000 truncated
+                    FROM exchanges e JOIN documents d ON e.id=d.id WHERE e.conversation_id=?
+                    AND e.seq {comparison} (SELECT seq FROM exchanges WHERE id=?)
+                    AND (e.exposure & ~?)=0 AND e.recording IS NOT ? ORDER BY e.seq {order} LIMIT ?""",
+                    item["conversation_id"],
+                    memory_id,
+                    self.sharing_mask,
+                    self.exclude_recording,
+                    context,
+                )
+                item[side] = [
+                    dict(r, truncated=bool(r["truncated"]))
+                    for r in (reversed(rows) if side == "before" else rows)
                 ]
-        return {"found": True, **entry}
+        return dict(found=True, **item)
 
     def source(self, memory_id):
-        row = self.connection.execute(
-            "SELECT recording FROM entries WHERE id=?", (memory_id,)
-        ).fetchone()
-        if not row or not row["recording"]:
+        row = self.one("SELECT recording FROM exchanges WHERE id=?", memory_id)
+        if not row:
             raise ValueError("This entry has no recording.")
         return source_state(self.path.parent, row["recording"])
 
-    def forget(self, memory_id: str, *, approved_sources=None) -> dict:
+    def forget(self, memory_id, *, approved_sources=None):
         if not isinstance(memory_id, str) or not memory_id.strip():
             raise ValueError("A non-empty memory ID is required.")
-        with self.connection:
-            row = self.connection.execute(
-                "SELECT recording,topic_id FROM entries WHERE id=? AND (exposure & ~?)=0",
-                (memory_id, self.sharing_mask),
-            ).fetchone()
-            if row is None:
+        db = self.connection
+        with db:
+            item = self.read(memory_id)
+            if not item["found"]:
                 return {"deleted": False, "id": memory_id, "reason": "not_found"}
             if approved_sources is not None:
+                row = self.one("SELECT recording FROM exchanges WHERE id=?", memory_id)
                 remove_sources(self.path.parent, row["recording"], approved_sources)
-            if row["recording"] is not None:
-                self.connection.execute(
-                    "INSERT OR IGNORE INTO forgotten_recordings VALUES (?)", (row["recording"],)
+            ids = [memory_id]
+            if item["kind"] == "note":
+                ids = [s["id"] for s in item["sources"]]
+                db.execute("DELETE FROM knowledge WHERE id=?", (memory_id,))
+            elif item["kind"] == "summary":
+                raise ValueError("Forget the supporting exchanges instead.")
+            for identifier in ids:
+                exchange = self.one("SELECT * FROM exchanges WHERE id=?", identifier)
+                if not exchange:
+                    continue
+                self.invalidate(exchange)
+                db.execute(
+                    "INSERT OR IGNORE INTO forgotten_recordings VALUES(?)", (exchange["recording"],)
                 )
-            self.connection.execute("DELETE FROM entries WHERE id=?", (memory_id,))
-            if row["topic_id"] and row["topic_id"] != ARCHIVE_TOPIC:
-                removed = self.connection.execute(
-                    """DELETE FROM topics WHERE id=?
-                       AND NOT EXISTS (SELECT 1 FROM entries WHERE topic_id=topics.id)""",
-                    (row["topic_id"],),
+                db.execute("DELETE FROM exchanges WHERE id=?", (identifier,))
+                db.execute(
+                    """DELETE FROM conversations WHERE id=? AND NOT EXISTS
+                    (SELECT 1 FROM exchanges WHERE conversation_id=conversations.id)""",
+                    (exchange["conversation_id"],),
                 )
-                if removed.rowcount:
-                    self.connection.execute(
-                        "DELETE FROM state WHERE key='active_topic' AND value=?", (row["topic_id"],)
-                    )
         result = {"deleted": True, "id": memory_id}
         if approved_sources is not None:
             result["sources_removed"] = True

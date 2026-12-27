@@ -2,7 +2,7 @@
 
 Franki is a voice assistant for Linux. Talk through a browser on the host, a paired **M5Stack ATOM Echo**, or both. Whisper transcribes English speech on the host. OpenAI or Ollama generates the reply, and Piper speaks it on the device you used.
 
-Franki can remember conversations, run shell commands and use external Model Context Protocol (MCP) tools.
+Franki can remember conversations, run shell commands and use external Model Context Protocol (MCP) tools. Conversations expire independently after six hours by default. [Memory settings](src/franki/docs/memory.md) control the timeout and optional semantic search. Upgrading an older beta requires a [fresh archive](src/franki/docs/operations.md).
 
 [Documentation](src/franki/docs/index.md) · [Privacy and permissions](src/franki/docs/security.md) · [Troubleshooting](src/franki/docs/troubleshooting.md) · [Development](src/franki/docs/development.md)
 
@@ -45,6 +45,8 @@ When the light is green, tap the front button and wait for red before speaking. 
 | Goal | Try it |
 | --- | --- |
 | Check how Franki works | Ask “Check your documentation for the Echo light colors.” Look for `docs.lookup` under **Debug log → Tools**. |
+| Check a calculation | Ask “Convert 1,200 pounds to grams.” The [built-in utilities](src/franki/docs/tools.md) run locally. Results go to your reply model. |
+| Look up public facts | [Configure web search and review what gets shared](src/franki/docs/web-search.md). Search starts off. |
 | Recall a preference | With [memory sharing](src/franki/docs/memory.md) enabled, say “Remember that I prefer green tea.” Search for “tea” in **Memory**. |
 
 While Franki is working, you may hear a short grumble. Tap during a grumble to interrupt the current request and start another. Commands already running may finish.

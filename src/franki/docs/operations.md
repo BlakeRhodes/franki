@@ -13,7 +13,7 @@ Franki stores private state in `.local/` under its working directory by default.
 | `recordings/` | Browser (`browser-*.wav`) and Echo (`atom-*.wav`) recordings, transcript text and JSON, response text and JSON, speech status and timings |
 | `recordings/*.events.jsonl` | Timestamped events for voice requests. These follow response retention and count toward recording storage. |
 | `speech/` | Synthesized reply WAVs |
-| `memory.sqlite3` | Topics, notes, archived conversations, completed tool summaries with eligible file paths and forgotten-recording markers |
+| `memory.sqlite3` | Conversations, exchanges, summaries, knowledge with supporting sources, maintenance jobs, local indexes and forgotten-recording markers |
 | `security.sqlite3` | Security events |
 | `models/`, `voices/` | Downloaded Whisper and Piper files |
 | `platformio8/` | Firmware toolchain under the checkout’s `.local/` when using the documented build commands |
@@ -46,6 +46,8 @@ backup=$(mktemp -d "$HOME/.franki-backup.XXXXXXXX") &&
 Check that the copy succeeded before changing anything. Keep a protected off-device copy if needed. Backups retain keys, recordings and memories that you may later forget.
 
 ## Update a checkout
+
+The conversation redesign starts a fresh beta archive. Before the first start on an older installation, stop the host and set aside the old memory database, its journals, recordings and speech directory together. Keep the settings, security database, credentials and installed models. Franki does not migrate the old database or bulk-import transcripts.
 
 With the host stopped and backed up, run `git status --short --branch` from the project root. For a clean `main` tracking `origin/main`, use `git pull --ff-only`. If you have local edits, a different branch or divergent commits, reconcile them before continuing.
 

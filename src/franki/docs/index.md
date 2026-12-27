@@ -38,11 +38,13 @@ Open **Franki configuration** on the signed-in host.
 | Section | What you can change |
 | --- | --- |
 | [Model & character](providers.md) | Choose OpenAI or Ollama, select a model and edit Franki’s prompt. |
+| [Conversation & memory](memory.md) | Set the inactivity timeout for each conversation. |
+| [Semantic search](memory.md) | Configure an embedding server, authorize historical indexing and rebuild the index. |
 | [Provider privacy](providers.md) | Control sharing of memory, file contents and command results. All three start enabled. Use **Save settings** for this section and the model. |
 | [Working sounds](tools.md) | Adjust the delay, frequency and volume of grumbles. These changes save automatically. **Preview in browser** works without a microphone or Echo. |
 | [Storage and retention](operations.md) | Set the recording storage limit and choose when data expires. Zero days keeps a category indefinitely. |
 | [Feature flags](development.md) | Choose how Franki delegates work and selects tools. |
-| [Memory & MCP tools](tools.md) | Switch computer access on or off immediately, connect external servers and review tool permissions. Use the separate **Memory** tab to search the archive. |
+| [Memory & MCP tools](tools.md) | Switch computer access on or off, connect external servers, review permissions and configure [web search](web-search.md). Use the separate **Memory** tab to search the archive. |
 
 For backups and upgrades, see [storage and recovery](operations.md). For the source map and test commands, see [development](development.md).
 

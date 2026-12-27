@@ -23,9 +23,11 @@ from franki import browser_voice, documentation, echo_tls, retention, working
 from franki.admin import VOICE_SESSION, Administration
 from franki.confirmation import VoiceConfirmations
 from franki.conversation import Conversations
+from franki.embeddings import PROVIDER_ERRORS, VectorIndex
+from franki.formation import Maintenance
 from franki.listening import RATE, TapEndpoint
 from franki.mcp_tools import HTTPMCPConnection, discover
-from franki.memory import TOPIC_TIMEOUT, MemoryStore
+from franki.memory import MemoryStore
 from franki.policy import BLOCKED, RESTRICTED, external_decision
 from franki.responses import ResponseClient, ResponseError, ResponseWorker
 from franki.settings import ResponseSettings, Settings, validate_ollama_url
@@ -33,6 +35,7 @@ from franki.speech import EchoSpeaker, SpeechWorker
 from franki.timing import TurnTiming, current
 from franki.transcription import TranscriptionWorker
 from franki.turns import VoiceTurns
+from franki.web_search import OPERATIONS, binding
 
 MAX_SECONDS = 30
 MAX_BYTES = RATE * 2 * MAX_SECONDS
@@ -132,8 +135,10 @@ class Receiver:
         self.transcriptions = transcriptions
         self.responses = responses
         if responses and getattr(responses, "conversations", None):
-            # Local archive access includes older privacy categories. Model tools use a separate store.
-            responses.conversations.store.sharing_mask = 7
+            store = responses.conversations.store
+            store.sharing_mask = 7  # Authenticated local browser, including private exchanges.
+            store.timeout = self.settings.timeout
+            store.index = VectorIndex(store, self.settings)
         self.speaker = speaker or EchoSpeaker()
         self.browser = EchoSpeaker()
         self.speech = speech
@@ -543,8 +548,6 @@ class Receiver:
             topic = None
             if self.responses is not None and self.responses.conversations is not None:
                 topic = self.responses.conversations.store.current_topic()
-                if topic:
-                    topic["expires_at"] = topic["last_active"] + TOPIC_TIMEOUT
             return web.json_response(
                 {
                     "connected": self.connected,
@@ -695,6 +698,7 @@ class Receiver:
             return web.json_response(
                 {
                     "servers": self.settings.public_mcp_servers(),
+                    "web_search": self.settings.web_search,
                     "computer_enabled": self.settings.computer_enabled,
                 }
             )
@@ -710,13 +714,21 @@ class Receiver:
                 return web.json_response({"error": str(error)}, status=400)
             return web.json_response({"computer_enabled": self.settings.computer_enabled})
 
-        async def tool_catalog(request):
+        async def web_settings(request):
+            return await tool_catalog(request, save_web=True)
+
+        async def tool_catalog(request, save_web=False):
             if request.content_type != "application/json":
                 raise web.HTTPUnsupportedMediaType()
             try:
                 body = await request.json()
                 if not isinstance(body, dict):
                     raise TypeError("Expected a saved server.")
+                # Validate the mapping against the saved endpoint on every enable.
+                if save_web and body.get("enabled") is False:
+                    self.settings.save_web_search(body, {})
+                    self.reset_work()
+                    return web.json_response(self.settings.web_search)
                 spec = self.settings.configured_server(body.get("server"), body.get("url"))
             except (ValueError, TypeError) as error:
                 return web.json_response({"error": str(error)}, status=400)
@@ -729,11 +741,21 @@ class Receiver:
                             "permission": external_decision(t.name, spec.get("permissions")),
                             "blocked": t.name in BLOCKED,
                             "restricted": t.name in RESTRICTED,
+                            "web_roles": [
+                                role for role in OPERATIONS if binding(role, t.inputSchema)
+                            ],
                         }
                         async for t in discover(session)
                     ]
             except Exception:  # noqa: BLE001 - Never return server bodies or tokens.
                 return web.json_response({"error": "Tool discovery failed."}, status=503)
+            if save_web:
+                try:
+                    self.settings.save_web_search(body, {t["name"]: t["web_roles"] for t in tools})
+                    self.reset_work()
+                except (ValueError, TypeError) as error:
+                    return web.json_response({"error": str(error)}, status=400)
+                return web.json_response(self.settings.web_search)
             return web.json_response({"tools": tools})
 
         async def security(request):
@@ -758,6 +780,51 @@ class Receiver:
                 }
             )
 
+        async def memory_settings(request):
+            if not self.responses or not self.responses.conversations:
+                return web.json_response({"error": "Memory is unavailable."}, status=503)
+            store = self.responses.conversations.store
+            index = store.index
+            try:
+                if request.method == "POST":
+                    body = await request.json()
+                    if not isinstance(body, dict):
+                        raise ValueError
+                    action = request.match_info["action"]
+                    if action == "timeout":
+                        store.expire()
+                        self.settings.save_conversation(body)
+                        store.change_timeout(self.settings.timeout)
+                    elif action == "semantic":
+                        self.settings.save_semantic(body)
+                        index.configure(changed=True)
+                    elif action == "rebuild":
+                        index.configure(rebuild=True)
+                    elif action in ("models", "test"):
+                        c = self.settings.semantic.updated(body, discovery=action == "models")
+                        if action == "models":
+                            return web.json_response({"models": await index.client.models(c)})
+                        if not c.model:
+                            raise ValueError
+                        vector = await index.client.embed(c, "Franki connection test")
+                        return web.json_response({"dimensions": len(vector)})
+                    else:
+                        raise ValueError
+                return web.json_response(
+                    {
+                        "conversation": self.settings.conversation,
+                        "semantic": self.settings.semantic.public(),
+                        "index": index.status(),
+                    }
+                )
+            except PROVIDER_ERRORS:
+                return web.json_response(
+                    {
+                        "error": "Check the duration, destination, authorization, model and credentials."
+                    },
+                    status=400,
+                )
+
         async def memory(request):
             # Keep private searches out of URLs and access logs. These are local
             # admin reads, independent of the provider's narrower sharing mask.
@@ -768,12 +835,18 @@ class Receiver:
                 body = await request.json()
                 if not isinstance(body, dict):
                     raise TypeError
+                if request.path == "/memory/conversations":
+                    offset = body.get("offset", 0)
+                    if type(offset) is not int or not 0 <= offset < 2**63:
+                        raise ValueError
+                    return web.json_response(store.browse(offset))
                 if request.path == "/memory/search":
-                    if body.keys() - {"query", "kind", "day", "offset"}:
+                    if body.keys() - {"query", "kind", "day", "offset", "mode"}:
                         raise ValueError
                     page = await store.asearch(
                         body.get("query", ""),
                         kind=body.get("kind"),
+                        mode=body.get("mode", "keyword"),
                         day=body.get("day"),
                         limit=10,
                         offset=body.get("offset", 0),
@@ -781,6 +854,8 @@ class Receiver:
                     return web.json_response(page)
                 if set(body) != {"id"} or not isinstance(body["id"], str) or not body["id"].strip():
                     raise ValueError
+                if request.path == "/memory/thread":
+                    return web.json_response(store.thread(body["id"]))
                 return web.json_response(store.read(body["id"], context=2))
             except (ValueError, TypeError):
                 return web.json_response({"error": "Invalid memory request."}, status=400)
@@ -878,6 +953,11 @@ class Receiver:
         app.router.add_post("/mcp-settings", mcp_settings)
         app.router.add_post("/tool-policy", tool_policy)
         app.router.add_post("/tool-catalog", tool_catalog)
+        app.router.add_post("/web-settings", web_settings)
+        app.router.add_get("/memory/settings", memory_settings)
+        app.router.add_post("/memory/settings/{action}", memory_settings)
+        app.router.add_post("/memory/conversations", memory)
+        app.router.add_post("/memory/thread", memory)
         app.router.add_post("/memory/search", memory)
         app.router.add_post("/memory/read", memory)
         app.router.add_get("/debug-log", debug_log)
@@ -896,7 +976,6 @@ async def serve(args):
     settings = Settings(directory)
     tls_context, tls_info = echo_tls.server_context(directory, listen)
     memory = MemoryStore(directory / "memory.sqlite3")
-    memory.import_recordings(directory / "recordings")
     speaker = EchoSpeaker()
     speech = SpeechWorker(directory, speaker)
     responses = ResponseWorker(
@@ -909,6 +988,7 @@ async def serve(args):
     receiver.tls_info = tls_info
     await receiver.cleanup()
     maintenance = asyncio.create_task(receiver.maintenance())
+    learning = asyncio.create_task(Maintenance(memory, settings, responses.client).run(receiver))
     setup = web.AppRunner(receiver.setup_app(), access_log=None)
     device = web.AppRunner(receiver.device_app(), access_log=None)
     try:
@@ -928,7 +1008,8 @@ async def serve(args):
         await asyncio.Event().wait()
     finally:
         maintenance.cancel()
-        await asyncio.gather(maintenance, return_exceptions=True)
+        learning.cancel()
+        await asyncio.gather(maintenance, learning, return_exceptions=True)
         if receiver.connection is not None:
             await receiver.connection.close()
         await device.cleanup()
