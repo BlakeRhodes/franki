@@ -9,6 +9,7 @@
 admin.key*
 settings.json*
 network.json*
+wireguard.json*
 .env
 .env.*
 !.env.example

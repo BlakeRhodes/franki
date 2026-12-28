@@ -51,7 +51,7 @@ Expect **Verified Whisper and Piper assets**. This checks Whisper small.en and P
 uv run --no-sync franki
 ```
 
-Leave the terminal open. A new installation listens on loopback for both services. A saved `.local/network.json` can enable LAN audio. To force a local-only start, run this command **instead**.
+Leave the terminal open. A new installation listens on loopback for both services. A saved `.local/network.json` can enable LAN audio. A separate `.local/wireguard.json` can enable HTTPS for one phone. To force a local-only start, run this command **instead**.
 
 ```sh
 uv run --no-sync franki --listen 127.0.0.1 --echo-ip 127.0.0.1
@@ -75,6 +75,27 @@ Enter the key under **Sign in**. Keep the key private. The Echo uses a separate 
 
 - **Browser** — [Choose a model](providers.md), then [try Chat or Talk](index.md). **Waiting for ATOM Echo** is normal on a browser-only installation.
 - **Echo** — [Flash the firmware](firmware.md), then [pair and connect](network.md). Keep the audio service on loopback until the LAN restrictions are in place.
+
+## Use a phone over WireGuard
+
+Start with a working WireGuard tunnel. Reserve one peer address for the phone alone. The phone grants the same control of the host as a signed-in desktop browser. Read [Security and confirmations](security.md) before enabling access.
+
+1. Allow TCP port 8766 on the WireGuard interface only, from the phone to the host’s tunnel address. For example, on a host with UFW already active, use `sudo ufw allow in on wg0 from 10.0.0.2 to 10.0.0.1 port 8766 proto tcp`. Substitute your own interface and addresses throughout. Do not open this port on the LAN or router.
+2. In the private data directory, create `wireguard.json` with the following fields. The host and phone must use distinct private IPv4 addresses.
+
+```json
+{
+  "interface": "wg0",
+  "listen": "10.0.0.1",
+  "peer": "10.0.0.2"
+}
+```
+
+3. With the interface up, start or restart Franki using `uv run --no-sync franki`. Check for **WireGuard browser** in the terminal. If the interface is missing or recreated, restart Franki after reconnecting. The desktop URL stays the same.
+4. Transfer only `.local/wireguard/phone-ca.crt` to the phone over a trusted connection such as USB. On Android, search Settings for **Install a certificate**, choose **CA certificate** and select the file. This adds a trusted root to the phone. Franki discards the signing key after issuing the server certificate for this IP. Keep `server.pem` on the host.
+5. Enable the tunnel, open `https://10.0.0.1:8766/` in a browser that trusts the certificate and sign in with the admin key. Stop if there is a certificate warning. Tap **Talk** and grant microphone access for voice.
+
+The certificate lasts one year. Before expiry or after a host IP change, stop Franki, remove the old Franki phone CA from the phone and move the private `wireguard/` directory to secure storage. Restart to issue a new pair and repeat the transfer. To disable access, remove `wireguard.json`, restart Franki and remove the matching firewall rule and phone CA. The explicit local-only command above also suppresses the phone listener.
 
 ## Restart or change the data directory
 

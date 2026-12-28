@@ -37,6 +37,7 @@ from franki.timing import TurnTiming, current
 from franki.transcription import TranscriptionWorker
 from franki.turns import VoiceTurns
 from franki.web_search import OPERATIONS, binding
+from franki.wireguard import Phone
 
 MAX_SECONDS = 30
 MAX_BYTES = RATE * 2 * MAX_SECONDS
@@ -506,15 +507,21 @@ class Receiver:
         app.router.add_get("/audio", secure_audio)
         return app
 
-    def setup_app(self) -> web.Application:
+    def setup_app(self, *, phone: Phone | None = None, port: int = 8766) -> web.Application:
         admin = Administration(self.settings.directory, audit=self.audit)
 
         @web.middleware
-        async def local_only(request, handler):
-            if request.remote not in {"127.0.0.1", "::1"}:
-                raise web.HTTPForbidden()
-            if urlsplit(f"http://{request.host}").hostname not in {"localhost", "127.0.0.1", "::1"}:
-                raise web.HTTPForbidden()
+        async def browser_access(request, handler):
+            if phone is not None:
+                host = phone.listen if port == 443 else f"{phone.listen}:{port}"
+                if not request.secure or request.remote != phone.peer or request.host != host:
+                    raise web.HTTPForbidden()
+            else:
+                if request.remote not in {"127.0.0.1", "::1"}:
+                    raise web.HTTPForbidden()
+                hostname = urlsplit(f"http://{request.host}").hostname
+                if hostname not in {"localhost", "127.0.0.1", "::1"}:
+                    raise web.HTTPForbidden()
             origin = request.headers.get("Origin")
             if origin and origin != f"{request.scheme}://{request.host}":
                 raise web.HTTPForbidden()
@@ -528,7 +535,7 @@ class Receiver:
                 "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'"
             )
 
-        app = web.Application(middlewares=[local_only], client_max_size=512 * 1024)
+        app = web.Application(middlewares=[browser_access], client_max_size=512 * 1024)
         app.on_response_prepare.append(protect_response)
 
         async def browser(request):
@@ -983,6 +990,27 @@ class Receiver:
         return app
 
 
+async def start_phone(receiver, directory, port):
+    phone = Phone.load(directory)
+    if phone is None:
+        return None
+    context = phone.server_context(directory)
+    runner = web.AppRunner(receiver.setup_app(phone=phone, port=port), access_log=None)
+    await runner.setup()
+    try:
+        sock = phone.bind(port)
+        try:
+            await web.SockSite(runner, sock, ssl_context=context).start()
+        except BaseException:
+            sock.close()
+            raise
+    except BaseException:
+        await runner.cleanup()
+        raise
+    print(f"WireGuard browser: https://{phone.listen}:{port}/ (peer {phone.peer})", flush=True)
+    return runner
+
+
 async def serve(args):
     directory = Path(args.data_dir)
     listen, echo_ip = network_addresses(directory, args.listen, args.echo_ip)
@@ -1008,11 +1036,18 @@ async def serve(args):
     learning = asyncio.create_task(Maintenance(memory, settings, responses.client).run(receiver))
     setup = web.AppRunner(receiver.setup_app(), access_log=None)
     device = web.AppRunner(receiver.device_app(), access_log=None)
+    phone = None
     try:
         await setup.setup()
         await device.setup()
         await web.TCPSite(setup, LOOPBACK, args.setup_port).start()
         await web.TCPSite(device, listen, args.port, ssl_context=tls_context).start()
+        # Explicit loopback startup also suppresses saved phone access.
+        if args.listen != LOOPBACK:
+            try:
+                phone = await start_phone(receiver, directory, args.setup_port)
+            except (OSError, ValueError) as error:
+                print(f"WireGuard browser disabled: {error}", file=sys.stderr)
         await speech.start()
         await responses.start()
         await transcriptions.start()
@@ -1030,6 +1065,8 @@ async def serve(args):
         if receiver.connection is not None:
             await receiver.connection.close()
         await device.cleanup()
+        if phone is not None:
+            await phone.cleanup()
         await setup.cleanup()
         await transcriptions.close()
         await responses.close()
@@ -1046,7 +1083,7 @@ def main():
         "--setup-port",
         type=int,
         default=8766,
-        help="Local web interface and browser voice port (default 8766)",
+        help="Local and optional WireGuard browser port (default 8766)",
     )
     parser.add_argument(
         "--data-dir",

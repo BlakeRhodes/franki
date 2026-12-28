@@ -424,7 +424,7 @@ test('a quick Talk tap waits for microphone frames and recovers from a stalled s
   }
   const page = vm.createContext({
     window:{AudioWorkletNode, addEventListener(){}}, document:{addEventListener(){}},
-    location:{protocol:'https:', host:'10.77.42.1:8766'}, performance:{now:() => 0},
+    location:{protocol:'https:', host:'10.0.0.1:8766'}, performance:{now:() => 0},
     setTimeout(fn) { timeout = fn; }, clearTimeout() { timeout = null; },
     navigator:{mediaDevices:{getUserMedia:async () => ({getAudioTracks:() => [{}], getTracks:() => []})}},
     AudioWorkletNode, AudioContext:class {

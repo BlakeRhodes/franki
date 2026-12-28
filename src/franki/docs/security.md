@@ -15,6 +15,7 @@ Treat both a signed-in browser and the paired Echo as controllers for your Linux
 | Where | What it does | Who should reach it |
 | --- | --- | --- |
 | `127.0.0.1:8766` | Admin page, chat, browser voice and documentation | A browser on the host |
+| `https://VPN-IP:8766` | Optional [WireGuard browser](install.md) with the same admin permissions | One configured tunnel peer |
 | `wss://HOST:8765/audio` | Encrypted microphone, playback, button events and pairing credentials | One reserved Echo IP with the correct pairing key |
 | `http://192.168.4.1/` | Temporary device setup portal | A device joined to the password-protected Franki-Echo network |
 | Outbound requests | Model downloads, reply provider, MCP services and any network activity of shell commands | Review the commands and services you trust |
@@ -27,13 +28,13 @@ Time checks rely on the host clock and the Echo’s NTP source. The default publ
 
 TLS covers the Echo audio connection. The setup portal still uses HTTP on its temporary Wi-Fi network, and the admin page uses HTTP on loopback. Prefer [USB key provisioning](firmware.md). Protect physical access to the device, USB cable and host. A person with the board can reset or reprogram it. The Echo stores its pairing key across reboots.
 
-The admin page checks the local peer, host and browser origin. The sign-in page, its assets and the documentation are readable locally before login. Status, recordings, settings, key reveal and changes require a session. Sessions are tab-local, last 30 minutes and end on reload, sign-out or restart. Changes require an additional request token.
+The admin page checks the allowed peer, host and browser origin. The sign-in page, its assets and the documentation are readable before login on each enabled browser listener. Status, recordings, settings, key reveal and changes require a session. Sessions are tab-local, last 30 minutes and end on reload, sign-out or restart. Changes require an additional request token.
 
-**Chat and Talk have the same tool permissions as the paired Echo.** Sign out before leaving the computer unattended. Microphone permission allows audio capture. It does not identify the speaker. Chat and Talk open separate loopback connections, each with a short-lived, single-use ticket from the signed-in tab. Sign-out or session expiry closes both. Typed messages follow transcript retention. [Provider sharing](providers.md) applies to chat and voice.
+**Chat and Talk have the same tool permissions as the paired Echo.** Sign out before leaving the computer unattended. Microphone permission allows audio capture. It does not identify the speaker. Chat and Talk open separate WebSocket connections, each with a short-lived, single-use ticket from the signed-in tab. Sign-out or session expiry closes both. Typed messages follow transcript retention. [Provider sharing](providers.md) applies to chat and voice.
 
 | Secret | Use and replacement |
 | --- | --- |
-| `.local/admin.key` | Signs into the host only. See [admin recovery](operations.md) if lost or exposed. |
+| `.local/admin.key` | Signs into the desktop or enabled WireGuard browser. See [admin recovery](operations.md) if lost or exposed. |
 | Device pairing key | [Rotate it over USB](firmware.md). To revoke a lost device immediately, use **ATOM Echo setup → Generate new key → Save pairing key**. Saving disconnects the old session. |
 | Setup Wi-Fi password | Generated and stored on the Echo. Read it over USB. Protect physical access and serial output. |
 | Provider key, MCP tokens and custom header values | Stored in `.local/settings.json` alongside the device key. Replace or revoke exposed credentials with the issuing service as well as updating Franki. |

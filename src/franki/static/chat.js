@@ -111,7 +111,8 @@ function setupChat(field, policyRequest) {
       if (!text) throw new Error('The approval connection closed.');
       const {ticket} = await policyRequest('/chat-ticket', {});
       if (pending !== turn) return;
-      const ws = socket = new WebSocket('ws://' + location.host + '/chat', ['franki-chat', ticket]);
+      const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+      const ws = socket = new WebSocket(scheme + location.host + '/chat', ['franki-chat', ticket]);
       ws.onopen = () => {
         if (socket === ws && pending === turn) ws.send(JSON.stringify(event));
       };

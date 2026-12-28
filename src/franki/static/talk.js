@@ -215,7 +215,8 @@ function setupTalk(field, policyRequest) {
     if (socket?.readyState === WebSocket.OPEN) return;
     const {ticket} = await policyRequest('/talk-ticket', {});
     if (capture !== active) return;
-    const ws = new WebSocket('ws://' + location.host + '/talk', ['franki-voice', ticket]);
+    const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const ws = new WebSocket(scheme + location.host + '/talk', ['franki-voice', ticket]);
     socket = ws;
     ws.binaryType = 'arraybuffer';
     await new Promise((resolve, reject) => {
@@ -245,7 +246,7 @@ function setupTalk(field, policyRequest) {
     render();
     try {
       if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
-        throw new Error('Open Franki on localhost in a browser with microphone support.');
+        throw new Error('Use localhost or trusted HTTPS in a browser with microphone support.');
       }
       if (!context) {
         context = new AudioContext();

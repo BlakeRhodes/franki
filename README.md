@@ -31,6 +31,8 @@ For chat alone, you can skip the `franki.assets` command. It downloads and verif
 4. To try voice, tap **Talk** in the header, allow microphone access and wait for **Listening…**. Ask “What is two plus two?” Pause for about 2½ seconds or tap **Send**. Hold and release for longer pauses.
 5. For voice diagnostics, open **Debug log → Latest request**. Look for the transcript, reply and playback in order. Without a configured model, you can still test transcription. Expect `not_configured` and no spoken answer.
 
+For phone access, see [Use a phone over WireGuard](src/franki/docs/install.md#use-a-phone-over-wireguard). This optional HTTPS listener accepts one configured tunnel peer.
+
 Stop a foreground server with **Ctrl+C**. To start it again, run `uv run --no-sync franki` from the same directory. The [documentation](http://127.0.0.1:8766/docs/) is available while the host is running, even before sign-in.
 
 ## Add an ATOM Echo
