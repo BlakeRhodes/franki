@@ -1,6 +1,7 @@
 """Local tool discovery for a single conversation turn."""
 
 import re
+from itertools import zip_longest
 
 from langchain.agents.middleware import BM25ToolRetriever
 
@@ -47,6 +48,8 @@ class ToolSelection:
     def __init__(self, tools, query):
         self.retriever = BM25ToolRetriever(k=5)
         self.loaded = CORE.intersection(tools)
+        self.ranked = []
+        self.searches = []
         terms = set(re.findall(r"[a-z0-9]+", query.lower()))
         words = terms - GENERIC
         if "find" in terms:
@@ -75,5 +78,19 @@ class ToolSelection:
         # BM25 is local and stateless. It doesn't need the agent runtime.
         hits = self.retriever.retrieve(query, candidates, runtime=None)
         matches = [hit.tool.name for hit in hits]
-        self.loaded.update(matches)
+        self.load(matches)
         return matches
+
+    def load(self, matches):
+        self.loaded.update(matches)
+        if matches:
+            self.searches.append(matches)
+
+    def rank_specialist_tools(self, eligible):
+        # A single model step can issue several searches. Give each query its
+        # best match before filling the remaining space with lower-ranked hits.
+        hits = [name for row in zip_longest(*reversed(self.searches)) for name in row if name]
+        self.searches.clear()
+        order = dict.fromkeys([*hits, *self.ranked, *eligible])
+        self.ranked = [name for name in order if name in eligible and name in self.loaded]
+        return self.ranked

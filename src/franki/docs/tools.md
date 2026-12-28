@@ -8,7 +8,11 @@ See [Web search and privacy](web-search.md) to connect a search provider and rev
 
 Franki checks connected tools and permissions at the start of a request. She sends the model a small set of common tools plus likely matches for your request. Naming an integration, such as “Search my Obsidian vault for garden notes,” helps narrow the selection.
 
-If a tool is missing, Franki can use `tool_search` to search the permitted catalog locally. Each search uses one tool attempt and returns up to five matches. The model can use them on its next request. Discovery never runs the selected actions or changes their permissions. Searches can add a round trip.
+If a tool is missing, Franki can use `tool_search` to search the permitted catalog locally. Each search uses one tool attempt and returns up to five matches. Discovery never runs the selected actions or changes their permissions. Searches can add a round trip.
+
+When an external specialist has limited context, Franki makes room for recent results by sending fewer tool definitions. She prioritizes the strongest matches from each new search and can look up an omitted tool again by name. **Debug log** shows when the selection shrinks.
+
+Franki gives each specialist a written assignment with the objective, target, operation, relevant context, constraints, success criteria and verification steps. The specialist receives the assignment and current task details without the full conversation. Franki checks tool results before reporting success. An assignment never grants permission to run a tool.
 
 In **Debug log**, look for the available tool count at connection time and the selected count on each model request. The selected count includes discovery when present. Schema token counts are local estimates. They exclude the conversation, instructions and tool results.
 
@@ -111,7 +115,7 @@ For a supported edit, Franki reads the target, submits one change under the tool
 
 - The integration needs a stable target and a matching read tool marked read-only with **Allow** permission. Franki can check replacement text and simple record fields. Unfamiliar schemas, commands and other operations may lack this support.
 - For a document with sections, ask to go “section by section.” Franki uses the outline and a scoped replacement with a check against the prior text. Each section needs its own approval when the write tool is set to **Confirm**.
-- If verification fails, stay in the same conversation and say “check again.” Franki repeats only the read. Check the remote resource before requesting another edit. **New chat**, switching conversations or connections, changing settings and restarting can clear the in-memory task. Cross-turn follow-up needs conversation sharing.
+- If verification fails, stay in the same conversation and say “check again.” Franki repeats only the read. Check the remote resource before requesting another edit. If the proposed edit lacks an exact read, Franki stops before writing and explains what is missing. Ask for a fresh read of the named section. See [resuming unfinished work](memory.md) for switching devices and restarting.
 
 ### Example with an external Obsidian MCP server
 

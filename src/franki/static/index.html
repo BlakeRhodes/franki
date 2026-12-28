@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Franki · Host</title>
-  <link rel="stylesheet" href="/static/style.css?v=chat1">
+  <link rel="stylesheet" href="/static/style.css?v=chat2">
 </head>
 <body>
 <main>
@@ -50,9 +50,18 @@
   </nav>
   <section id="panel-chat" class="tab-panel" role="tabpanel" aria-labelledby="tab-chat">
     <div class="chat-bar">
-      <span id="chat-model"></span>
+      <div class="chat-info"><strong id="chat-title"></strong><span id="chat-model"></span></div>
+      <button id="chat-saved" type="button" aria-haspopup="dialog">Saved chats</button>
       <button id="chat-new" type="button" title="Start a new conversation. Previous exchanges stay in Memory.">+ New chat</button>
     </div>
+    <dialog id="chat-picker" aria-labelledby="chat-picker-title">
+      <div class="chat-bar">
+        <h2 id="chat-picker-title">Saved chats</h2>
+        <button type="button" id="chat-picker-close">Close</button>
+      </div>
+      <p class="hint" id="chat-picker-status" role="status"></p>
+      <div id="chat-list"></div>
+    </dialog>
     <div id="chat-scroll" tabindex="0" aria-label="Chat history">
       <div id="chat-intro">
         <svg width="46" height="46" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true">
@@ -60,7 +69,7 @@
           <path stroke-linecap="round" d="M15 22h.1m8.9 0h.1m8.9 0h.1" stroke-width="4"/>
         </svg>
         <h2>Chat with Franki</h2>
-        <p>Type a message for a written reply. Chat uses the same memory and tool permissions as Talk.</p>
+        <p>Type a message to start a conversation or choose a saved chat to pick up where you left off.</p>
       </div>
       <div id="chat-messages" role="log" aria-label="Messages" aria-relevant="additions"></div>
     </div>
@@ -378,7 +387,7 @@
   </div>
 </main>
 <script src="/static/talk.js?v=memory3"></script>
-<script src="/static/chat.js"></script>
+<script src="/static/chat.js?v=2"></script>
 <script src="/static/app.js?v=chat1"></script>
 </body>
 </html>

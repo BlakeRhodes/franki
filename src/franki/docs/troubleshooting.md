@@ -19,7 +19,7 @@ The newest lines are at the bottom. **Live** checks about once a second while th
 
 ## An external edit did not save
 
-Check **Debug log** for the write and a separate verification event. A successful lookup, approval or completed tool call alone cannot establish that the requested values were saved.
+Check **Debug log** for the write and a separate verification event. A successful lookup, approval or completed tool call alone cannot establish that the requested values were saved. Look under **Agent and working sounds** for task transitions and delegation outcomes. A blocked section edit with `missing_section_read` means Franki needs a read of that exact section. Reading the whole document is insufficient. A `proposal_mismatch` means the proposed original text differed from the read result. Only a server response can establish that the server rejected a stale edit.
 
 - **Target not verified** — give the full path or record ID and a unique section. Check the integration's read-only tools and permissions.
 - **Target changed** — read the latest version and review a fresh proposal.
@@ -50,7 +50,7 @@ See [editing existing records and documents](tools.md) for supported tools.
 
 - **No reply.** Check the saved [reply model](providers.md). Under **Debug log → Chat and recordings**, find `franki.chat` and look for `franki.response` with the same ID. Chat skips transcription, working sounds and speech. If the connection closed, check for completed actions before sending again.
 - **Franki is busy.** Finish the current request or approval first. **Stop** interrupts a chat request. Commands already running can finish.
-- **Franki asks for a topic.** A **clarification** under **Debug log → Context** means conversation selection stopped before answering. Name the earlier subject, or choose **New chat** and repeat a standalone question. See [how Franki selects a conversation](memory.md).
+- **Conversation unavailable.** Check [memory sharing and expiration](memory.md). Choose **Saved chats** to continue an eligible conversation or **New chat** to start fresh.
 - **Messages disappeared.** Reloading, signing out or starting a new chat clears the view. Look under **Memory → Conversations** for saved exchanges.
 
 ## Browser voice

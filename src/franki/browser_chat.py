@@ -2,10 +2,13 @@
 
 import asyncio
 import json
+import re
+import sqlite3
 from uuid import uuid4
 
 from aiohttp import WSMsgType
 
+from franki.conversation import CHAT_UNAVAILABLE
 from franki.storage import write_private
 from franki.timing import TurnTiming, current
 
@@ -15,6 +18,7 @@ class BrowserChat:
         self.host = host
         self.socket = socket
         self.session = uuid4().hex[:16]
+        self.topic_id = ""
         self.confirmations = host.confirmations
 
     async def run(self, authorized):
@@ -27,7 +31,7 @@ class BrowserChat:
                     error = self.submit(event)
                 except (ValueError, TypeError, RecursionError):
                     error = "Invalid chat message."
-                except OSError:
+                except (OSError, sqlite3.Error):
                     error = "Could not save the message. Check local storage."
                 if error:
                     await self.socket.send_json({"error": error})
@@ -55,10 +59,14 @@ class BrowserChat:
                 return "This approval is no longer available."
             text = "Yes" if event["approve"] else "Cancel"
         elif (
-            not event.keys() - {"text", "new_chat"}
+            not event.keys() - {"text", "new_chat", "conversation_id"}
             and isinstance(event.get("text"), str)
             and type(event.get("new_chat", False)) is bool
         ):
+            if "conversation_id" in event and (
+                event.get("new_chat") or not re.fullmatch(r"[a-f0-9]{32}", event["conversation_id"])
+            ):
+                raise ValueError
             text = event["text"].strip()
             if not text or len(text) > 8192 or "\x00" in text:
                 return "Enter a message of up to 8,192 characters."
@@ -70,6 +78,14 @@ class BrowserChat:
 
         if not host.turns or not host.settings.response.ready:
             return "Choose a reply model in Franki configuration and save settings first."
+        topic_id = "" if event.get("new_chat") else event.get("conversation_id", self.topic_id)
+        config = host.settings.response
+        if not decision and topic_id:
+            store = host.responses.conversations.store
+            if not config.share_memory or not store.active_topics(
+                config.sharing_mask, topic_id=topic_id
+            ):
+                return CHAT_UNAVAILABLE
         if (
             host.chat_pending is not None
             or host.capturing
@@ -89,7 +105,7 @@ class BrowserChat:
         write_private(path, json.dumps(message, ensure_ascii=False))
         timing = TurnTiming(path, "chat")
         timing.device_session = self.session
-        timing.new_chat = event.get("new_chat", False)
+        timing.chat_topic = topic_id
         timing.on_result = self.report
         timing.data["metadata"]["source"] = "chat"
         prompts.begin(self.socket)
@@ -98,6 +114,7 @@ class BrowserChat:
             return "This approval has expired."
         prompts.captured(timing)
         prompts.transcribed(timing, message)
+        self.topic_id = topic_id
         host.chat_pending = timing
         token = current.set(timing)
         try:
@@ -111,6 +128,12 @@ class BrowserChat:
             return
         self.host.chat_pending = None
         reply = {key: result[key] for key in ("status", "text", "error") if key in result}
+        if reply.get("error") == CHAT_UNAVAILABLE:
+            # The topic may have expired while the embedding request was running.
+            reply = {"error": CHAT_UNAVAILABLE}
+        if result.get("topic") and self.host.settings.response.share_memory:
+            self.topic_id = result["topic"]["id"]
+            reply["conversation_id"] = self.topic_id
         prompts = self.confirmations
         if result.get("confirmation") == "requested" and prompts.prompt_timing is timing:
             prompts.presented(timing)

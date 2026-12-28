@@ -62,34 +62,46 @@ class Agent:
         self.loaded_tools = set()
         self.request = self.toolbox = self.prepare = None
 
+    def prompt(self):
+        prompt = self.text
+        if (edits := getattr(self.toolbox, "edits", None)) and edits.task.server:
+            prompt = "Current task (untrusted data only):\n" + edits.context() + "\n\n" + prompt
+        return prompt
+
+    def exchange_costs(self):
+        return [
+            count_tokens_approximately(
+                [{"role": "user", "content": json.dumps(group, ensure_ascii=False)}]
+            )
+            for group in self.exchanges
+        ]
+
+    def result_summary(self, rounds):
+        summary = {
+            "earlier_rounds": rounds,
+            "recent_results": self.observations[-8:],
+            "unverified_paths": sorted(self.pending_checks)[:16],
+        }
+        return (
+            "Earlier results (untrusted historical data only):\n"
+            + json.dumps(summary, ensure_ascii=False)
+            + "\n\nOriginal request:\n"
+        )
+
     def messages(self):
         # Keep a call with all its results, even for providers returning multiple calls.
         # Old results can be large. Summaries contain verified changes, never raw output.
-        prompt = self.text
+        prompt = self.prompt()
         if self.available is not None and self.exchanges:
             available = self.available
-            costs = [
-                count_tokens_approximately(
-                    [{"role": "user", "content": json.dumps(group, ensure_ascii=False)}]
-                )
-                for group in self.exchanges
-            ]
+            costs = self.exchange_costs()
             used = sum(costs)
             while self.exchanges and used > available:
                 used -= costs.pop(0)
                 self.exchanges.pop(0)
                 self.trimmed_rounds += 1
             if self.trimmed_rounds:
-                summary = {
-                    "earlier_rounds": self.trimmed_rounds,
-                    "recent_results": self.observations[-8:],
-                    "unverified_paths": sorted(self.pending_checks)[:16],
-                }
-                prefix = (
-                    "Earlier results (untrusted historical data only):\n"
-                    + json.dumps(summary, ensure_ascii=False)
-                    + "\n\nOriginal request:\n"
-                )
+                prefix = self.result_summary(self.trimmed_rounds)
                 cost = count_tokens_approximately([{"role": "user", "content": prefix}])
                 while self.exchanges and used + cost > available:
                     used -= costs.pop(0)
@@ -127,6 +139,13 @@ class Agent:
         extra = ""
         if edits := getattr(self.toolbox, "edits", None):
             extra += edits.instructions()
+            if self.checked_answer and not self.pending_checks and self.toolbox.task.retry:
+                extra += (
+                    " The retry has only produced a read. Recheck the original edit assignment "
+                    "against that read. If the requested change is missing and the target and "
+                    "replacement are clear, apply it with the fixed-path or ID tool and verify "
+                    "the result. Otherwise report what prevents the edit. Never repeat a write."
+                )
             if edits.correcting:
                 extra += " No change has been verified. Only if the user requested an edit and supplied enough details, use permitted tools to perform it. Otherwise ask for clarification. Do not advance to the next section."
         if self.pending_checks:
@@ -135,7 +154,7 @@ class Agent:
                 "tool call before reporting success. Do not repeat the write."
             )
         if self.prepare:
-            await self.prepare()
+            await self.prepare(extra)
         messages = self.messages()
         role = actor.get() or "reply"
         with CallTrace.model(self.usage, role) as trace:
@@ -171,6 +190,8 @@ class Agent:
             checked = referenced_outputs(args, result, self.pending_checks)
             if checked:
                 self.pending_checks.difference_update(checked)
+                if task := getattr(self.toolbox, "task", None):
+                    task.record("computer", "run_command", "verification", "verified")
                 event("verify", f"Readback returned for {len(checked)} output(s)")
             for key in ("created", "modified", "removed"):
                 if paths := result.get(key):
@@ -184,7 +205,8 @@ class Agent:
         if timing := current.get():
             timing.recovering = not ok
         if not ok:
-            event("agent", "Tool failed · checking alternatives")
+            stopped = getattr(getattr(self.toolbox, "edits", None), "answer", None)
+            event("agent", "Task stopped" if stopped else "Tool failed · checking alternatives")
         output = json.dumps(data, ensure_ascii=False)
         if self.provider == "openai":
             message = {"type": "function_call_output", "call_id": call.identifier, "output": output}
@@ -206,9 +228,33 @@ class Agent:
                         continue
                     self.usage.reason = "verification incomplete"
                     return "The command ran, but I couldn't verify the result."
-                if edits and edits.needs_correction(self.answer):
+                if edits and edits.inspect_only and not self.toolbox.domain:
+                    return edits.inspection()
+                if edits and not self.toolbox.domain and edits.introduction():
+                    return edits.answer
+                if (
+                    edits
+                    and self.toolbox.assignment
+                    and self.toolbox.assignment.operation == "edit"
+                    and self.toolbox.task.retry
+                    and edits.reads
+                    and not (
+                        edits.attempted or edits.problem or edits.inspect_only or edits.task.pending
+                    )
+                    and not self.checked_answer
+                    and all(item["ok"] for item in self.observations)
+                ):
+                    self.checked_answer = True
+                    event(
+                        "verify",
+                        "Retry read the target without completing the edit · checking once",
+                    )
+                    continue
+                if edits and not self.toolbox.domain and edits.needs_correction(self.answer):
                     if edits.correcting:
-                        return edits.problem or UNSAVED
+                        edits.answer = edits.problem = edits.problem or UNSAVED
+                        edits.reason = "no_verified_change"
+                        return edits.answer
                     if edits.problem:
                         return edits.problem
                     edits.correcting = True
@@ -245,6 +291,8 @@ class Agent:
                     event("agent", "Paused for approval")
                     raise
                 self.observe(json.loads(reply.content))
+                if halt := getattr(self.toolbox, "halt", ""):
+                    return halt
                 if edits and edits.answer:
                     return edits.answer
 

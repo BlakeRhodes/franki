@@ -21,6 +21,7 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | `src/franki/conversation.py` and `memory.py` | Conversation discovery, isolated context, SQLite storage, permissions and forgetting |
 | `src/franki/retrieval.py` and `memory_mcp.py` | Message window, keyword and vector search, and memory tools |
 | `src/franki/mcp_tools.py` and `responses.py` | MCP discovery, LangChain tool calls and provider adapters |
+| `src/franki/orchestration.py` | Conversation tasks, tool evidence and structured specialist results |
 | `src/franki/mcp_edits.py` | External target resolution, approval evidence and readback checks shared by direct tools and delegates |
 | `src/franki/agent.py` and `turns.py` | Provider loop, verification, approval continuation and interruption |
 | `src/franki/working.py`, `grumbles/` and `speech.py` | Local cues, Piper speech and acknowledged browser and Echo playback |
@@ -34,7 +35,7 @@ Use relative Markdown links within the documentation. Register new pages in `GUI
 
 A signed-in tab requests a single-use ticket with `POST /chat-ticket` and opens `/chat` with the `franki-chat` WebSocket protocol. Chat and Talk tickets are scoped to their own paths. A text message enters the response queue through a private `chat-*.json` input. The host creates no WAV, skips speech and never replays chat on startup. **Stop** closes the chat socket.
 
-**New chat** sets `new_chat` on the next message to bypass the topic model. The normal privacy and recall rules still apply. A pending approval expects a boolean decision and the matching request ID on the original socket. Ordinary text cannot approve the action.
+Typed messages bypass topic routing. A new socket starts fresh unless the tab supplies a `conversation_id`. The socket remembers the conversation and the tab includes the ID on follow-ups so reconnects keep their context. **New chat** sets `new_chat` on the next message. **Saved chats** uses `POST /memory/chat` to list eligible conversations or fetch one transcript by ID. The host checks sharing permissions and expiration again on send. A pending approval expects a boolean decision and the matching request ID on the original socket. Ordinary text cannot approve the action.
 
 ## Audio capture protocol
 
@@ -44,7 +45,7 @@ The signed-in browser uses the same protocol over the loopback administration li
 
 ## Memory and tool flow
 
-SQLite stores [conversations and knowledge](memory.md). The router sees the active conversation and up to five alternatives, each with recent exchanges and available summaries. The model can request clarification. A local check can also override a selection when another preview has stronger keyword evidence and the selected preview has none. Both paths log `clarify` and return a fixed question before tool discovery. Only the chosen conversation supplies working history. The provider budget trims complete pairs. Automatic recall combines eligible durable knowledge with archived material. SQLite FTS5 and normalized NumPy cosine rankings are combined by reciprocal rank fusion. The embedding provider is optional.
+SQLite stores [conversations and knowledge](memory.md). The voice router sees the active conversation and up to five alternatives, each with recent exchanges and available summaries. The model can request clarification. A local check can also override a selection when another preview has stronger keyword evidence and the selected preview has none. Both paths log `clarify` and return a fixed question before tool discovery. Only the chosen conversation supplies working history. The provider budget trims complete pairs. Automatic recall combines eligible durable knowledge with archived material. SQLite FTS5 and normalized NumPy cosine rankings are combined by reciprocal rank fusion. The embedding provider is optional.
 
 The receiver runs resumable maintenance when idle. It records pending work in SQLite and checks that the job and permissions remain valid before publishing derived records. Knowledge links to evidence in exchanges. Replacing a search document invalidates its vectors. Keep the embedding identity and historical authorization separate from the reply provider.
 
@@ -113,4 +114,6 @@ To compare a switch, use the same question and model with it off and on. Check t
 
 Use a disposable MCP resource. Give its read-only lookup **Allow** and its update tool **Confirm**. Try an edit in Chat and Talk. Confirm that the proposal identifies the resource and that changing the active document leaves the proposed target unchanged. Return an old value on the first readback. Ask to check again and confirm that only the read repeats.
 
-The tests in `tests/test_mcp_edits.py` use simulated providers and MCP servers. Keep the behavior independent of server names. A tool’s read-only hint never grants access. Approval and verification must use the original integration, schema and allowed operation. Keep content and raw error details out of diagnostic events.
+Task progress lives in the response worker, keyed by conversation. The live turn owns fresh reads and carries them through the original approval. The dispatcher records operations and outcomes. Each specialist reports only its own evidence. An edit blocked before execution ends both loops.
+
+The tests in `tests/test_orchestration.py` and `tests/test_mcp_edits.py` use simulated providers and MCP servers. Keep the behavior independent of server names. A tool’s read-only hint never grants access. Approval and verification must use the original integration, schema and allowed operation. Keep content and raw error details out of diagnostic events.

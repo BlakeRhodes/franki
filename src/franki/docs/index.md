@@ -8,7 +8,7 @@
 
 [Choose a model](providers.md), then open **Chat**. Type “What is two plus two?” and press **Enter** or **Send**. Use **Shift+Enter** for a new line. Try “And double that?” for a follow-up. Written replies appear in this tab. Chat needs no microphone and plays no audio.
 
-You can ask directly without naming a topic. Franki can [select a saved conversation](memory.md) even when you see an empty Chat view.
+Each tab starts with an empty Chat. With [memory sharing](providers.md) on, messages stay in the same conversation even when you change subjects. To return to earlier work, choose **Saved chats**, select a conversation and type your follow-up.
 
 **New chat** clears the visible messages and starts a fresh conversation on your next send. [Memory](memory.md) can still supply relevant knowledge and archive excerpts. Reloading or signing out clears the view. Find saved exchanges under **Memory → Conversations**.
 

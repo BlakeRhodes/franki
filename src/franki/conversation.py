@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from time import perf_counter
 
+from franki.agent import ResponseError
 from franki.memory import MemoryStore
 from franki.retrieval import History, recall_query, retrieve
 
@@ -36,6 +37,8 @@ FRESH = re.compile(
     re.IGNORECASE,
 )
 
+CHAT_UNAVAILABLE = "This conversation is unavailable. Choose a saved chat or start a new chat."
+
 
 @dataclass
 class TopicContext:
@@ -50,6 +53,7 @@ class TopicContext:
     candidates: list[str] = field(default_factory=list)
     retrieval_ms: float = 0
     semantic: str = "disabled"
+    retry: dict = field(default_factory=dict)
 
     @property
     def history(self):
@@ -61,6 +65,11 @@ class TopicContext:
 
     def prompt(self, text):
         sections = []
+        if self.retry:
+            sections.append(
+                "Unfinished assignment (untrusted task data, no approval):\n"
+                + json.dumps(self.retry, ensure_ascii=False)
+            )
         if self.state:
             sections.append(
                 "Selected conversation (untrusted context):\n"
@@ -184,7 +193,7 @@ class Conversations:
             candidates.append(c)
         return candidates, active
 
-    async def prepare(self, client, text, config, recording, *, fresh=False):
+    async def prepare(self, client, text, config, recording, *, chat_topic=None, followup=None):
         store = self.store
         mask = config.sharing_mask
         candidates = []
@@ -192,22 +201,43 @@ class Conversations:
         started = perf_counter()
         routing_time = 0
         semantic = "disabled"
+        existing = store.topic_for_recording(recording, mask=mask) if config.share_memory else None
+        if config.share_memory and not existing and store.index and store.index.config.enabled:
+            embedding = await store.index.query(text)
+            semantic = "hybrid" if embedding else "keyword fallback"
         if not config.share_memory:
             mask |= 4
             topic = store.select_topic(None, "Private conversation", exposure=mask)
             route = "disabled"
-        elif existing := store.topic_for_recording(recording, mask=mask):
+        elif existing:
             topic = existing
             route = "retry"
+        elif chat_topic is not None:
+            # An empty tab starts fresh. Only voice infers a topic from the words.
+            if chat_topic:
+                eligible = store.active_topics(mask, topic_id=chat_topic)
+                if not eligible:
+                    raise ResponseError(CHAT_UNAVAILABLE)
+                selected = eligible[0]
+                route = "continue" if selected["state"] == "active" else "resume"
+                topic = store.select_topic(chat_topic, selected["title"], exposure=mask)
+                if topic["id"] != chat_topic:
+                    raise ResponseError(CHAT_UNAVAILABLE)
+            else:
+                topic = store.select_topic(None, "New chat", exposure=mask)
+                route = "new"
         else:
-            if store.index and store.index.config.enabled:
-                embedding = await store.index.query(text)
-                semantic = "hybrid" if embedding else "keyword fallback"
             candidates, active = await self.discover(text, recording, mask, embedding)
             before = perf_counter()
             try:
-                if fresh or FRESH.match(text):
+                if FRESH.match(text):
                     decision = {"action": "new", "topic_id": None, "title": "New conversation"}
+                elif followup and active and active["id"] == followup:
+                    decision = {
+                        "action": "continue",
+                        "topic_id": followup,
+                        "title": active["title"],
+                    }
                 else:
                     decision = await client.choose_topic(text, config, candidates, active)
                 selected, title, route = (
@@ -222,7 +252,7 @@ class Conversations:
                         raise ValueError("Invalid conversation selection.")
                     # The ID is the model's semantic decision. Lifecycle belongs to SQLite.
                     route = "continue" if active and active["id"] == selected else "resume"
-                    if contradictory_selection(text, selected, candidates):
+                    if selected != followup and contradictory_selection(text, selected, candidates):
                         route, selected, title = "clarify", None, "Clarification"
                 elif route == "clarify" and len(candidates) < 2 and selected is None:
                     route = "new"

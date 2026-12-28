@@ -22,8 +22,9 @@ from franki.computer_mcp import create_server as create_computer_server
 from franki.confirmation import CannotConfirm, PromptRequired
 from franki.destinations import mcp_client, mcp_headers, validate_url
 from franki.docs_mcp import create_server as create_docs_server
-from franki.mcp_edits import diagnostic, failure, reader
+from franki.mcp_edits import EDIT, MUTATION, failure, reader, words
 from franki.memory_mcp import create_server
+from franki.orchestration import TaskState
 from franki.policy import BUILTIN_SERVERS, Decision, ToolPolicy
 from franki.resources import Usage
 from franki.shell import MAX_TIMEOUT
@@ -118,6 +119,8 @@ class Toolbox:
         timing = current.get()
         self.usage = timing.usage if timing else Usage()
         self.domain = None
+        self.assignment = None
+        self.halt = ""
         self.capabilities = None
         self.selection = None
         self._visible = None
@@ -126,7 +129,9 @@ class Toolbox:
         self.is_current = is_current
         self.schemas = {}
         self.readers = set()
-        self.edits = getattr(getattr(timing, "turn", None), "edits", None)
+        turn = getattr(timing, "turn", None)
+        self.edits = getattr(turn, "edits", None)
+        self.task = getattr(turn, "task", None) or TaskState("")
         self.policy = policy
         self._tools: dict[str, MCPTool] = {}
         self.routes: dict = {}
@@ -174,6 +179,28 @@ class Toolbox:
         for name, tool in self._tools.items():
             server, original, _ = self.routes[name]
             decision = self.policy.classify(server, original)
+            if self.assignment and self.assignment.operation != "command":
+                operation = words(original)
+                if self.assignment.operation == "lookup" and (
+                    decision != Decision.ALLOW
+                    or EDIT.match(operation)
+                    or MUTATION.search(operation)
+                ):
+                    continue
+                # A combined read/create call can modify a different resource
+                # before the requested edit has even been identified.
+                if self.assignment.operation == "edit" and operation.startswith("get or create "):
+                    continue
+            if (
+                self.edits
+                and self.edits.inspect_only
+                and (
+                    server != self.edits.task.server
+                    or name not in self.readers
+                    or decision != Decision.ALLOW
+                )
+            ):
+                continue
             if decision == Decision.ALLOW or (decision == Decision.CONFIRM and self.propose):
                 allowed[name] = tool
         if self.capabilities:
@@ -184,13 +211,18 @@ class Toolbox:
         eligible = self._eligible()
         self.selection = ToolSelection(eligible, query)
         if self.edits and (server := self.edits.task.server):
+            edit_tools = []
             for alias in eligible:
                 if alias == tool_alias(server, "delegate"):
-                    self.selection.loaded.add(alias)
+                    edit_tools.append(alias)
                 elif alias in self.routes and self.routes[alias][0] == server:
                     props = json.loads(self.schemas[alias])[1].get("properties", {})
-                    if "target" in props and ("mode" in props or "expectedContent" in props):
-                        self.selection.loaded.add(alias)
+                    if ("target" in props and ("mode" in props or "expectedContent" in props)) or (
+                        alias in self.readers
+                        and ("outline" in alias or "search" in alias and "name" in alias)
+                    ):
+                        edit_tools.append(alias)
+            self.selection.load(edit_tools)
         if self.capabilities:
             self.selection.loaded.update(self.capabilities.core)
         elif self.domain:
@@ -200,12 +232,35 @@ class Toolbox:
                 self.selection.search(eligible, query)
         self.refresh_tools()
 
+    def awaiting_retry_read(self):
+        if not (
+            self.assignment
+            and self.assignment.operation == "edit"
+            and self.task.retry
+            and self.edits
+        ):
+            return False
+        target = self.edits.task
+        return not any(
+            server == target.server
+            and self.edits.resolved(server, path)
+            and (not target.section or target.section == section)
+            for server, path, section in self.edits.reads
+        )
+
+    def _step_tools(self):
+        eligible = self._eligible()
+        if self.awaiting_retry_read():
+            return {name: tool for name, tool in eligible.items() if name in self.readers}
+        return eligible
+
     def refresh_tools(self):
         loaded = self.selection.loaded
         if self.capabilities and self.capabilities.flags.supervisor_tool_selection:
             self._visible = set(self._eligible())
             return
-        allowed = self._eligible()
+        # Retain the ranked writers for the step after a fresh target read.
+        allowed = self._step_tools()
         self._visible = loaded.intersection(allowed)
         if allowed.keys() - self._visible:
             self._visible.add(SEARCH["name"])
@@ -222,7 +277,7 @@ class Toolbox:
         if self.is_current and not self.is_current():
             return {"ok": False, "error": "Request superseded."}
         query = arguments["query"].strip()
-        eligible = self._eligible()
+        eligible = self._step_tools()
         # A model can ask to discover an already-loaded capability by its domain.
         if self.capabilities:
             words = set(re.findall(r"[a-z0-9]+", query.lower()))
@@ -251,6 +306,23 @@ class Toolbox:
             ).values()
             if self._visible is None or tool.name in self._visible
         ]
+        if self.edits:
+            for item in tools:
+                # The host owns the precondition. Keep the original schema for validation and approval.
+                schema = item["parameters"]
+                props = schema.get("properties", {})
+                keys = {"expectedContent", "expected_content"} & props.keys()
+                if (
+                    keys
+                    and "content" in props
+                    and item["name"] in self.routes
+                    and self.routes[item["name"]][0] not in BUILTIN_SERVERS
+                ):
+                    item["parameters"] = {
+                        **schema,
+                        "properties": {k: v for k, v in props.items() if k not in keys},
+                        "required": [k for k in schema.get("required", []) if k not in keys],
+                    }
         if self._visible and SEARCH["name"] in self._visible:
             tools.append(SEARCH)
         return tools
@@ -314,6 +386,9 @@ class Toolbox:
                 arguments = None
         if self._visible and name == SEARCH["name"] and name in self._visible:
             result = self._search(arguments)
+            self.task.record(
+                "local", "tool_search", "discovery", "completed" if result["ok"] else "failed"
+            )
             return ToolMessage(
                 content=json.dumps(result),
                 name=name,
@@ -327,6 +402,16 @@ class Toolbox:
                 or not isinstance(arguments, dict)
                 or (self._visible is not None and name not in self._visible)
             ):
+                if (
+                    name in self.routes
+                    and self.edits
+                    and self.routes[name][0] == self.edits.task.server
+                ):
+                    self.task.record(*self.routes[name][:2], "request", "blocked")
+                    self.edits.stop(
+                        "That operation is unavailable under the current tool selection or permissions.",
+                        "unavailable_operation",
+                    )
                 if name in self.routes and (timing := current.get()):
                     timing.event("tools", f"#{self.calls} {name} · unavailable", "WARN", call=True)
                 return ToolMessage(
@@ -377,6 +462,17 @@ class Toolbox:
         edits = self.edits if external else None
         reading = name in self.readers
         changing = edits is not None and not reading
+        inspection = self.edits and self.edits.inspect_only
+        if reading and edits and edits.task.pending:
+            operation = "verification"
+        elif server == "computer":
+            operation = "command"
+        elif server == "utilities":
+            operation = "calculation"
+        elif original in {"remember_memory", "forget_memory"} or changing:
+            operation = "change"
+        else:
+            operation = "read"
 
         started = None
         label = f"#{self.calls} {name.replace('__', '.', 1)}"
@@ -394,6 +490,12 @@ class Toolbox:
                 confirmation="approved" if action else None,
             )
 
+            self.task.record(
+                server,
+                original,
+                operation,
+                status if audited or status not in {"started", "pending"} else "blocked",
+            )
             if timing:
                 outcome, level = {
                     "started": ("approved · started" if action else "started", "INFO"),
@@ -429,6 +531,14 @@ class Toolbox:
                 if (self.is_current is not None and not self.is_current())
                 else self.policy.authorize(server, original, arguments)
             )
+            if inspection and not (reading and server == self.edits.task.server):
+                self.edits.stop(
+                    "Resuming a task requires a read-only check on the original integration.",
+                    "inspection_only",
+                )
+                log("deny", "blocked")
+                self.trace.append({**trace, "ok": False, "decision": "deny"})
+                return json.dumps({"ok": False, "error": self.edits.answer})
             turn = timing.turn if timing else None
             if (
                 turn
@@ -449,8 +559,7 @@ class Toolbox:
                     server, original, arguments, json.loads(self.schemas[name])[1]
                 )
                 if problem:
-                    edits.problem = problem
-                    diagnostic("target_not_verified")
+                    edits.stop(problem, edits.reason)
                     log("deny", "unverified")
                     self.trace.append({**trace, "ok": False, "decision": "deny"})
                     return json.dumps({"ok": False, "error": problem})
@@ -459,7 +568,10 @@ class Toolbox:
                     raise CannotConfirm
                 log("deny", "unverified")
                 self.trace.append({**trace, "ok": False, "decision": "deny"})
-                edits.problem = "A permitted read-only check is required before this edit."
+                edits.stop(
+                    "A permitted read-only check is required before this edit.",
+                    "verification_unavailable",
+                )
                 return json.dumps({"ok": False, "error": edits.problem})
             if action is not None:
                 if (
@@ -484,7 +596,9 @@ class Toolbox:
                 if confirm and self.propose:
                     await self.propose(self, name, arguments)
                 if changing:
-                    edits.problem = "I didn't make the change. The required permission or approval is unavailable."
+                    edits.stop(
+                        "The required permission or approval is unavailable.", "permission_denied"
+                    )
                 return json.dumps(
                     {
                         "ok": False,
@@ -571,6 +685,9 @@ class Toolbox:
                 output = failure(None, "timeout" if isinstance(error, TimeoutError) else "failed")
         if edits and not ok:
             edits.problem = output["error"]
+            edits.reason = output["reason"]
+            if edits.task.server == server and not edits.attempted and not edits.task.pending:
+                edits.stop(edits.problem, edits.reason)
         if changing and edits.attempted:
             if ok:
                 edits.check.acknowledged = True
@@ -600,7 +717,7 @@ class Toolbox:
                     "error": "Result exceeded 128 KiB. Do not repeat an action. Request a smaller range for reads.",
                 }
             )
-        if edits and reading and ok and not edits.attempted:
+        if edits and reading and ok and not edits.task.pending and not edits.attempted:
             edits.observe(server, name, arguments, payload, self.schemas[name])
         log(authorization, "completed" if ok else "failed")
         self.trace.append({**trace, "ok": ok})
@@ -610,7 +727,10 @@ class Toolbox:
             and (privacy is None or (privacy.share_memory and privacy.share_files))
             and not self.policy.local_only(server, original)
         ):
-            self.activity.append(completed_activity(server, original, payload))
+            entry = completed_activity(server, original, payload)
+            if external and edits and edits.attempted and not reading:
+                entry["verification"] = "verified" if edits.verified else "unverified"
+            self.activity.append(entry)
         return encoded
 
 

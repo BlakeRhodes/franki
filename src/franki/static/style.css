@@ -299,8 +299,17 @@ main:has(#console:not([hidden]) #panel-chat:not([hidden])) {
 #panel-chat button { margin: 0; padding: 8px 13px; font: 500 14px/20px system-ui,sans-serif }
 #panel-chat button:disabled { cursor: default }
 .chat-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #a2adb5; font-size: 13px }
-#chat-model { overflow-wrap: anywhere }
-#chat-new { flex: none; color: #abe5c7; background: transparent; border-color: #35444b }
+.chat-info { flex: 1; min-width: 0 }
+#chat-title, #chat-model { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#chat-title { color: #e7e9eb; font-size: 15px }
+#chat-new, #chat-saved, #chat-picker-close { flex: none; color: #abe5c7; background: transparent; border-color: #35444b }
+#chat-picker { width: min(460px, 80vw); max-height: 70dvh; color: inherit; background: #192127; border: 1px solid #475760; border-radius: 14px }
+#chat-picker::backdrop { background: #050809b0 }
+#chat-picker h2 { margin: 0; color: #e7e9eb; font-size: 19px }
+#chat-list { display: grid; gap: 6px }
+#chat-list button { text-align: left; background: #202931; color: #e7e9eb; border-color: #35444b; overflow-wrap: anywhere }
+#chat-list small { display: block; color: #a2adb5 }
+#chat-list button:hover, #chat-list button[aria-current] { border-color: #91dfb6; background: #223c33 }
 #chat-scroll { overflow: auto; overscroll-behavior: contain; flex: 1; min-height: 100px; scrollbar-color: #475760 transparent }
 #chat-intro:not([hidden]) { min-height: 100%; display: grid; justify-items: center; align-content: center; text-align: center }
 #chat-intro svg, .chat-reply strong { color: #91dfb6 }
@@ -326,6 +335,8 @@ main:has(#console:not([hidden]) #panel-chat:not([hidden])) {
 #chat-detail { max-height: 14dvh; overflow: auto; color: #ffdc90 }
 #chat-countdown { margin-left: 10px; color: #ffdc90 }
 @media(max-width: 550px) {
+  #panel-chat > .chat-bar { flex-wrap: wrap; gap: 6px }
+  .chat-info { flex-basis: 100% }
   #chat-messages > div { max-width: 92% }
   #panel-chat { font-size: 16px }
   #chat-form { padding: 7px; gap: 4px }

@@ -27,7 +27,7 @@ For chat alone, you can skip the `franki.assets` command. It downloads and verif
 
 1. In another private terminal in the same directory, run `cat .local/admin.key`. Sign in at [Franki](http://127.0.0.1:8766/) with that key. Keep the key and the entire `.local/` directory private.
 2. Review the permissions above. Under **Model & character**, configure [OpenAI or Ollama](src/franki/docs/providers.md) and choose **Save settings**. OpenAI API usage can incur charges. For local inference, use an installed, tool-capable model on a local Ollama server.
-3. In **Chat**, type “What is two plus two?” and press **Enter** or **Send**. Try “And double that?” for a follow-up. **Shift+Enter** adds a line. **New chat** starts a [fresh conversation](src/franki/docs/memory.md) on your next message. For actions that need confirmation, review the details in Chat and choose **Approve** or **Cancel** within 60 seconds.
+3. In **Chat**, type “What is two plus two?” and press **Enter** or **Send**. Try “And double that?” for a follow-up. **Shift+Enter** adds a line. Chat stays in the same conversation until you choose **New chat** or open a conversation from **[Saved chats](src/franki/docs/memory.md)**. For actions that need confirmation, review the details in Chat and choose **Approve** or **Cancel** within 60 seconds.
 4. To try voice, tap **Talk** in the header, allow microphone access and wait for **Listening…**. Ask “What is two plus two?” Pause for about 2½ seconds or tap **Send**. Hold and release for longer pauses.
 5. For voice diagnostics, open **Debug log → Latest request**. Look for the transcript, reply and playback in order. Without a configured model, you can still test transcription. Expect `not_configured` and no spoken answer.
 

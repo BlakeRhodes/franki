@@ -73,12 +73,15 @@ class MemoryStore:
         self.timeout = seconds
         self.expire()
 
-    def active_topics(self, mask=3):
+    def active_topics(self, mask=3, *, topic_id=None):
         self.expire()
         return self.rows(
             """SELECT id,title,last_active,state FROM conversations c WHERE state!='archived'
-            AND (exposure & ~?)=0 AND EXISTS(SELECT 1 FROM exchanges WHERE conversation_id=c.id AND (exposure & ~?)=0)
+            AND (? IS NULL OR c.id=?) AND (exposure & ~?)=0
+            AND EXISTS(SELECT 1 FROM exchanges WHERE conversation_id=c.id AND (exposure & ~?)=0)
             ORDER BY last_active DESC,rowid DESC""",
+            topic_id,
+            topic_id,
             mask,
             mask,
         )

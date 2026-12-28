@@ -146,6 +146,88 @@ async def test_obsidian_isolated_lookup_and_revocation(tmp_path, provider):
         assert "obsidian__delegate" not in names(box)
 
 
+@pytest.mark.parametrize("provider", ["openai", "ollama"])
+async def test_specialist_fits_two_searches_and_can_reload_an_evicted_tool(tmp_path, provider):
+    from franki.responses import tool_overhead
+
+    settings = Settings(tmp_path)
+    settings.data["response"] = {"provider": provider, "model": "test"}
+    tools = [
+        Tool(
+            name=f"{group}_{i}",
+            description=f"{group} lookup",
+            inputSchema={"type": "object", "description": "x" * 960},
+        )
+        for group, count in (("workspace", 10), ("outline", 5), ("section", 5), ("other", 1))
+        for i in range(count)
+    ]
+    spec = {
+        "name": "obsidian",
+        "url": "http://localhost",
+        "permissions": {t.name: "allow" for t in tools},
+    }
+    settings.data["mcp_servers"] = [spec]
+    session = AsyncMock()
+    session.list_tools.return_value = ListToolsResult(tools=tools)
+    session.call_tool.side_effect = [
+        CallToolResult(content=[TextContent(type="text", text="workspace evidence")]),
+        CallToolResult(content=[TextContent(type="text", text="large result " * 3000)]),
+    ]
+    registry = MCPRegistry(tmp_path / "memory.sqlite3", settings=settings)
+    registry.policy.servers["obsidian"] = spec
+    async with registry.open() as box:
+        await box.add("obsidian", session)
+        client = ResponseClient()
+        box.input_budget = 6144
+        box.context_capacity = 5400
+        calls = 0
+        initial = set()
+        missing = ""
+
+        async def request(messages, config, scope, extra):
+            nonlocal calls, initial, missing
+            if not scope.domain:
+                if calls:
+                    return reply("Done")
+                return tool("obsidian__delegate", {"request": "workspace"})
+            calls += 1
+            visible = names(scope)
+            assert "tool_search" in visible
+            assert tool_overhead(config, scope) < box.input_budget
+            assert "obsidian__other_0" not in visible
+            if calls == 1:
+                initial = visible - {"tool_search"}
+                assert len(initial) == 10
+                return tool(min(initial), {})
+            if calls == 5:
+                assert "earlier_rounds" in messages[0]["content"]
+                assert missing in messages[0]["content"]
+                assert "large result" not in str(messages)
+                return reply("Read complete")
+            assert "workspace evidence" in str(messages)
+            if calls == 2:
+                first = tool("tool_search", {"query": "outline"})
+                second = tool("tool_search", {"query": "section"})
+                first.calls.extend(second.calls)
+                first.continuation.extend(second.continuation)
+                return first
+            if calls == 3:
+                assert len(visible) < 21
+                for item in messages[-2:]:
+                    hits = json.loads(item.get("output") or item["content"])["result"]["matches"]
+                    assert len(hits) == 5 and hits[0] in visible
+                missing = min(initial - visible)
+                return tool("tool_search", {"query": missing})
+            assert calls == 4 and missing in visible
+            return tool(missing, {})
+
+        client.openai = client.ollama = request
+        Capabilities(box, FeatureFlags(mcp_subagents=True), client, settings.response, "workspace")
+        assert await client.generate("workspace", settings.response, toolbox=box) == "Done"
+        assert calls == 5
+        assert session.call_tool.await_count == 2
+
+
 async def test_nested_approvals_survive_flag_change(tmp_path, monkeypatch):
     (tmp_path / "a").write_text("old")
     (tmp_path / "b").write_text("old")
@@ -249,6 +331,10 @@ async def test_internal_narration_repaired_without_repeating_operation(tmp_path,
         h.settings.save_feature_flags(ALL)
         t = await h.say("Get the time.")
         assert h.result(t)["text"] == "123"
+        brief = json.loads(h.provider.await_args_list[1].args[0][0]["content"])["assignment"]
+        assert brief["operation"] == "command"
+        assert brief["objective"] == "Get the time." and brief["request"] == "Show time"
+        assert brief["constraints"] and brief["success_criteria"] and brief["verification"]
         assert [r["tool"] for r in h.result(t)["tools_used"]] == ["run_command"]
         assert h.provider.await_args.args[2] is None
         events = [e["message"] for e in t.data["events"] if e.get("call")]

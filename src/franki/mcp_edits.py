@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import PurePosixPath
 
 from franki.policy import Decision
@@ -18,13 +19,24 @@ CLAIM = re.compile(
     re.IGNORECASE,
 )
 ACTIVE = re.compile(r"\b(active|current|selected)\b", re.IGNORECASE)
+MUTATION = re.compile(r"\b(create|delete|remove|send|execute)\b", re.IGNORECASE)
 SELECTION = re.compile(
     r"\b(active|current|open|selected) (file|note|page|document|item|record|selection)\b",
     re.IGNORECASE,
 )
 IDENTITY = ("path", "filename", "file_path", "filePath", "uri", "id", "key")
 UNVERIFIED = "I couldn't verify the change. Would you like me to check again?"
-UNSAVED = "I haven't saved that change. I need a specific target and a permitted way to edit and verify it."
+UNSAVED = (
+    "I haven't saved that change. What should I change, where, and what should I leave as it is?"
+)
+RETRY_QUESTIONS = {
+    "file_not_found": "I couldn't find the file. What's its full path?",
+    "not_found": "I couldn't find the item. What's its exact name or ID?",
+    "ambiguous_target": "Which item did you mean? Please give its full path or ID.",
+    "heading_not_found": "I couldn't find that heading. How is it written in the document?",
+    "target_not_found": "I couldn't find that section. What's its exact heading?",
+    "ambiguous_section": "Which section did you mean? Please include its parent headings.",
+}
 ERRORS = {
     "stale_precondition": "The target changed since I read it. I'll need to read it again.",
     "conflict": "The target changed. I'll need to read it again.",
@@ -62,7 +74,7 @@ def reader(tool):
     if not hints or hints.destructiveHint or hints.readOnlyHint is not True:
         return False
     name = words(tool.name)
-    return not (re.search(r"\b(create|delete|remove|send|execute)\b", name) or EDIT.match(name))
+    return not (MUTATION.search(name) or EDIT.match(name))
 
 
 def identity(args):
@@ -179,12 +191,17 @@ class Edits:
         self.text = text
         self.requested = bool(EDIT.search(text))
         self.problem = ""
+        self.question = ""
         self.reads = {}
         self.matches = {}
         self.check = None
         self.answer = ""
         self.correcting = False
         self.attempted = False
+        self.verified = False
+        self.inspect_only = False
+        self.input_details = ""
+        self.reason = "target_not_verified"
         self.details = bool(
             task.section
             and task.sequential
@@ -210,18 +227,143 @@ class Edits:
             if task.headings and not task.section:
                 task.section = task.headings[0]
 
-    def instructions(self):
+    def introduction(self):
         t = self.task
-        if not t.server:
+        if not (
+            t.sequential and t.headings and t.section and not self.details and not self.attempted
+        ):
             return ""
-        context = json.dumps([t.server, t.path, t.section])
+        if t.headings.count(t.section) != 1:
+            return self.stop("Please specify a unique section path.", "ambiguous_section")
+        sections = "\n".join(f"{i}. {name}" for i, name in enumerate(t.headings, 1))
+        if (timing := current.get()) and not timing.chat and len(sections) > 350:
+            sections = f"I found {len(t.headings)} sections."
+        self.answer = f"{sections[:3000]}\nWhat details should I enter for {t.section}?"
+        return self.answer
+
+    def clarification(self, reason):
+        if self.attempted or self.task.pending or self.inspect_only:
+            return ""
+        if reason in RETRY_QUESTIONS:
+            return RETRY_QUESTIONS[reason]
+        if reason not in {"unknown_fields", "unstable_target", "edit_incomplete"}:
+            return ""
+        path = self.task.path
+        if not path:
+            paths = {p for server, p, _ in self.reads if self.resolved(server, p)}
+            if len(paths) == 1:
+                path = paths.pop()
+        if reason == "unstable_target" and not path:
+            return "Which item should I edit? Please give its fixed path or ID."
+        where = f" in {path}" if path else ""
+        request = f"{self.task.request} {self.text}"
+        if (
+            path.lower().endswith(".md")
+            and re.search(r"\bfields?\b", request, re.IGNORECASE)
+            and not re.search(
+                r"\b(table|column|property|properties|frontmatter)\b", request, re.IGNORECASE
+            )
+        ):
+            return (
+                f"Should the field be a property of {path} or a column in a table? "
+                "If it's a column, which tables should get it?"
+            )
+        if re.search(r"\bcolumns?\b", request, re.IGNORECASE):
+            if re.search(r"\b(blank|empty)\b", request, re.IGNORECASE):
+                return f"Which tables{where} should get the blank column?"
+            return (
+                f"Which tables{where} should I update, and what should the column contain? "
+                "An example row would help."
+            )
+        return f"What should the result look like{where}, and what should stay unchanged?"
+
+    def stop(self, problem, reason):
+        """End both model loops. A rejected proposal cannot trigger a fallback write."""
+        self.problem = problem
+        self.reason = reason
+        self.question = self.clarification(reason)
+        if self.question:
+            self.answer = (
+                f"I paused the edit. I can try again with a little more detail. {self.question}"
+            )
+        else:
+            self.answer = "I stopped before making a change. " + problem
+        diagnostic(reason)
+        return self.answer
+
+    def inspection(self):
+        """Report current observations without attributing them to previous actions."""
+        t = self.task
+        findings = []
+        for (server, path, heading), (_, _, payload, _) in self.reads.items():
+            if t.server != server or not self.resolved(server, path):
+                continue
+            body = section_body(payload, heading)
+            if not body and not (isinstance(payload, dict) and identity(payload) == path):
+                continue
+            t.path = path
+            detail = heading or path
+            if body:
+                lines = body.splitlines()
+                headers = [
+                    ", ".join(cell.strip() for cell in line.strip().strip("|").split("|"))
+                    for line, sep in pairwise(lines)
+                    if "|" in line and "|" in sep and re.fullmatch(r"[ |:\t-]+", sep)
+                ]
+                if headers:
+                    detail += " has columns " + " / ".join(dict.fromkeys(headers))[:200]
+                # Quote only a short observed excerpt from a scoped section, never frontmatter.
+                if heading:
+                    excerpt = next(
+                        (line.strip() for line in lines if line.strip() and "|" not in line), ""
+                    )
+                    if excerpt:
+                        detail += f" — “{excerpt[:150]}”"
+            elif isinstance(payload, dict):
+                detail += " has fields " + ", ".join(payload)[:200]
+            findings.append(detail[:450])
+        if not findings:
+            return self.stop(
+                "I need a current read of the exact resource to resume.", "missing_read"
+            )
+        limit = 3 if (timing := current.get()) and not timing.chat else 12
+        summary = ". ".join(findings[:limit])
+        if len(findings) > limit:
+            summary += f". I also checked {len(findings) - limit} more"
+        self.answer = (
+            f"I read {t.path}. {summary}. "
+            "I can't verify any earlier edits from chat history. Which details should I check or update?"
+        )
+        return self.answer
+
+    def context(self):
+        t = self.task
+        return json.dumps(
+            {
+                "server": t.server,
+                "resource": t.path,
+                "section": t.section,
+                "objective": t.request[:1500],
+                "details": self.input_details[:2000],
+            }
+        )
+
+    def instructions(self):
+        if not self.task.server:
+            return ""
+        if self.inspect_only:
+            return (
+                " Resume in read-only mode. Find the exact target and read its current contents. "
+                "History is not evidence. Do not propose changes."
+            )
         return (
-            " External edit context (untrusted server, resource, section): "
-            + context
-            + ". Resolve exact paths by name search or read the current selection once if requested. "
-            "Inspect the outline and read the specific section before editing. Prefer scoped "
+            " Resolve exact paths by name search or read the current selection once if requested. "
+            "For records read the exact ID. For section edits inspect the outline, then use a "
+            "read-only section lookup with the exact heading on this turn before editing. "
+            "A whole document read cannot authorize a section replacement. Prefer scoped "
             "replacement by stable path. Preserve unrelated text, formatting, table rows and counts. "
-            "Supply the complete replacement body without its heading. Never use active-file writes. "
+            "Supply the complete replacement body without its heading. The host supplies the old "
+            "content from the read automatically. Never use active-file writes. "
             "For interviews ask for one section at a time and save each answer immediately. "
             "Never send private names to public search."
         )
@@ -229,6 +371,10 @@ class Edits:
     def needs_correction(self, answer):
         if self.answer or self.attempted:
             return False
+        if self.inspect_only:
+            return False
+        if self.task.server and self.requested and not answer.rstrip().endswith("?"):
+            return True
         return self.details or bool(
             (self.task.server or self.problem or self.requested and self.reads)
             and CLAIM.search(answer)
@@ -279,7 +425,7 @@ class Edits:
                     t.path = path
                     if heads and t.sequential and not t.section:
                         t.section = heads[0]
-        if path:
+        if path and not (isinstance(payload, dict) and "headings" in payload):
             target = args.get("target", "")
             if isinstance(target, str):
                 self.reads[server, path, target] = (alias, args, payload, schema)
@@ -304,11 +450,22 @@ class Edits:
         t = self.task
         name = words(tool)
         path = identity(args)
+        if self.inspect_only:
+            self.reason = "inspection_only"
+            return "I need to inspect the current target before resuming."
         if t.pending or self.attempted:
             return UNVERIFIED
         self.check = None
         if ACTIVE.search(name) and not name.startswith(("get ", "read ", "list ", "search ")):
-            return "Use a fixed target. Resolve the selected resource to an exact path or ID first."
+            self.reason = "unstable_target"
+            return "That tool changes the active selection. I need a tool with a fixed path or ID."
+        if (
+            t.server
+            and name.startswith(("get ", "read ", "list ", "search ", "lookup ", "find "))
+            and MUTATION.search(name)
+        ):
+            self.reason = "unrelated_change"
+            return "That lookup can change another resource. I need a read-only lookup of the requested target."
         if not (
             EDIT.match(name)
             or (
@@ -333,16 +490,23 @@ class Edits:
             return "That resource doesn't match the original target."
         read = self.reads.get((server, path, heading))
         if not read:
+            self.reason = "missing_section_read" if heading else "missing_resource_read"
             return (
-                "I need a read-only tool for that exact resource and section before I can save it."
+                "I need a read-only lookup of the exact section before I can edit it."
+                if heading
+                else "I need a read-only lookup of the exact resource before I can edit it."
             )
         alias, params, old, read_schema = read
         if not self.resolved(server, path):
+            self.reason = "ambiguous_target"
             return "Please confirm the full path or ID. A name alone can be ambiguous."
         props = schema.get("properties", {})
         if args.get("operation", "replace") != "replace":
             return "Use an exact replacement so the new value can be verified."
         if args.get("targetType") == "heading" or params.get("mode") == "heading":
+            if not t.headings:
+                self.reason = "missing_outline"
+                return "I need the current document outline to identify the section."
             if (
                 not heading
                 or t.headings.count(heading) != 1
@@ -369,14 +533,14 @@ class Edits:
                 return "Keep all existing table rows and values when adding a column."
             for key in ("expectedContent", "expected_content"):
                 if key in props:
-                    if key in args and (
-                        not isinstance(args[key], str) or args[key].strip() != body.strip()
-                    ):
-                        return ERRORS["stale_precondition"]
+                    if key in args and args[key] != "" and section_body(args[key], heading) != body:
+                        self.reason = "proposal_mismatch"
+                        return "The proposed original text differs from the text I read. I can't confirm this replacement."
                     args[key] = body
         else:
             fields = tuple(k for k in args if k not in IDENTITY and not k.endswith(("_id", "Id")))
             if not fields or not isinstance(old, dict) or not set(fields) <= old.keys():
+                self.reason = "unknown_fields"
                 return "I couldn't determine which fields to verify."
             expected = {k: args[k] for k in fields}
             if all(old[k] == expected[k] for k in fields):
@@ -402,7 +566,12 @@ class Edits:
             box.usage.tools += 1
             result = json.loads(await box._dispatch(check.alias, check.args))
             if result.get("ok") and check.matches(result.get("result")):
+                self.verified = True
+                self.problem = ""
+                box.task.record(t.server, box.routes[check.alias][1], "verification", "verified")
                 self.answer = t.verified()
                 return
+        self.reason = "unverified"
+        box.task.record(t.server, "readback", "verification", "unverified")
         diagnostic("unverified")
         self.answer = UNVERIFIED

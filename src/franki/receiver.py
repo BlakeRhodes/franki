@@ -23,7 +23,7 @@ from franki import browser_voice, documentation, echo_tls, retention, working
 from franki.admin import BROWSER_SESSION, Administration
 from franki.browser_chat import BrowserChat
 from franki.confirmation import VoiceConfirmations
-from franki.conversation import Conversations
+from franki.conversation import CHAT_UNAVAILABLE, Conversations
 from franki.embeddings import PROVIDER_ERRORS, VectorIndex
 from franki.formation import Maintenance
 from franki.listening import RATE, TapEndpoint
@@ -856,6 +856,25 @@ class Receiver:
                 body = await request.json()
                 if not isinstance(body, dict):
                     raise TypeError
+                if request.path == "/memory/chat":
+                    config = self.settings.response
+                    if not config.share_memory:
+                        return web.json_response({"error": "Memory sharing is off."}, status=403)
+                    mask = config.sharing_mask
+                    if not body:
+                        return web.json_response({"chats": store.active_topics(mask)})
+                    if set(body) != {"id"} or not isinstance(body["id"], str):
+                        raise ValueError
+                    topics = store.active_topics(mask, topic_id=body["id"])
+                    if not topics:
+                        return web.json_response({"error": CHAT_UNAVAILABLE}, status=404)
+                    turns = store.rows(
+                        """SELECT user_text,assistant_text FROM exchanges
+                        WHERE conversation_id=? AND (exposure & ~?)=0 ORDER BY seq""",
+                        body["id"],
+                        mask,
+                    )
+                    return web.json_response({"topic": topics[0], "turns": turns})
                 if request.path == "/memory/conversations":
                     offset = body.get("offset", 0)
                     if type(offset) is not int or not 0 <= offset < 2**63:
@@ -981,6 +1000,7 @@ class Receiver:
         app.router.add_get("/memory/settings", memory_settings)
         app.router.add_post("/memory/settings/{action}", memory_settings)
         app.router.add_post("/memory/conversations", memory)
+        app.router.add_post("/memory/chat", memory)
         app.router.add_post("/memory/thread", memory)
         app.router.add_post("/memory/search", memory)
         app.router.add_post("/memory/read", memory)

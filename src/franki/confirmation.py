@@ -11,6 +11,7 @@ from pathlib import Path
 from time import monotonic
 
 from franki.memory import MemoryStore
+from franki.orchestration import Phase
 from franki.policy import Decision
 from franki.shell import plan_command
 
@@ -231,6 +232,8 @@ class VoiceConfirmations:
             if self.deadline is not None and self.clock() >= self.deadline:
                 reason = "expired"
             self.audit(self.action, reason, "blocked")
+            if task := getattr(getattr(self.original, "turn", None), "task", None):
+                task.transition(Phase.CANCELLED, blocker="approval cancelled")
         if self.timer:
             self.timer.cancel()
         self.timer = None
@@ -452,6 +455,8 @@ class VoiceConfirmations:
         finally:
             if not dispatched:
                 self.audit(action, "changed", "blocked")
+                if task := getattr(getattr(timing, "turn", None), "task", None):
+                    task.transition(Phase.BLOCKED, blocker="approval invalidated")
             if self.live is timing:
                 session = self.session
                 self.reset()

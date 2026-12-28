@@ -65,6 +65,8 @@ If you are away from the host and the spoken preview is incomplete, cancel. Avoi
 
 Franki keeps one proposal in memory and uses it only once. Before running the action, Franki checks the session, permissions and tool definition and uses the stored arguments. Franki rechecks the working directory, identified file targets and memory entries for changes. She cannot check every file a script might use. For [supported external edits](tools.md), Franki binds the proposed edit to a fixed target and checks that the verification tool is still available. A server that supports an expected-content condition can reject a stale replacement. Other operations can still overwrite concurrent changes. Only grant **Allow** to read tools you trust, since Franki may repeat a tool marked read-only to verify a change.
 
+Only task progress can move between connections. Franki requires fresh target evidence on the new connection. A restart cannot restore an approval or replay a pending write.
+
 Approval applies to one action. With result sharing enabled, Franki returns the successful tool result to the original conversation so she can finish the request, check the result and report what happened. For a verified external edit, Franki reports the readback result locally and ends that turn. A later destructive action needs a new decision. If command results must stay local, the request ends with a local response.
 
 Franki interprets your decision locally. Franki can save chat decisions, recordings, transcripts and replies. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
