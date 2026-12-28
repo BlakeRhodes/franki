@@ -104,7 +104,7 @@ function setupTalk(field, policyRequest) {
   }
 
   function render() {
-    const listening = capture?.ready;
+    const listening = capture?.samples > 0;
     button.disabled = !!playback && !playback.working;
     button.setAttribute('aria-pressed', String(!!listening));
     field('talk-label').textContent = listening ? 'Send' : capture ? 'Starting…' : 'Talk';
@@ -144,11 +144,18 @@ function setupTalk(field, policyRequest) {
   }
 
   function frame(active, data) {
-    if (active !== capture || !active.ready || socket?.readyState !== WebSocket.OPEN) return;
+    if (active !== capture || !active.receiverReady || socket?.readyState !== WebSocket.OPEN) return;
     if (socket.bufferedAmount > 64000) return end(true, 'Audio connection stalled. Try again.');
+    if (!data.byteLength) return;
     socket.send(data);
     const samples = new Int16Array(data);
+    const firstFrame = active.samples === 0;
     active.samples += samples.length;
+    if (firstFrame) {
+      clearTimeout(active.timeout);
+      active.timeout = setTimeout(() => end(false), 29000);
+      render();
+    }
     let peak = 0;
     for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
     level.value = Math.min(1, peak / 10000);
@@ -186,10 +193,11 @@ function setupTalk(field, policyRequest) {
     if (event.type.startsWith('speaker_')) return speaker.receive(event);
     if (event.type === 'ready' && capture?.requested) {
       const active = capture;
-      if (active.ready) return;
+      if (active.receiverReady) return;
       clearTimeout(active.timeout);
-      active.ready = true;
-      active.timeout = setTimeout(() => end(false), 29000);
+      active.receiverReady = true;
+      // The receiver can be ready before the phone starts delivering audio.
+      active.timeout = setTimeout(() => end(true, 'Microphone did not start. Tap Talk to retry.'), 5000);
       active.source.connect(active.node).connect(context.destination);
       if (active.tap) send({type:'tap'});
     } else if (event.type === 'finish') end(false);
@@ -299,7 +307,7 @@ function setupTalk(field, policyRequest) {
     press = null;
     if (held) return end(false);
     capture.tap = true;
-    if (capture.ready) send({type:'tap'});
+    if (capture.receiverReady) send({type:'tap'});
   }
   button.onpointerdown = event => {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -323,7 +331,7 @@ function setupTalk(field, policyRequest) {
   cancel.onclick = () => end(true);
   document.addEventListener('keydown', event => { if (event.key === 'Escape') end(true); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) end(true); });
-  window.addEventListener('blur', () => { if (press && capture?.ready) end(true); });
+  window.addEventListener('blur', () => { if (press && capture?.receiverReady) end(true); });
   function close() {
     stopPreview();
     end(true);

@@ -411,6 +411,60 @@ test('browser voice controls live in the header and are independent of the selec
   assert.doesNotMatch(source, /tab-talk|panel-talk|talk\.cancel\(/);
 });
 
+test('a quick Talk tap waits for microphone frames and recovers from a stalled start', async () => {
+  const script = readFileSync(new URL('../src/franki/static/talk.js', import.meta.url), 'utf8');
+  const fields = {};
+  const field = id => fields[id] ??= {setAttribute(){}, setPointerCapture(){}};
+  const sent = [];
+  let socket, port, timeout;
+  class AudioWorkletNode {
+    constructor() { this.port = port = {postMessage(){}, close(){}}; }
+    connect() {}
+    disconnect() {}
+  }
+  const page = vm.createContext({
+    window:{AudioWorkletNode, addEventListener(){}}, document:{addEventListener(){}},
+    location:{protocol:'https:', host:'10.77.42.1:8766'}, performance:{now:() => 0},
+    setTimeout(fn) { timeout = fn; }, clearTimeout() { timeout = null; },
+    navigator:{mediaDevices:{getUserMedia:async () => ({getAudioTracks:() => [{}], getTracks:() => []})}},
+    AudioWorkletNode, AudioContext:class {
+      audioWorklet = {addModule(){}};
+      resume() {}
+      createMediaStreamSource() { return {connect:node => node, disconnect(){}}; }
+    },
+    WebSocket:class {
+      static OPEN = 1;
+      readyState = 1;
+      constructor() { socket = this; queueMicrotask(() => this.onopen()); }
+      send(data) { sent.push(typeof data === 'string' ? JSON.parse(data).type : 'audio'); }
+    }
+  });
+  vm.runInContext(script, page);
+  page.setupTalk(field, async () => ({ticket:'test'}));
+  async function tap() {
+    const event = {pointerId:1, button:0, isPrimary:true};
+    field('talk-button').onpointerdown(event);
+    field('talk-button').onpointerup(event);
+    await new Promise(resolve => setImmediate(resolve));
+    socket.onmessage({data:'{"type":"ready"}'});
+    assert.equal(field('talk-status').textContent, 'Starting microphone…');
+    assert.equal(field('talk-level').hidden, true);
+  }
+  await tap();
+  timeout();
+  assert.deepEqual(sent, ['hello','start','tap','cancel']);
+  assert.match(field('talk-status').textContent, /Microphone did not start/);
+  await tap();
+  const data = new Int16Array(320).fill(5000).buffer;
+  for (let i = 0; i < 50; i++) port.onmessage({data});
+  assert.equal(field('talk-status').textContent, 'Listening…');
+  assert.equal(field('talk-level').hidden, false);
+  assert.equal(field('talk-level').value, 0.5);
+  assert.equal(field('talk-timer').textContent, '0:01');
+  field('talk-cancel').onclick();
+  assert.equal(sent.at(-1), 'cancel');
+});
+
 test('browser acknowledges only finished playback and drops cancelled audio', () => {
   const script = readFileSync(new URL('../src/franki/static/talk.js', import.meta.url), 'utf8');
   const page = vm.createContext({setTimeout,clearTimeout});

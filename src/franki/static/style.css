@@ -105,7 +105,8 @@ main:has(#console:not([hidden]) #panel-debug:not([hidden])){
 @media(max-width:850px){
   .host-header{grid-template-columns:auto minmax(0,1fr);column-gap:12px}
   .host-status{grid-column:1/-1;justify-content:space-between;flex-wrap:wrap}
-  .talk-controls{justify-content:flex-end}
+  /* Keep Talk at the right edge so a touch release can't click the newly shown Cancel. */
+  .talk-controls{flex-direction:row-reverse}
   #talk-button,#talk-cancel{min-height:44px}
 }
 @media(max-width:430px){
