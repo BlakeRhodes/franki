@@ -11,7 +11,8 @@ Franki stores private state in `.local/` under its working directory by default.
 | `settings.json` | Pairing and service credentials, model, prompt, permissions, working sounds and retention |
 | `network.json` | Optional reserved address pair for LAN audio |
 | `recordings/` | Browser (`browser-*.wav`) and Echo (`atom-*.wav`) recordings, transcript text and JSON, response text and JSON, speech status and timings |
-| `recordings/*.events.jsonl` | Timestamped events for voice requests. These follow response retention and count toward recording storage. |
+| `recordings/chat-*` | Typed messages (transcript retention), replies and timings (response retention). Chat creates no audio files. |
+| `recordings/*.events.jsonl` | Timestamped events for chat and voice requests. These follow response retention and count toward recording storage. |
 | `speech/` | Synthesized reply WAVs |
 | `memory.sqlite3` | Conversations, exchanges, summaries, knowledge with supporting sources, maintenance jobs, local indexes and forgotten-recording markers |
 | `security.sqlite3` | Security events |
@@ -22,11 +23,11 @@ For a custom directory, pass `--data-dir` with the same private path on every st
 
 ## Set retention before accumulating recordings
 
-Go to **Franki configuration → Storage and retention**. Choose separate lifetimes for audio, transcripts, replies and timings, and security events. Select **Save retention settings**.
+Go to **Franki configuration → Storage and retention**. Set how long to keep audio, **Transcripts and chat messages**, **Replies and timings**, and security events. Select **Save retention settings**.
 
 - **0 days** keeps a category indefinitely. This is the default.
 - **1–3650 days** permanently removes expired data, including existing files. Cleanup runs at startup and hourly when idle. File age follows modification time. A content-free status can remain beside a WAV to prevent automatic reprocessing.
-- **Recording storage limit** defaults to 2048 MiB across recordings and speech. It accepts 64–65536 MiB. Franki reserves room for pending work and checks for at least 128 MiB of additional free space. It can reject a recording or retry near the limit. Lowering the limit does not immediately free space.
+- **Recording storage limit** defaults to 2048 MiB across recordings and speech. It accepts 64–65536 MiB. Franki reserves room for pending work and checks for at least 128 MiB of additional free space. It can reject a message, recording or retry near the limit. Lowering the limit does not immediately free space.
 
 These settings leave [long-term memory](memory.md), backups and model caches alone. Stored replies can contain provider output and private tool results. Saving retention settings interrupts the active request and clears any pending confirmation.
 
@@ -59,7 +60,7 @@ uv run --no-sync python -m franki.assets
 uv run --no-sync franki
 ```
 
-If you run Franki as a service, replace the last command with a service restart. For custom paths, addresses or ports, include your original start options. Reopen the host page, sign in and [make a new recording](index.md) from each input you use. Firmware changes require a [separate USB upload](firmware.md).
+If you run Franki as a service, replace the last command with a service restart. For custom paths, addresses or ports, include your original start options. Reopen the host page, sign in and [send a message or make a recording](index.md) from each input you use. Firmware changes require a [separate USB upload](firmware.md).
 
 ## Keep the Echo trust intact
 
@@ -79,6 +80,8 @@ For a lost, compromised or expiring CA, stop Franki, move the old `tls/` directo
 
 ## What resumes after a restart
 
-Check the [debug log](troubleshooting.md) after recovery. Franki can finish pending transcriptions and generate replies for them. She also checks the newest recording for an unanswered transcript. A configured provider can receive these transcripts. Startup recovery has no tool access. Recovered browser replies appear in the log without playback. If reply generation was interrupted, Franki marks the latest attempt as an error and waits for an explicit retry.
+Check the [debug log](troubleshooting.md) after recovery. Franki does not automatically retry interrupted chats. Check for completed actions before sending a message again.
+
+For voice, Franki can finish pending transcriptions and generate replies for them. She also checks the newest recording for an unanswered transcript. A configured provider can receive these transcripts. Startup recovery has no tool access. Recovered browser replies appear in the log without playback. If reply generation was interrupted, Franki marks the latest attempt as an error and waits for an explicit retry.
 
 No approval survives a restart. If a command may already have run, check its effects before giving a new request.

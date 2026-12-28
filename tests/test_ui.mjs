@@ -580,3 +580,87 @@ test('web settings use saved servers, ignore stale catalogs and leave denied too
   await saved;
   assert.match(field('web-status').textContent,/lacks permission/);
 });
+
+test('chat renders plain text, prevents duplicate sends and binds decisions to the live prompt', async () => {
+  const script = readFileSync(new URL('../src/franki/static/chat.js', import.meta.url), 'utf8');
+  const elements = new Map();
+  const element = () => ({
+    value:'', children:[], scrollHeight:24, scrollTop:0, clientHeight:150,
+    get childElementCount() { return this.children.length; },
+    append(...children) { this.children.push(...children); },
+    replaceChildren() { this.children = []; },
+    scrollIntoView() {}, focus() {}
+  });
+  const field = id => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  const sent = [];
+  let socket;
+  class Socket {
+    static OPEN = 1;
+    constructor() { socket = this; }
+    send(body) { sent.push(JSON.parse(body)); }
+    close() { this.readyState = 3; }
+  }
+  const page = vm.createContext({
+    document:{createElement:element}, window:{addEventListener(){}},
+    location:{host:'localhost'}, WebSocket:Socket, setInterval, clearInterval
+  });
+  vm.runInContext(script, page);
+  const chat = page.setupChat(field, async () => ({ticket:'ticket'}));
+  const form = field('chat-form');
+  const input = field('chat-input');
+  const turns = field('chat-messages').children;
+  form.requestSubmit = () => form.onsubmit({preventDefault(){}});
+  const enter = options => input.onkeydown({key:'Enter', preventDefault(){}, ...options});
+  input.value = '   ';
+  input.oninput();
+  enter();
+  input.value = 'Two\nlines';
+  input.oninput();
+  enter({shiftKey:true});
+  enter({isComposing:true});
+  assert.equal(turns.length, 0);
+  enter();
+  form.requestSubmit();
+  await new Promise(resolve => setImmediate(resolve));
+  socket.readyState = Socket.OPEN;
+  socket.onopen();
+  assert.deepEqual(sent, [{text:'Two\nlines'}]);
+  const receive = data => socket.onmessage({data:JSON.stringify(data)});
+  const prompt = {recording:'chat-1.json', prompt:'Replace?', detail:'private', seconds_left:60};
+  receive({status:'completed', text:'<b>raw</b>', confirmation:prompt});
+  assert.equal(turns[1].children[1].textContent, '<b>raw</b>');
+  assert.equal(field('chat-detail').textContent.includes('private'), true);
+  input.value = 'draft';
+  form.requestSubmit();
+  field('chat-decline').onclick();
+  field('chat-approve').onclick();
+  assert.deepEqual(sent.slice(1), [{confirmation:prompt.recording, approve:false}]);
+  assert.equal(field('chat-detail').textContent, '');
+  receive({status:'completed', text:'Cancelled'});
+  field('chat-new').onclick();
+  form.requestSubmit();
+  assert.deepEqual(sent.at(-1), {text:'draft', new_chat:true});
+  field('chat-stop').onclick();
+  receive({status:'completed', text:'Late reply'});
+  assert.equal(field('chat-messages').childElementCount, 1);
+  assert.equal(socket.readyState, 3);
+  chat.close();
+});
+
+test('chat diagnostics show text and elapsed time without audio events', () => {
+  const captured_at = '2026-01-01T00:00:00Z';
+  const rows = context.logEntries([{
+    recording:'chat-12345678.json', captured_at, audio_available:false,
+    transcription:{status:'completed', text:'Hello\nFranki'},
+    response:{status:'completed', text:'Hi'},
+    timing:{origin:'chat', started_at:captured_at, milestones:{response_ready:2}}
+  }], []);
+  assert.equal(rows[0].id, '12345678');
+  assert.equal(rows[0].logger, 'chat');
+  assert.match(rows[0].line, /Hello\\nFranki/);
+  assert.match(rows.at(-1).line, /reply: 2.00 s/);
+  assert.doesNotMatch(rows.map(r=>r.line).join(' '), /audio|speech|franki.stt/i);
+});

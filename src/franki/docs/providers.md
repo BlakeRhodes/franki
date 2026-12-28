@@ -1,6 +1,6 @@
 # Models and privacy
 
-Open **Franki configuration → Model & character**. Choose one provider. Whisper handles English transcription on the host and Piper turns the answer into speech. The selected model handles conversation routing, answers, summarization and knowledge extraction. Configure optional embeddings separately in [Semantic search](memory.md).
+Open **Franki configuration → Model & character**. Choose one provider. Chat sends typed messages and displays written replies. For voice, Whisper transcribes English speech on the host and Piper reads the reply aloud. The selected model handles conversation routing, answers, summarization and knowledge extraction. Configure optional embeddings separately in [Semantic search](memory.md).
 
 Use the sidebar or the menu at the top on smaller screens to switch to **Provider privacy**. You can move between sections without losing edits. **Save settings** applies model, character and privacy together.
 
@@ -33,19 +33,19 @@ An external search service can receive queries and full URLs even when your repl
 
 ## Long requests
 
-Both providers can make multiple model requests and tool calls in one conversation. Provider context windows and individual tool timeouts apply. For a billed provider, check your account settings before extended use. Starting a new recording or changing models interrupts the current request.
+Both providers can make multiple model requests and tool calls in one conversation. Provider context windows and individual tool timeouts apply. For a billed provider, check your account settings before extended use. Use **Stop** for a chat request. Starting a new recording can interrupt a voice request. Changing models interrupts either kind of request.
 
 ## Decide what the provider may receive
 
-> **All three sharing options start enabled.** When generating an answer, Franki sends the current transcript and character prompt to the selected provider. Computer status, directory listings and file reads are all shell output. They reach the model only when both file and command sharing are enabled. These controls govern what Franki returns to the provider. A shell command can itself use the network and read any data available to the account. Disable [computer tools](tools.md) separately to prevent shell execution.
+> **All three sharing options start enabled.** When generating an answer, Franki sends the current message or transcript and character prompt to the selected provider. Computer status, directory listings and file reads are all shell output. They reach the model only when both file and command sharing are enabled. These controls govern what Franki returns to the provider. A shell command can itself use the network and read any data available to the account. Disable [computer tools](tools.md) separately to prevent shell execution.
 
 | Under Provider privacy | What clearing the box does |
 | --- | --- |
-| Share file contents and external tool results | Pauses external MCP tools. File reads and command results go directly to local speech. |
+| Share file contents and external tool results | Pauses external MCP tools. File reads and command results stay local for display or speech. |
 | Share command output with the reply provider | Keeps command results out of the model request, later history and retrieval. Command output can reach the model only when both file and command sharing are enabled. |
 | Share saved memories, topic titles and earlier conversation history | Omits the router preview, earlier exchanges, past tool summaries and automatic archive matches. Disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
 
-Franki can send [documentation and local utility results](tools.md) to the reply model even when all three options are off. The utilities run locally. A remote reply model still receives the transcript and the tool results. She interprets spoken approvals locally. Those exchanges can still be archived and later shared as eligible conversation history.
+Franki can send [documentation and local utility results](tools.md) to the reply model even when all three options are off. The utilities run locally. A remote reply model still receives the message or transcript and the tool results. She handles approvals locally. Those exchanges can still be archived and later shared as eligible conversation history.
 
 If either file or command sharing is off, a shell call ends the request with a local response. Franki cannot pass its output back to the model for further steps or verification.
 
@@ -53,9 +53,9 @@ The choices apply to future requests. Franki conservatively filters older entrie
 
 ## Save and test
 
-Edit **Franki’s character prompt** for tone and length. Keep secrets out of the prompt. Select **Save settings** and record a new question. Saving interrupts the active request and clears pending approvals. Queued replies keep their earlier model settings and can fail if sharing permissions changed.
+Edit **Franki’s character prompt** for tone and length. Keep secrets out of the prompt. Select **Save settings** and type or record a new question. Saving interrupts the active request and clears pending approvals. Queued replies keep their earlier model settings and can fail if sharing permissions changed.
 
-Ask “What is two plus two?” In **Debug log → Latest request**, look for `franki.response` followed by `franki.speech`. Listen in the tab that started the recording or watch the Echo turn cyan as it speaks, then green. Use a fresh question to test playback, tools and memory. [Retry latest](troubleshooting.md) skips tools and history and gives a written result only for browser recordings.
+Ask “What is two plus two?” Open **Debug log → Latest request**. For Chat, look for `franki.chat` followed by `franki.response`. For voice, check `franki.stt`, `franki.response` and `franki.speech` in order. [Retry latest recording](troubleshooting.md) applies only to voice recordings and skips tools and history.
 
 If models fail to load or the answer never arrives, use [logs and troubleshooting](troubleshooting.md).
 

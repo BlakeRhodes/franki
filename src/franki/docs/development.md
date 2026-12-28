@@ -10,23 +10,31 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | `src/franki/capabilities.py`, `tool_selection.py` | Supervisor catalog, domain specialists and tool discovery |
 | `src/franki/receiver.py` | Separate device and local administration listeners |
 | `firmware/atom-echo/src/CaptureButton.h`, `src/franki/listening.py` and `transcription.py` | Button gestures, endpoint detection and local transcription |
-| `src/franki/admin.py` | Sign-in, session validation and browser voice tickets |
+| `src/franki/admin.py` | Sign-in, session validation and WebSocket tickets for Chat and Talk |
+| `src/franki/browser_chat.py` and `static/chat.js` | Text messages, written replies and chat approval controls |
 | `src/franki/browser_voice.py`, `static/microphone.js` and `static/talk.js` | Browser audio capture, Talk controls and playback |
 | `src/franki/static/` | Host interface and documentation styles |
 | `src/franki/docs/` | Markdown documentation in the Python package |
 | `src/franki/documentation.py` | Documentation navigation, allowed pages and HTML rendering |
 | `src/franki/utilities_mcp.py` | In-process calculator, unit conversion, dates, statistics and text comparison |
-| `src/franki/docs_mcp.py` | Read-only search and retrieval for spoken questions |
+| `src/franki/docs_mcp.py` | Read-only search and retrieval for chat and voice questions |
 | `src/franki/conversation.py` and `memory.py` | Conversation discovery, isolated context, SQLite storage, permissions and forgetting |
 | `src/franki/retrieval.py` and `memory_mcp.py` | Message window, keyword and vector search, and memory tools |
 | `src/franki/mcp_tools.py` and `responses.py` | MCP discovery, LangChain tool calls and provider adapters |
-| `src/franki/agent.py` and `turns.py` | Provider loop, verification, spoken approval continuation and interruption |
+| `src/franki/mcp_edits.py` | External target resolution, approval evidence and readback checks shared by direct tools and delegates |
+| `src/franki/agent.py` and `turns.py` | Provider loop, verification, approval continuation and interruption |
 | `src/franki/working.py`, `grumbles/` and `speech.py` | Local cues, Piper speech and acknowledged browser and Echo playback |
-| `src/franki/policy.py` and `confirmation.py` | Tool permissions, spoken decisions and checks before approved actions |
+| `src/franki/policy.py` and `confirmation.py` | Tool permissions, chat and voice decisions and checks before approved actions |
 | `src/franki/computer_mcp.py`, `shell.py` and `executor.py` | Shell tool, confirmation checks and direct host execution |
 | `tests/` | Python integration tests and JavaScript tests |
 
 Use relative Markdown links within the documentation. Register new pages in `GUIDES` and link them from the index. Keep pages under 16 KiB each and use level-two headings for search. Raw HTML is disabled. The documentation is public and may be sent to the reply provider. Keep credentials and private examples out of it.
+
+## Text message protocol
+
+A signed-in tab requests a single-use ticket with `POST /chat-ticket` and opens `/chat` with the `franki-chat` WebSocket protocol. Chat and Talk tickets are scoped to their own paths. A text message enters the response queue through a private `chat-*.json` input. The host creates no WAV, skips speech and never replays chat on startup. **Stop** closes the chat socket.
+
+**New chat** sets `new_chat` on the next message to bypass the topic model. The normal privacy and recall rules still apply. A pending approval expects a boolean decision and the matching request ID on the original socket. Ordinary text cannot approve the action.
 
 ## Audio capture protocol
 
@@ -36,17 +44,17 @@ The signed-in browser uses the same protocol over the loopback administration li
 
 ## Memory and tool flow
 
-SQLite stores [conversations and knowledge](memory.md). The router sees the active conversation and up to five alternatives, each with recent exchanges and available summaries. Only the chosen conversation supplies working history. The provider budget trims complete pairs. Automatic recall combines eligible durable knowledge with archived material. SQLite FTS5 and normalized NumPy cosine rankings are combined by reciprocal rank fusion. The embedding provider is optional.
+SQLite stores [conversations and knowledge](memory.md). The router sees the active conversation and up to five alternatives, each with recent exchanges and available summaries. The model can request clarification. A local check can also override a selection when another preview has stronger keyword evidence and the selected preview has none. Both paths log `clarify` and return a fixed question before tool discovery. Only the chosen conversation supplies working history. The provider budget trims complete pairs. Automatic recall combines eligible durable knowledge with archived material. SQLite FTS5 and normalized NumPy cosine rankings are combined by reciprocal rank fusion. The embedding provider is optional.
 
 The receiver runs resumable maintenance when idle. It records pending work in SQLite and checks that the job and permissions remain valid before publishing derived records. Knowledge links to evidence in exchanges. Replacing a search document invalidates its vectors. Keep the embedding identity and historical authorization separate from the reply provider.
 
-The OpenAI Responses and Ollama adapters keep their native protocols. Each turn exposes permitted MCP tools as LangChain `BaseTool` instances. A `ToolCall` goes through Franki’s policy, [spoken confirmation](security.md) and audit checks. A `ToolMessage` carries the result back with the corresponding call ID. Successful tool names and verified changes to shell targets can be stored in the exchange’s `activity` column. These summaries stay out of the full-text index and diagnostic lines. Franki disables LangSmith tracing for retrieval and tool invocation to keep private data local.
+The OpenAI Responses and Ollama adapters keep their native protocols. Each turn exposes permitted MCP tools as LangChain `BaseTool` instances. A `ToolCall` goes through Franki’s policy, [confirmation](security.md) and audit checks. A `ToolMessage` carries the result back with the corresponding call ID. Successful tool names and verified changes to shell targets can be stored in the exchange’s `activity` column. These summaries stay out of the full-text index and diagnostic lines. Franki disables LangSmith tracing for retrieval and tool invocation to keep private data local.
 
-Both providers use the same interruptible conversation loop. Each model response can request tools. Franki returns their results together and checks outstanding shell writes before speaking. A pending approval keeps the original request and unprocessed calls in memory. Franki validates and executes the approved call once outside the model loop, then continues with its result.
+Both providers use the same interruptible conversation loop. Each model response can request tools. Franki returns their results together and checks outstanding shell writes before replying. A pending approval keeps the original request and unprocessed calls in memory. Franki validates and executes the approved call once outside the model loop, then continues with its result.
 
-A new recording supersedes the active request. An already dispatched command can finish under its path locks. Franki retains no numbered work queue. Each attempt appends diagnostic events to a private JSON Lines file without an event count limit. The first line identifies the attempt so a late playback cannot add events to a retry. The debug log also reads older inline events. Live timers come from the running host and disappear when a call finishes. Usage metadata measures model and tool activity independently of the event history.
+A new recording can supersede a voice request. The host rejects a chat message during a voice request and blocks recording during a chat request. An already dispatched command can finish under its path locks. Franki retains no numbered work queue. Each attempt appends diagnostic events to a private JSON Lines file without an event count limit. The first line identifies the attempt so a late playback cannot add events to a retry. The debug log also reads older inline events. Live timers come from the running host and disappear when a call finishes. Usage metadata measures model and tool activity independently of the event history.
 
-`ToolPolicy.authorize` combines a model’s optional `destructive` flag with local checks. Tree-sitter parses Bash syntax to identify common changes and literal targets for confirmation and history. A model can request more scrutiny but cannot grant approval. For confirmed actions Franki checks the original command, shell, working directory and observed targets again before launch. The executor passes the original text to the account’s shell via `asyncio.create_subprocess_exec`. Programs inherit the receiver’s privileges and environment regardless of the syntax recognized. When command results must stay local, the voice handler reports approved actions directly and `LocalReply` ends the model loop for routine commands.
+`ToolPolicy.authorize` combines a model’s optional `destructive` flag with local checks. Tree-sitter parses Bash syntax to identify common changes and literal targets for confirmation and history. A model can request more scrutiny but cannot grant approval. For confirmed actions Franki checks the original command, shell, working directory and observed targets again before launch. The executor passes the original text to the account’s shell via `asyncio.create_subprocess_exec`. Programs inherit the receiver’s privileges and environment regardless of the syntax recognized. When command results must stay local, the confirmation handler reports approved actions directly and `LocalReply` ends the model loop for routine commands.
 
 ## Run checks
 
@@ -62,7 +70,7 @@ For a live routing evaluation, run `uv run --no-sync python tests/evaluate_memor
 
 The security script audits locked dependencies and checks the pinned speech assets. It needs network access for advisories and missing downloads. Use [the firmware build](firmware.md) to verify compilation separately. The upload command replaces device firmware.
 
-Tests use simulated devices and providers. For a browser check, [start the host](install.md), sign in and test **Talk** with tap, hold and **Cancel**. Confirm that only the two sent recordings appear in **Debug log**. Check playback in the original tab and verify that closing it releases voice for a new tab.
+Tests use simulated devices and providers. For a browser check, [start the host](install.md) and sign in. In **Chat**, send a multiline question and a follow-up. Check the written replies and the matching `franki.chat` entries. Test **New chat** and **Stop**, then send another message. Test **Talk** with tap, hold and **Cancel**. Confirm that only the two sent voice recordings appear for that test in **Debug log**. Check playback in the original tab and verify that closing it releases voice for a new tab.
 
 To check an Echo, tap and release, wait for red, ask a short question and let the pause end the recording. Check the transcript and listen to the reply. Repeat with a second tap to send early, then with a long hold and release. Check the [stop reasons](troubleshooting.md) for both tapped recordings. Test [working sound interruption](firmware.md), reconnect the Echo and repeat a question.
 
@@ -91,11 +99,18 @@ If a secret was exposed, revoke it with its issuer. Removing a file from a later
 
 ## Comparing experimental capabilities
 
-Open **Franki configuration → Feature flags**. Each switch starts off. Save to change how new requests run. **Disable all experimental features** saves the original routing immediately. You do not need to restart Franki. A request waiting for spoken approval keeps its original routing. The usual permission and privacy checks still apply.
+Open **Franki configuration → Feature flags**. Each switch starts off. Save to change how new requests run. **Disable all experimental features** saves the original routing immediately. You do not need to restart Franki. A request waiting for approval keeps its original routing. The usual permission and privacy checks still apply.
 
-- **Use a separate subagent for each external MCP server** gives Franki one delegate per connected integration with permitted tools. Each subagent can use only its own server’s permitted tools. The server named `obsidian` retains its vault-specific guidance. With this switch off, Franki uses permitted MCP tools directly. Existing installations inherit the previous Obsidian switch setting.
+- **Use a separate subagent for each external MCP server** gives Franki one delegate per connected integration with permitted tools. Each subagent can use only its own server’s permitted tools. With this switch off, Franki uses permitted MCP tools directly. Existing installations inherit the previous Obsidian switch setting.
 - **Computer** delegates shell work and verification. Commands still run with the host user's access. Delegation provides no operating system sandbox.
 - **Memory** combines keyword search and exact entry retrieval. Forgetting still requires confirmation.
 - **Show all primary capabilities** replaces top-level keyword selection. Enable computer delegation and combined memory search first. The external MCP switch works independently. Permissions can still hide unavailable capabilities.
 
 To compare a switch, use the same question and model with it off and on. Check the debug log for the operations Franki actually used. Previous conversations may influence the result. To compare independent requests, temporarily turn off memory sharing under **Provider privacy**, then restore your setting. Keep it enabled for memory tests. Use disposable notes for change tests. A delegated operation can involve more model calls and additional API charges on a cloud provider.
+
+
+### Testing external edits
+
+Use a disposable MCP resource. Give its read-only lookup **Allow** and its update tool **Confirm**. Try an edit in Chat and Talk. Confirm that the proposal identifies the resource and that changing the active document leaves the proposed target unchanged. Return an old value on the first readback. Ask to check again and confirm that only the read repeats.
+
+The tests in `tests/test_mcp_edits.py` use simulated providers and MCP servers. Keep the behavior independent of server names. A tool’s read-only hint never grants access. Approval and verification must use the original integration, schema and allowed operation. Keep content and raw error details out of diagnostic events.

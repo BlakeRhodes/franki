@@ -1,4 +1,4 @@
-# Security and spoken confirmation
+# Security and confirmations
 
 Treat both a signed-in browser and the paired Echo as controllers for your Linux account. **Franki trusts the device. It cannot identify the person speaking.** Someone using the Echo can send requests, hear replies and approve actions. Place it where only trusted people can operate it.
 
@@ -14,7 +14,7 @@ Treat both a signed-in browser and the paired Echo as controllers for your Linux
 
 | Where | What it does | Who should reach it |
 | --- | --- | --- |
-| `127.0.0.1:8766` | Admin page, browser voice and documentation | A browser on the host |
+| `127.0.0.1:8766` | Admin page, chat, browser voice and documentation | A browser on the host |
 | `wss://HOST:8765/audio` | Encrypted microphone, playback, button events and pairing credentials | One reserved Echo IP with the correct pairing key |
 | `http://192.168.4.1/` | Temporary device setup portal | A device joined to the password-protected Franki-Echo network |
 | Outbound requests | Model downloads, reply provider, MCP services and any network activity of shell commands | Review the commands and services you trust |
@@ -29,7 +29,7 @@ TLS covers the Echo audio connection. The setup portal still uses HTTP on its te
 
 The admin page checks the local peer, host and browser origin. The sign-in page, its assets and the documentation are readable locally before login. Status, recordings, settings, key reveal and changes require a session. Sessions are tab-local, last 30 minutes and end on reload, sign-out or restart. Changes require an additional request token.
 
-**Talk has the same tool permissions as the paired Echo.** Sign out before leaving the computer unattended. Microphone permission allows audio capture. It does not identify the speaker. The browser opens a loopback audio connection with a short-lived, single-use ticket from the signed-in tab. Sign-out or session expiry closes it. Browser recordings use the same retention and sharing controls as Echo recordings.
+**Chat and Talk have the same tool permissions as the paired Echo.** Sign out before leaving the computer unattended. Microphone permission allows audio capture. It does not identify the speaker. Chat and Talk open separate loopback connections, each with a short-lived, single-use ticket from the signed-in tab. Sign-out or session expiry closes both. Typed messages follow transcript retention. [Provider sharing](providers.md) applies to chat and voice.
 
 | Secret | Use and replacement |
 | --- | --- |
@@ -46,6 +46,10 @@ With [shell access](tools.md) enabled, routine commands such as `date`, listings
 
 **A confirmation prompt cannot guarantee that every destructive action will be caught.** A script, an unfamiliar program or a computed filename can change data without a prompt. An instruction hidden in a file, web page or tool result could mislead the model. Anything the account can access is available to a command, even if you have turned off sharing of tool results.
 
+## Chat approval and cancellation
+
+Review the action and its arguments, including the full command and working directory for shell requests. Choose **Approve** or **Cancel** in the original chat tab within 60 seconds of Franki sending the prompt. Typing “yes” or speaking into a microphone cannot approve a chat action. Closing the chat connection cancels a pending proposal. Chat cannot approve a voice request.
+
 ## What to say to confirm or cancel an action
 
 1. Listen to the proposed action. To review it on the host, open **Debug log → Confirmations**, choose **INFO+** and make sure the log is **Live**. The highlighted `franki.confirm` line shows the pending action and countdown. For shell commands, check the full command and working directory, including any operations combined in that command.
@@ -58,11 +62,11 @@ If you are away from the host and the spoken preview is incomplete, cancel. Avoi
 
 ## What happens after approval
 
-Franki keeps one proposal in memory and uses it only once. Before running the action, Franki checks the session, permissions and tool definition and uses the stored arguments. Franki rechecks the working directory, identified file targets and memory entries for changes. She cannot check every file a script might use. For external MCP tools, Franki does not check whether the remote data changed while you were deciding.
+Franki keeps one proposal in memory and uses it only once. Before running the action, Franki checks the session, permissions and tool definition and uses the stored arguments. Franki rechecks the working directory, identified file targets and memory entries for changes. She cannot check every file a script might use. For [supported external edits](tools.md), Franki binds the proposed edit to a fixed target and checks that the verification tool is still available. A server that supports an expected-content condition can reject a stale replacement. Other operations can still overwrite concurrent changes. Only grant **Allow** to read tools you trust, since Franki may repeat a tool marked read-only to verify a change.
 
-Approval applies to one action. With result sharing enabled, Franki returns the successful tool result to the original conversation so she can finish the request, check the result and report what happened. A later destructive action needs a new spoken decision. If command results must stay local, the request ends with a local response.
+Approval applies to one action. With result sharing enabled, Franki returns the successful tool result to the original conversation so she can finish the request, check the result and report what happened. For a verified external edit, Franki reports the readback result locally and ends that turn. A later destructive action needs a new decision. If command results must stay local, the request ends with a local response.
 
-Franki interprets your decision locally. The recording, transcript and reply can still be saved. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
+Franki interprets your decision locally. Franki can save chat decisions, recordings, transcripts and replies. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
 
 A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool or retention settings also clears it. Adjusting **Working sounds** leaves it intact. UI retries and startup recovery have no tool session.
 

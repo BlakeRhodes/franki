@@ -59,7 +59,7 @@ uv run --no-sync franki
 
 Check the terminal’s **Audio receiver** and **allowed Echo** addresses. After clock synchronization the Echo connects to `wss://HOST:8765/audio`. Sign in again at [Franki](http://127.0.0.1:8766/). Check for **TLSv1.3** under **ATOM Echo setup**. If the board has made many connection attempts, allow a minute for the rate limit to clear.
 
-Without this file both addresses default to loopback. A complete pair of `--listen` and `--echo-ip` overrides the file. Franki rejects incomplete pairs, wildcard and public addresses. LAN addresses must be different. Use `--port` for Echo audio and `--setup-port` for the local web interface and browser voice. Update the device and firewall to match any audio port change.
+Without this file both addresses default to loopback. A complete pair of `--listen` and `--echo-ip` overrides the file. Franki rejects incomplete pairs, wildcard and public addresses. LAN addresses must be different. Use `--port` for Echo audio and `--setup-port` for the local web interface, chat and browser voice. Update the device and firewall to match any audio port change.
 
 ## 5. Make a test recording
 

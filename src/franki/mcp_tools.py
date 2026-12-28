@@ -22,8 +22,9 @@ from franki.computer_mcp import create_server as create_computer_server
 from franki.confirmation import CannotConfirm, PromptRequired
 from franki.destinations import mcp_client, mcp_headers, validate_url
 from franki.docs_mcp import create_server as create_docs_server
+from franki.mcp_edits import diagnostic, failure, reader
 from franki.memory_mcp import create_server
-from franki.policy import Decision, ToolPolicy
+from franki.policy import BUILTIN_SERVERS, Decision, ToolPolicy
 from franki.resources import Usage
 from franki.shell import MAX_TIMEOUT
 from franki.timing import CallTrace, actor, current, stage
@@ -124,6 +125,8 @@ class Toolbox:
         self.propose = propose
         self.is_current = is_current
         self.schemas = {}
+        self.readers = set()
+        self.edits = getattr(getattr(timing, "turn", None), "edits", None)
         self.policy = policy
         self._tools: dict[str, MCPTool] = {}
         self.routes: dict = {}
@@ -142,9 +145,13 @@ class Toolbox:
             alias = tool_alias(name, tool.name)
             if alias in self.routes or alias in routes:
                 raise ValueError("MCP tool alias collision")
+            if name not in BUILTIN_SERVERS and reader(tool):
+                self.readers.add(alias)
             routes[alias] = (name, tool.name, session)
             decision = self.policy.classify(name, tool.name)
-            schemas[alias] = json.dumps([tool.description, tool.inputSchema], sort_keys=True)
+            schemas[alias] = json.dumps(
+                [tool.description, tool.inputSchema, alias in self.readers], sort_keys=True
+            )
             if decision is Decision.DENY or (decision is Decision.CONFIRM and not self.propose):
                 continue
             description = tool.description or tool.name
@@ -176,6 +183,14 @@ class Toolbox:
     def select_tools(self, query):
         eligible = self._eligible()
         self.selection = ToolSelection(eligible, query)
+        if self.edits and (server := self.edits.task.server):
+            for alias in eligible:
+                if alias == tool_alias(server, "delegate"):
+                    self.selection.loaded.add(alias)
+                elif alias in self.routes and self.routes[alias][0] == server:
+                    props = json.loads(self.schemas[alias])[1].get("properties", {})
+                    if "target" in props and ("mode" in props or "expectedContent" in props):
+                        self.selection.loaded.add(alias)
         if self.capabilities:
             self.selection.loaded.update(self.capabilities.core)
         elif self.domain:
@@ -358,6 +373,10 @@ class Toolbox:
         server, original, session = route
         ok = False
         trace = {"server": server, "tool": original}
+        external = server not in BUILTIN_SERVERS
+        edits = self.edits if external else None
+        reading = name in self.readers
+        changing = edits is not None and not reading
 
         started = None
         label = f"#{self.calls} {name.replace('__', '.', 1)}"
@@ -425,6 +444,23 @@ class Toolbox:
                         "error": "That exact change was already attempted. Check its result without running it again.",
                     }
                 )
+            if changing and decision is not Decision.DENY and action is None:
+                problem = edits.prepare(
+                    server, original, arguments, json.loads(self.schemas[name])[1]
+                )
+                if problem:
+                    edits.problem = problem
+                    diagnostic("target_not_verified")
+                    log("deny", "unverified")
+                    self.trace.append({**trace, "ok": False, "decision": "deny"})
+                    return json.dumps({"ok": False, "error": problem})
+            if changing and edits.check and not edits.can_verify(self, edits.check):
+                if action:
+                    raise CannotConfirm
+                log("deny", "unverified")
+                self.trace.append({**trace, "ok": False, "decision": "deny"})
+                edits.problem = "A permitted read-only check is required before this edit."
+                return json.dumps({"ok": False, "error": edits.problem})
             if action is not None:
                 if (
                     decision is not Decision.CONFIRM
@@ -447,6 +483,8 @@ class Toolbox:
                     )
                 if confirm and self.propose:
                     await self.propose(self, name, arguments)
+                if changing:
+                    edits.problem = "I didn't make the change. The required permission or approval is unavailable."
                 return json.dumps(
                     {
                         "ok": False,
@@ -458,7 +496,11 @@ class Toolbox:
                         ),
                     }
                 )
-            guard = turn.dispatch(server, original, arguments) if turn else nullcontext()
+            guard = (
+                turn.dispatch(server, original, arguments, read_only=reading)
+                if turn
+                else nullcontext()
+            )
             async with guard:
                 # An earlier command could have changed the target while we waited for its lock.
                 if turn and (
@@ -472,6 +514,9 @@ class Toolbox:
                     return json.dumps(
                         {"ok": False, "error": "Security log unavailable. Nothing ran."}
                     )
+                if changing and edits.check:
+                    edits.attempted = True
+                    edits.task.pending = edits.check
                 with stage("tool_calls", ("tools", label)):
                     if action is not None and server in {"computer", "memory"}:
                         result = await session.call_tool(
@@ -496,6 +541,18 @@ class Toolbox:
                         if original == web[role]:
                             payload = web_result(payload, "web_" + role, web["limit"])
                 output = {"ok": ok, "result": payload}
+                if (
+                    external
+                    and isinstance(payload, dict)
+                    and (
+                        payload.get("success") is False
+                        or payload.get("ok") is False
+                        or (payload.get("errorCode") and payload.get("error"))
+                    )
+                ):
+                    ok = False
+                if external and not ok:
+                    output = failure(payload)
         except CannotConfirm:
             log("deny", "unverified")
             raise
@@ -504,11 +561,26 @@ class Toolbox:
         except asyncio.CancelledError:
             log(authorization, "interrupted")
             raise
-        except Exception:  # noqa: BLE001 - Tool failures become results the agent can acknowledge.
+        except Exception as error:  # noqa: BLE001 - Tool failures become results the agent can acknowledge.
             output = {
                 "ok": False,
                 "error": f"MCP server {server} could not complete {original}. Do not claim success.",
             }
+            if external:
+                ok = False
+                output = failure(None, "timeout" if isinstance(error, TimeoutError) else "failed")
+        if edits and not ok:
+            edits.problem = output["error"]
+        if changing and edits.attempted:
+            if ok:
+                edits.check.acknowledged = True
+                await edits.verify(self)
+            else:
+                if output["reason"] not in {"timeout", "failed"}:
+                    edits.task.pending = None
+                edits.answer = output["error"]
+                if edits.task.pending:
+                    edits.answer += " Would you like me to check again?"
         if timing and timing.turn and timing.turn.superseded:
             log(authorization, "completed" if ok else "failed")
             self.trace.append({**trace, "ok": ok})
@@ -528,6 +600,8 @@ class Toolbox:
                     "error": "Result exceeded 128 KiB. Do not repeat an action. Request a smaller range for reads.",
                 }
             )
+        if edits and reading and ok and not edits.attempted:
+            edits.observe(server, name, arguments, payload, self.schemas[name])
         log(authorization, "completed" if ok else "failed")
         self.trace.append({**trace, "ok": ok})
         privacy = self.policy.privacy

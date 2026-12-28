@@ -31,13 +31,16 @@ function timingView(timing) {
     ? `${full ? 'Recording end received to first audio acknowledgement' : 'This attempt to first audio acknowledgement'}: ${seconds(milestones.first_audio_ack)}.`
     : 'Audio start has not been confirmed for this attempt. Showing measurements so far.';
   if (!full) summary += ' This attempt used an existing recording or transcript; a full recording-to-audio time is unavailable.';
+  if (timing.origin === 'chat') summary = typeof milestones.response_ready === 'number'
+    ? 'Message received to reply: ' + seconds(milestones.response_ready) + '.' : 'Chat request in progress.';
   if (metadata.whisper_cold_start) summary += ' First-use Whisper loading is included.';
   if (metadata.piper_cold_start) summary += ' First-use Piper loading is included.';
   if (Number.isInteger(metadata.history_turns)) {
     const count = metadata.history_turns;
     summary += ' Context includes ' + count + (count === 1 ? ' prior exchange.' : ' prior exchanges.');
   }
-  summary += ' Substeps are included in their parent stages; do not add every row together. Audio acknowledgement approximates playback start.';
+  summary += ' Substeps are included in their parent stages.';
+  if (timing.origin !== 'chat') summary += ' Audio acknowledgement approximates playback start.';
   const labels = {
     transcription_queue:'Transcription queue wait', transcription:'Transcription',
     whisper_load:'Whisper loading (within transcription)', response_queue:'Response queue wait',
@@ -79,7 +82,7 @@ function eventTime(value) {
 }
 
 function recordingId(name) {
-  return name.replace(/^(atom|browser)-/, '').replace(/\.wav$/, '');
+  return name.replace(/^(atom|browser|chat)-/, '').replace(/\.(wav|json)$/, '');
 }
 
 function logTime(ms) {
@@ -91,7 +94,7 @@ function logTime(ms) {
 function confirmationOutcome(event) {
   if (event.confirmation === 'approved') return 'approved · ' + event.status;
   return ({
-    requested:'confirmation requested · waiting for playback',
+    requested:event.status === 'awaiting_display' ? 'confirmation requested in Chat' : 'confirmation requested · waiting for playback',
     waiting:'prompt finished · approval window opened',
     unclear:'reply unclear · asking again about the same action',
     resumed:'prompt repeated · original countdown continues',
@@ -169,13 +172,17 @@ function logEntries(records, events, pending = null, notices = []) {
     const played = at('playback_finished', at('speech_finished', at('first_audio_ack', at('speech_ready', answered))));
     const log = (time, level, logger, message) => add(time, level, 'recording', id, logger, message);
     const duration = Number.isFinite(meta.recording_seconds) ? ' duration=' + meta.recording_seconds.toFixed(2) + 's' : '';
-    log(capture, 'INFO', 'receiver', (record.audio_available === false ? 'Audio removed ' : 'Captured ') + recording + duration);
-    if (timing?.origin && timing.origin !== 'capture_end_received') {
-      log(Number.isFinite(start) ? start : capture, 'INFO', 'worker', 'Resumed from ' + timing.origin);
-    }
-    if (stt?.status && !(['pending','transcribing'].includes(stt.status) && has('stt'))) {
-      const level = stt.status === 'error' ? 'ERROR' : stt.status === 'no_speech' ? 'WARN' : 'INFO';
-      log(transcribed, level, 'stt', [stt.status, stt.text, stt.error].filter(Boolean).join('  '));
+    if (recording.startsWith('chat-')) {
+      log(capture, 'INFO', 'chat', stt?.text || 'Message removed');
+    } else {
+      log(capture, 'INFO', 'receiver', (record.audio_available === false ? 'Audio removed ' : 'Captured ') + recording + duration);
+      if (timing?.origin && timing.origin !== 'capture_end_received') {
+        log(Number.isFinite(start) ? start : capture, 'INFO', 'worker', 'Resumed from ' + timing.origin);
+      }
+      if (stt?.status && !(['pending','transcribing'].includes(stt.status) && has('stt'))) {
+        const level = stt.status === 'error' ? 'ERROR' : stt.status === 'no_speech' ? 'WARN' : 'INFO';
+        log(transcribed, level, 'stt', [stt.status, stt.text, stt.error].filter(Boolean).join('  '));
+      }
     }
     const ready = at('context_ready', answered);
     if (meta.feature_flags) {
@@ -275,9 +282,10 @@ function logEntries(records, events, pending = null, notices = []) {
   // Keep the active proposal at its actual phase time, even while later work runs.
   if (pending) {
     const id = recordingId(pending.recording);
-    const device = pending.recording.startsWith('browser-') ? 'the same browser tab' : 'the Echo';
+    const device = pending.recording.startsWith('chat-') ? 'Chat in the original tab'
+      : pending.recording.startsWith('browser-') ? 'the same browser tab' : 'the Echo';
     const state = pending.seconds_left === null
-      ? 'Wait for ' + device + ' to finish speaking'
+      ? pending.recording.startsWith('chat-') ? 'Sending approval to Chat' : 'Wait for ' + device + ' to finish speaking'
       : 'Awaiting confirmation · ' + pending.seconds_left + ' seconds left · Reply on ' + device;
     add(eventTime(pending.timestamp), 'INFO', 'recording', id, 'confirm',
       [state, pending.tool, pending.prompt, pending.detail].filter(Boolean).join('  '), true);
@@ -366,6 +374,7 @@ async function api(path, options = {}) {
   return response;
 }
 function lockPage() {
+  chat.close();
   talk.close();
   field('host-actions').hidden = field('console').hidden = true;
   window.location.reload();
@@ -669,8 +678,10 @@ function buttonHint(data) {
 
 async function refresh() {
   try {
+    const proposal = chat.proposal;
     const data = await readJson(await api('/settings'));
     talk.update(data);
+    if (proposal === chat.proposal) chat.update(data.confirmation);
     field('active-conversation').textContent = data.conversation ?
       'Active · ' + data.conversation.title + ' · expires ' + new Date(data.conversation.expires_at*1000).toLocaleString() :
       'No active conversation';
@@ -855,6 +866,7 @@ async function loadResponseSettings() {
   try {
     const response = await api('/response-settings');
     const data = await readJson(response);
+    chat.configure(data);
     field('provider').value = data.provider;
     field('share-files').checked = data.share_files;
     field('share-commands').checked = data.share_commands;
@@ -904,7 +916,8 @@ field('response-settings').onsubmit = async event => {
     field('api-key').value = '';
     field('clear-api-key').checked = false;
     field('key-status').textContent = data.api_key_set ? 'API key saved. Leave the field blank to keep it.' : 'No API key saved.';
-    responseSettingsStatus.textContent = data.ready ? 'Saved for new recordings.' : 'Saved. Enter an API key to enable OpenAI replies.';
+    chat.configure(data);
+    responseSettingsStatus.textContent = data.ready ? 'Saved for new requests.' : 'Saved. Enter an API key to enable OpenAI replies.';
     refresh();
   } catch (error) { responseSettingsStatus.textContent = error.message; }
   finally { if (button) button.disabled = false; }
@@ -938,7 +951,7 @@ async function reviewTools(row) {
     const data = await policyRequest('/tool-catalog', identity);
     const status = document.createElement('p');
     status.setAttribute('role', 'status');
-    status.textContent = 'Confirm requires a separate spoken approval on the device that requested the action.';
+    status.textContent = 'Confirm requires approval in the requesting chat or on the device that made the voice request.';
     const save = document.createElement('button');
     save.type = 'button';
     save.textContent = 'Save permissions';
@@ -1225,6 +1238,7 @@ field('memory-kind').onchange = () => loadMemory();
 
 setupConfigNavigation();
 const talk = setupTalk(field, policyRequest);
+const chat = setupChat(field, policyRequest);
 
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 tabs.forEach((tab, index) => {
@@ -1322,6 +1336,7 @@ field('login').onsubmit = async event => {
     session = await readJson(response);
     field('login').hidden = true;
     field('host-actions').hidden = field('console').hidden = false;
+    field('chat-input').focus();
     expiration = Date.now() + session.expires_in * 1000;
     setTimeout(lockPage, session.expires_in * 1000);
     async function poll() {

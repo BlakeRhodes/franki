@@ -11,32 +11,6 @@ from franki.resources import action_signature
 from franki.shell import plan_command
 from franki.transcription import TranscriptionWorker
 
-# Only known side-effect-free operations may be repeated for verification.
-OBSIDIAN_READS = frozenset(
-    [
-        "get_active_file",
-        "get_vault_file",
-        "get_vault_files",
-        "get_vault_file_partial",
-        "get_file_info",
-        "get_note_outline",
-        "get_note_properties",
-        "get_note_property",
-        "get_vault_tree",
-        "list_vault_files",
-        "list_vault_folders",
-        "search_files_by_name",
-        "search_vault_simple",
-        "search_vault_smart",
-        "get_canvas",
-        "get_backlinks",
-        "get_outgoing_links",
-        "list_tasks",
-        "get_files_by_tag",
-        "list_tags",
-    ]
-)
-
 
 class LiveTurn:
     def __init__(self, manager):
@@ -53,13 +27,13 @@ class LiveTurn:
         return action_signature(server, tool, arguments) in self.effects
 
     @asynccontextmanager
-    async def dispatch(self, server, tool, arguments):
+    async def dispatch(self, server, tool, arguments, *, read_only=False):
         targets = []
         effect = server not in BUILTIN_SERVERS or tool in {
             "remember_memory",
             "forget_memory",
         }
-        if server == "obsidian" and self.flags.mcp_subagents and tool in OBSIDIAN_READS:
+        if read_only:
             effect = False
         if server == "computer":
             plan = plan_command(**arguments)

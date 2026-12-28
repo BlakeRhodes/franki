@@ -13,7 +13,7 @@ MIB = 1024**2
 QUEUE_SIZE = 8
 SPEECH_LIMIT = 8 * MIB
 DEFAULTS = {"audio": 0, "transcripts": 0, "responses": 0, "audit": 0, "storage_mib": 2048}
-CAPTURE = re.compile(r"(?:atom|browser)-[0-9a-f]{32}")
+CAPTURE = re.compile(r"(?:atom|browser|chat)-[0-9a-f]{32}")
 TRANSCRIPTS = (".txt", ".json")
 RESPONSES = (
     ".response.txt",
@@ -35,7 +35,9 @@ def validate(values):
 
 
 def source_state(directory, recording):
-    if not recording or not re.fullmatch(r"[A-Za-z0-9_-]+\.wav", recording):
+    if not recording or not re.fullmatch(
+        r"(?:[A-Za-z0-9_-]+\.wav|chat-[0-9a-f]{32}\.json)", recording
+    ):
         raise ValueError("No associated source recording.")
     folder = directory / "recordings"
     if folder.is_symlink():

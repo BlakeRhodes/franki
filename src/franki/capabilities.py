@@ -19,7 +19,6 @@ ASSIGNMENT = {
 }
 EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
 PROMPTS = {
-    "obsidian": "Use the vault tools to complete the assignment. Find exact paths before reading. Prefer filename search for known titles, simple search for words and smart search for concepts. Inspect headings with get_note_outline. Preserve frontmatter, links and unrelated text. Verify edits by reading back. Return exact paths and relevant findings. Never infer a missing filename or path. Use only the requested fields.",
     "computer": "Perform only requested host operations. Verify changes separately. Never use the shell to access denied integrations or bypass other capabilities.",
 }
 
@@ -115,13 +114,10 @@ class Capabilities:
             servers = {server for server, _, _ in self.box.routes.values()}
             for server in sorted(servers - BUILTIN_SERVERS):
                 self.hidden.add(server)
-                obsidian = server == "obsidian"
                 self._add(
                     tool_alias(server, "delegate"),
-                    "Find, read, summarize, organize or edit Obsidian notes, projects, links, tags and canvases. Describe the desired outcome."
-                    if obsidian
-                    else f"Delegate a request to the {server} integration. Describe the desired outcome and constraints.",
-                    domain=server if obsidian else "external:" + server,
+                    f"Delegate a request to the {server} integration. Describe the desired outcome and constraints.",
+                    domain="external:" + server,
                     core=True,
                 )
         if flags.computer_specialist:
@@ -221,16 +217,9 @@ class Capabilities:
                 child.routes[name] = parent.routes[name]
                 child.schemas[name] = parent.schemas[name]
                 child._tools[name] = tool.model_copy(update={"dispatch": child._dispatch})
+        child.edits = parent.edits
+        child.readers = parent.readers
         child.select_tools(pending.agent.text)
-        if child.domain == "obsidian":
-            child.selection.loaded.update(
-                {
-                    "obsidian__search_files_by_name",
-                    "obsidian__get_note_outline",
-                    "obsidian__get_vault_file_partial",
-                }
-            )
-            child.refresh_tools()
         child.context_capacity = getattr(parent, "context_capacity", None)
         return child
 
@@ -265,6 +254,8 @@ class Capabilities:
                 )
         if not any(o["ok"] and o["tool"] != "tool_search" for o in pending.agent.observations):
             return failure("No successful specialist operation. " + answer)
+        if child.edits and child.edits.answer and child.edits.task.pending:
+            return failure(child.edits.answer)
         limitations = []
         if pending.agent.pending_checks:
             limitations.append("Output verification incomplete.")

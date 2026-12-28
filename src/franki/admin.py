@@ -14,12 +14,19 @@ from franki.documentation import PUBLIC_PATHS
 from franki.storage import write_private
 
 LIFETIME = 30 * 60
-VOICE_SESSION = (
-    web.RequestKey("voice_session", str) if hasattr(web, "RequestKey") else "voice_session"
+BROWSER_SESSION = (
+    web.RequestKey("browser_session", str) if hasattr(web, "RequestKey") else "browser_session"
 )
 PUBLIC = (
     frozenset(
-        {"/", "/static/style.css", "/static/app.js", "/static/talk.js", "/static/microphone.js"}
+        {
+            "/",
+            "/static/style.css",
+            "/static/app.js",
+            "/static/chat.js",
+            "/static/talk.js",
+            "/static/microphone.js",
+        }
     )
     | PUBLIC_PATHS
 )
@@ -31,7 +38,7 @@ class Administration:
         self.clock = clock
         self.sessions = {}
         self.tickets = {}
-        self.voice_sockets = {}
+        self.sockets = {}
         self.failures = []
         path = directory / "admin.key"
         if not path.exists():
@@ -79,15 +86,20 @@ class Administration:
                 self.revoke(token)
         if request.path == "/login" and request.method == "POST":
             return
-        if request.method == "GET" and request.path == "/talk":
+        if request.method == "GET" and request.path in {"/talk", "/chat"}:
             # Browsers cannot set custom WebSocket headers. Redeem a one-use
             # subprotocol ticket issued by a CSRF-protected POST, never a URL token.
             if request.headers.get("Origin") != f"{request.scheme}://{request.host}":
                 raise web.HTTPForbidden()
             for name in request.headers.get("Sec-WebSocket-Protocol", "").split(","):
                 ticket = self.tickets.pop(name.strip(), None)
-                if ticket and self.clock() < ticket[1] and ticket[0] in self.sessions:
-                    request[VOICE_SESSION] = ticket[0]
+                if (
+                    ticket
+                    and ticket[2] == request.path
+                    and self.clock() < ticket[1]
+                    and ticket[0] in self.sessions
+                ):
+                    request[BROWSER_SESSION] = ticket[0]
                     return
             raise web.HTTPUnauthorized()
         token = request.headers.get("X-Franki-Session", "")
@@ -100,19 +112,23 @@ class Administration:
 
     def revoke(self, token):
         self.sessions.pop(token, None)
-        ws = self.voice_sockets.pop(token, None)
-        if ws is not None:
-            asyncio.create_task(ws.close(code=1008, message=b"Session ended"))
+        for path in ("/talk", "/chat"):
+            ws = self.sockets.pop((token, path), None)
+            if ws is not None:
+                asyncio.create_task(ws.close(code=1008, message=b"Session ended"))
 
-    async def voice_ticket(self, request):
+    async def socket_ticket(self, request):
         token = request.headers["X-Franki-Session"]
+        path = request.path.removesuffix("-ticket")
         self.tickets = {
             key: value
             for key, value in self.tickets.items()
-            if self.clock() < value[1] and value[0] in self.sessions and value[0] != token
+            if self.clock() < value[1]
+            and value[0] in self.sessions
+            and (value[0], value[2]) != (token, path)
         }
         ticket = secrets.token_urlsafe(32)
-        self.tickets[ticket] = (token, self.clock() + 10)
+        self.tickets[ticket] = (token, self.clock() + 10, path)
         return web.json_response({"ticket": ticket})
 
     async def logout(self, request):

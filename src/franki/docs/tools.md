@@ -1,6 +1,6 @@
 # Computer and MCP tools
 
-The host runs local tools under the Linux user running Franki. Speak through the paired Echo or use **Talk** in a signed-in browser on the host. The administration page stays on the host.
+The host runs local tools under the Linux user running Franki. Use **Chat** or **Talk** in a signed-in browser on the host, or speak through the paired Echo.
 
 See [Web search and privacy](web-search.md) to connect a search provider and review what it receives.
 
@@ -28,9 +28,9 @@ Franki can use five built-in tools in live conversations. They run on the host, 
 
 The calculator handles decimal arithmetic, percentages, integer powers, parentheses, pi, square roots, absolute values, floor and ceiling. It accepts a limited expression grammar. It cannot run programs. Unit conversion uses Pint. Specify US or imperial measures when they differ. Dates default to the host’s local zone. Calendar days and elapsed hours can differ across a daylight-saving change. For a repeated hour, give the UTC offset. Text matching is case-sensitive and counts non-overlapping matches. Spoken text is counted as transcribed, including any punctuation.
 
-For example, if a hypothetical load limit is 1,200 lb and each item weighs 8.75 g, the conversion gives 544,310.844 g. Rounding the quotient down gives 62,206 whole items. This example only considers weight. The model chooses inputs, formulas and which results to speak. Verify important assumptions and check the transcript if a number sounds wrong.
+For example, if a hypothetical load limit is 1,200 lb and each item weighs 8.75 g, the conversion gives 544,310.844 g. Rounding the quotient down gives 62,206 whole items. This example only considers weight. The model chooses inputs, formulas and which results to report. Verify important assumptions and check the input if a number looks wrong.
 
-**Privacy.** These tools work on their inputs and the host clock and time zone data. They make no network requests or changes to your files. Franki still sends your transcript and tool results to the selected [reply model](providers.md), which may be remote. A request can also use separately configured services such as [web search](web-search.md). The local audit records the utility name and outcome. Recordings, replies and [conversation history](memory.md) can contain the values you supplied.
+**Privacy.** These tools work on their inputs and the host clock and time zone data. They make no network requests or changes to your files. Franki still sends your typed message or transcript and tool results to the selected [reply model](providers.md), which may be remote. A request can also use separately configured services such as [web search](web-search.md). The local audit records the utility name and outcome. Messages, recordings, replies and [conversation history](memory.md) can contain the values you supplied.
 
 ## Ask Franki about the documentation
 
@@ -40,7 +40,7 @@ Try “Check your documentation for the Echo button controls.” This works with
 
 ## Working sounds and why Franki grumbles
 
-Franki may play a short, wordless grumble while you wait for a live reply. The default delay is **three seconds from the end of recording**. Grumbles stop for a reply, a confirmation or a new recording. The clips play locally and stay out of the transcript.
+Franki may play a short, wordless grumble during a voice request. Chat stays silent. The default delay is **three seconds from the end of recording**. Grumbles stop for a reply, a confirmation or a new recording. The clips play locally and stay out of the transcript.
 
 To interrupt Franki during a grumble, tap **Talk** in the browser or the front button on the Echo. The same tap starts a recording. Wait for **Listening…** or the red light before speaking. A new recording replaces the current foreground request. A command already running can finish, but Franki stops taking further steps on that request. Wait for spoken replies to finish.
 
@@ -48,9 +48,9 @@ Under **Franki configuration → Working sounds**, switch grumbling on or off, s
 
 ## Follow or interrupt a long request
 
-Keep the browser voice tab open or the Echo connected. **Debug log → Tools** shows calls to integrations and their outcomes.
+Keep the requesting browser tab open or the Echo connected. **Debug log → Tools** shows calls to integrations and their outcomes.
 
-A new recording replaces the current request. Closing the voice session or changing provider settings or permissions can interrupt work. An action already dispatched can finish. Check for changes before asking again.
+In Chat, choose **Stop** to interrupt a request. For voice, a new recording replaces the current voice request. Closing the connection or changing provider settings or permissions can interrupt work. An action already dispatched can finish. Check for changes before asking again.
 
 ## Enable or disable computer access
 
@@ -60,7 +60,7 @@ Open **Franki configuration → Memory & MCP tools → Enable computer tools**. 
 
 ## What you can ask
 
-Franki has one built-in computer tool. The model calls `computer__run_command` and the log shows `computer.run_command`. It passes the command unchanged to your shell. You can ask for a particular command, a script or a result. Settings, saved memories, documentation and separately connected MCP services have their own interfaces.
+Franki has one built-in computer tool. The model calls `computer__run_command` and the log shows `computer.run_command`. With the **Computer** [feature flag](development.md) enabled, the main model uses `computer__delegate` and the specialist calls `computer__run_command`. Look for a successful `computer.run_command` to verify a host command actually ran. The tool passes the command unchanged to your shell. You can ask for a particular command, a script or a result. Settings, saved memories, documentation and separately connected MCP services have their own interfaces.
 
 | Request | Example command | When it runs |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ Franki has one built-in computer tool. The model calls `computer__run_command` a
 | “Rename groceries to shopping.” | `mv -- groceries shopping` | After approval |
 | “Delete shopping.” | `rm -- shopping` | After approval. Franki keeps no recovery copy. |
 
-For a destructive command, listen to the proposed action. The live **Debug log → Confirmations** line shows the full command and working directory. [Approve or cancel](security.md) using the same browser tab or Echo that requested the action. Approval covers that exact command once, including any operations combined in it. A change to a checked file, directory or setting can invalidate the request.
+For a destructive command, review the proposed action in Chat or listen to the spoken prompt. The live **Debug log → Confirmations** line shows the full command and working directory. [Approve or cancel](security.md) using the same browser tab or Echo that requested the action. Approval covers that exact command once, including any operations combined in it. A change to a checked file, directory or setting can invalidate the request.
 
 ## How the shell runs
 
@@ -81,7 +81,7 @@ Each call starts a fresh, noninteractive shell with `-c`. Franki uses `$SHELL`, 
 
 Programs inherit the receiver’s environment and privileges. For example, a Python script can write files directly, even when its output paths are calculated at runtime. Linux permissions, mount options and access to services still apply. Shell startup files, aliases and environment variables may differ from an interactive terminal. The command receives no interactive input. Franki cannot answer a terminal password prompt.
 
-Franki checks common shell operations and asks the model to flag destructive commands. These checks decide when to request [spoken approval](security.md). They do not limit what a running program can do. A script or computed path can have effects Franki cannot anticipate. For a follow-up, a literal filename helps Franki identify and verify what changed.
+Franki checks common shell operations and asks the model to flag destructive commands. These checks decide when to request [approval](security.md). They do not limit what a running program can do. A script or computed path can have effects Franki cannot anticipate. For a follow-up, a literal filename helps Franki identify and verify what changed.
 
 The shell operates on the original files. Host file watchers see changes as they happen. Linux auditing can record executed programs and system calls according to your host configuration. Franki does not add commands to your interactive shell history. Franki’s persistent security log omits command text and output.
 
@@ -89,19 +89,29 @@ For scripts, the model can supply up to 32 literal output paths in `write_paths`
 
 The default timeout is 30 seconds, adjustable from 1 to 3,600 seconds per call. A timeout or cancellation stops the command’s process group. Prior changes can remain, and detached jobs can continue. Check the result before repeating a command.
 
-Franki retains up to 32 KiB each of standard output and standard error. [Provider privacy](providers.md) controls whether the model can receive command output. Franki can speak up to 500 characters of private output locally.
+Franki retains up to 32 KiB each of standard output and standard error. [Provider privacy](providers.md) controls whether the model can receive command output. For a routine command with private output, Franki can display or speak up to 500 characters locally.
 
 ## Connect an external MCP server
 
-Franki includes the `memory`, `computer` and `docs` servers. To add another service, get its Streamable HTTP endpoint.
+Franki includes the `memory`, `computer`, `utilities` and `docs` servers. To add another service, get its Streamable HTTP endpoint.
 
 1. In **Memory & MCP tools → Add MCP server**, enter a unique name and final Streamable HTTP URL. Built-in names are reserved. Omit credentials and query strings. Redirects are unsupported.
 2. For authentication, enter a **Bearer token** or choose **Add header** for each custom HTTP header. For Exa, use `https://mcp.exa.ai/mcp`, enter `x-api-key` and paste the API key as its value. Both methods require HTTPS outside loopback.
-3. Choose **Save MCP servers → Review tools**. Check each description. **Deny** is the default. **Confirm** requires spoken approval. **Allow** permits immediate calls. Choose **Save permissions** and check **Enabled external tools**.
+3. Choose **Save MCP servers → Review tools**. Check each description. **Deny** is the default. **Confirm** requires approval in Chat or by voice. **Allow** permits immediate calls. Choose **Save permissions** and check **Enabled external tools**.
 
 Permissions apply to each server and tool name. On every external server, Franki blocks `activate_tool` and `activate_tools`. It requires at least **Confirm** for `fetch`, `run_command`, `write_file`, `move_file`, `trash_file` and `forget_memory`. Other tools can change or delete data immediately if you choose **Allow**. Review what each tool does before granting access.
 
 Changing a server’s name or URL resets grants and credentials. Otherwise, blank values keep saved secrets for matching names. To delete a header, choose **Remove header** and save. Turning off [file sharing](providers.md) pauses external tools.
+
+### Editing existing records and documents
+
+Chat and voice use the same checks for external MCP integrations. Give the integration name, the exact resource path or ID and the section or fields to change. For example, “Update ticket T1 in tracker to closed.” Check the proposed target and values before approving.
+
+For a supported edit, Franki reads the target, submits one change under the tool's saved permission and reads the same target again. A **verified** reply means the returned content or fields matched the proposed values. Review the proposal for accuracy. Verification cannot tell whether the model understood your instructions.
+
+- The integration needs a stable target and a matching read tool marked read-only with **Allow** permission. Franki can check replacement text and simple record fields. Unfamiliar schemas, commands and other operations may lack this support.
+- For a document with sections, ask to go “section by section.” Franki uses the outline and a scoped replacement with a check against the prior text. Each section needs its own approval when the write tool is set to **Confirm**.
+- If verification fails, stay in the same conversation and say “check again.” Franki repeats only the read. Check the remote resource before requesting another edit. **New chat**, switching conversations or connections, changing settings and restarting can clear the in-memory task. Cross-turn follow-up needs conversation sharing.
 
 ### Example with an external Obsidian MCP server
 

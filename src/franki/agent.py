@@ -8,6 +8,7 @@ from langchain_core.messages.utils import count_tokens_approximately
 from langsmith import tracing_context
 
 from franki.confirmation import PromptRequired
+from franki.mcp_edits import UNSAVED
 from franki.resources import Usage, digest
 from franki.shell import referenced_outputs
 from franki.timing import CallTrace, actor, current
@@ -124,6 +125,10 @@ class Agent:
         if self.toolbox and self.toolbox.is_current and not self.toolbox.is_current():
             raise ResponseError("This recording was superseded. Check any completed actions.")
         extra = ""
+        if edits := getattr(self.toolbox, "edits", None):
+            extra += edits.instructions()
+            if edits.correcting:
+                extra += " No change has been verified. Only if the user requested an edit and supplied enough details, use permitted tools to perform it. Otherwise ask for clarification. Do not advance to the next section."
         if self.pending_checks:
             extra += (
                 " Verify the result against the original request with a separate read-only "
@@ -189,6 +194,7 @@ class Agent:
 
     async def converse(self, approved):
         """Keep each assistant message with all its results, even across approvals."""
+        edits = getattr(self.toolbox, "edits", None)
         while True:
             if approved is None:
                 await self.reason()
@@ -200,8 +206,18 @@ class Agent:
                         continue
                     self.usage.reason = "verification incomplete"
                     return "The command ran, but I couldn't verify the result."
+                if edits and edits.needs_correction(self.answer):
+                    if edits.correcting:
+                        return edits.problem or UNSAVED
+                    if edits.problem:
+                        return edits.problem
+                    edits.correcting = True
+                    event("verify", "No verified edit · requesting correction")
+                    continue
                 return self.answer
             while self.calls:
+                if edits and edits.answer:
+                    return edits.answer
                 if approved is not None:
                     if self.specialist:
                         try:
@@ -226,9 +242,11 @@ class Agent:
                         self.original_request = self.toolbox.capabilities.original
                     self.specialist = getattr(self.toolbox, "pending_specialist", None)
                     self.toolbox.continuation = self
-                    event("agent", "Paused for spoken approval")
+                    event("agent", "Paused for approval")
                     raise
                 self.observe(json.loads(reply.content))
+                if edits and edits.answer:
+                    return edits.answer
 
     async def drive(self, request, toolbox, provider, approved=None, *, prepare=None):
         self.request = request

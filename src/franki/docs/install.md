@@ -6,7 +6,7 @@ Franki runs on a Linux computer that stays on while you use it. Run it as a regu
 
 - **Host** — A local browser, [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.12 or 3.13. The project selects Python 3.12 and uv can install it. Allow several GiB of disk space for packages and models, plus room for recordings. Initial downloads need internet access.
 - **Browser voice** — A microphone and audio output on the host. The browser must support microphone access and Web Audio. You can use the browser without Home Assistant, an Echo or an external MCP server.
-- **Spoken answers** — An [OpenAI API key or Ollama server](providers.md). You can test recording and transcription before choosing a model.
+- **Chat and spoken answers** — An [OpenAI API key or Ollama server](providers.md). You can test recording and transcription before choosing a model.
 - **Optional Echo** — The [original M5Stack ATOM Echo](https://docs.m5stack.com/en/atom/Atom_Voice) with ESP32-PICO-D4, a USB data cable, 2.4 GHz Wi-Fi, a reachable NTP time server and a way to reserve addresses and restrict incoming LAN traffic. The [firmware build](firmware.md) needs additional disk space and downloads.
 
 ## Get the project
@@ -26,7 +26,7 @@ pipx install uv
 pipx ensurepath
 ```
 
-## Install and verify the speech models
+## Install Franki and optional speech models
 
 From the project root, create the private data directory and [sync the locked environment](https://docs.astral.sh/uv/concepts/projects/sync/).
 
@@ -35,6 +35,11 @@ uv --version
 uv python install 3.12
 mkdir -p -m 700 .local
 uv sync --locked
+```
+
+For chat alone, continue to the next section. For voice, download and verify the speech models before recording.
+
+```sh
 uv run --no-sync python -m franki.assets
 ```
 
@@ -60,15 +65,15 @@ cat .local/admin.key
 
 Enter the key under **Sign in**. Keep the key private. The Echo uses a separate pairing key. Reloading the page or restarting the host requires another sign-in. A session expires after 30 minutes.
 
-## Check permissions before speaking
+## Check permissions before your first request
 
 1. Open **Franki configuration → Memory & MCP tools**. **Enable computer tools** starts checked. Commands run with your Linux account’s permissions. To disable the shell, clear the checkbox and wait for the disabled status. The change saves immediately.
-2. Open **Provider privacy**. All three boxes start checked. Choose the data you want to share and press **Save settings**. The selected provider still receives the transcript and character prompt when generating an answer.
+2. Open **Provider privacy**. All three boxes start checked. Choose the data you want to share and press **Save settings**. The selected provider still receives the message or transcript and character prompt when generating an answer.
 3. Review **Storage and retention**. Zero days keeps a category indefinitely. [Storage and recovery](operations.md) explains what expires and how the separate memory archive works.
 
 ## Choose your next step
 
-- **Browser** — [Choose a model](providers.md), then [try Talk](index.md). **Waiting for ATOM Echo** is normal on a browser-only installation.
+- **Browser** — [Choose a model](providers.md), then [try Chat or Talk](index.md). **Waiting for ATOM Echo** is normal on a browser-only installation.
 - **Echo** — [Flash the firmware](firmware.md), then [pair and connect](network.md). Keep the audio service on loopback until the LAN restrictions are in place.
 
 ## Restart or change the data directory

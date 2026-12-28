@@ -1,4 +1,4 @@
-"""One-shot spoken consent bound to live capture and acknowledged playback."""
+"""One-shot consent bound to the requesting chat or voice connection."""
 
 import asyncio
 import json
@@ -159,8 +159,13 @@ async def details(box, server, tool, args):
                 raise CannotConfirm from None
             finally:
                 store.close()
+            source = (
+                "chat message"
+                if sources["recording"].startswith("chat-")
+                else "recording and transcript"
+            )
             return {"entry": entry, "sources": sources}, (
-                "Permanently delete the original recording and transcript and forget the "
+                f"Permanently delete the original {source} and forget the "
                 f"conversation about {entry['topic'][:80]}, ending in ID {entry['id'][-6:]}"
             )
         if entry["kind"] == "summary":
@@ -173,6 +178,8 @@ async def details(box, server, tool, args):
             f"Forget one whole {kind} about {entry['topic'][:80]}, ending in ID {entry['id'][-6:]}",
         )
 
+    if args.get("targetType") == "heading" and args.get("operation") == "replace":
+        return {}, f"{server}, replace section {args.get('target')} in {args.get('path')}"
     fields = []
     for key, value in args.items():
         if key in {"expectedContent", "expected_content"}:
@@ -286,12 +293,14 @@ class VoiceConfirmations:
             {k: v for k, v in args.items() if k not in {"expected_content", "expectedContent"}},
             ensure_ascii=False,
         )
+        prompt = self.prompt_for(self.prompt_timing) or f"{self.action.summary}. {REPLY_GUIDANCE}"
+        if getattr(self.original, "chat", False):
+            prompt = self.action.summary
         return {
             "recording": self.original.recording.name,
             "timestamp": self.phase_started,
             "tool": f"{self.action.server}.{self.action.tool}",
-            "prompt": self.prompt_for(self.prompt_timing)
-            or f"{self.action.summary}. {REPLY_GUIDANCE}",
+            "prompt": prompt,
             "detail": detail,
             "seconds_left": None
             if self.prompt_timing is not None
@@ -311,6 +320,11 @@ class VoiceConfirmations:
             return
         if not played or text != expected:
             self.reset("playback_failed")
+            return
+        self.presented(timing)
+
+    def presented(self, timing):
+        if self.prompt_timing is not timing or not self.valid():
             return
         self.prompt_timing = None
         if self.deadline is None:
@@ -343,7 +357,11 @@ class VoiceConfirmations:
         self.action = Action(
             alias, server, tool, json.dumps(args), box.schemas[alias], state, summary
         )
-        self.audit(self.action, "requested", "awaiting_playback")
+        self.audit(
+            self.action,
+            "requested",
+            "awaiting_display" if getattr(timing, "chat", False) else "awaiting_playback",
+        )
         raise PromptRequired
 
     async def execute(self, registry, timing, text, result, *, activity=None, approved=None):
@@ -419,6 +437,8 @@ class VoiceConfirmations:
                 output = json.loads(await box.execute_confirmed(action))
                 if activity is not None:
                     activity.extend(box.activity)
+                if box.edits and box.edits.answer:
+                    return box.edits.answer
                 if (
                     approved is not None
                     and output.get("ok")
@@ -444,12 +464,14 @@ class VoiceConfirmations:
 def outcome(action, output):
     data = output.get("result")
     if not output.get("ok"):
+        if output.get("reason"):
+            return output["error"]
         if isinstance(data, dict) and data.get("timed_out"):
             return "The command timed out. Check for partial changes before retrying."
         return "The action failed. Check for partial changes before retrying."
     if action.server == "memory":
         if data.get("sources_removed"):
-            return "I forgot the conversation and removed the original recording and transcript."
+            return "I forgot the conversation and removed its original source files."
         return "I forgot that entry." if data.get("deleted") else "I couldn't find that entry."
     if action.server == "computer":
         if data.get("removed") and action.state["operation"] == "delete":

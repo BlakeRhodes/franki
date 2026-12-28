@@ -20,7 +20,8 @@ from uuid import uuid4
 from aiohttp import WSMsgType, web
 
 from franki import browser_voice, documentation, echo_tls, retention, working
-from franki.admin import VOICE_SESSION, Administration
+from franki.admin import BROWSER_SESSION, Administration
+from franki.browser_chat import BrowserChat
 from franki.confirmation import VoiceConfirmations
 from franki.conversation import Conversations
 from franki.embeddings import PROVIDER_ERRORS, VectorIndex
@@ -149,7 +150,7 @@ class Receiver:
             if worker is not None:
                 worker.confirmations = self.confirmations
         self.turns = None
-        if speech and responses and responses.conversations:
+        if responses and responses.conversations:
             self.turns = responses.turns = VoiceTurns(self.settings, self.confirmations)
         self.echo_ip = echo_ip
         self.connections = MinuteLimit(12)
@@ -157,6 +158,7 @@ class Receiver:
         self.rejected_sources = MinuteLimit(5)
         self.captures = MinuteLimit(12)
         self.capturing = None
+        self.chat_pending = None
         previous = sorted(self.recordings.glob("*.wav"), key=lambda path: path.stat().st_mtime)
         if previous:
             self.last_recording = previous[-1].name
@@ -239,26 +241,37 @@ class Receiver:
             self.connection = None
         return ws
 
-    async def browser_audio(self, request, admin):
-        if self.browser.connection is not None:
-            raise web.HTTPConflict(text="Another browser tab is using voice.")
-        token = request[VOICE_SESSION]
+    async def browser_socket(self, request, admin):
+        chat = request.path == "/chat"
+        token = request[BROWSER_SESSION]
+        key = (token, request.path)
+        if key in admin.sockets or (not chat and self.browser.connection is not None):
+            raise web.HTTPConflict(text="Browser connection already in use.")
         deadline, _ = admin.sessions[token]
-        ws = web.WebSocketResponse(protocols=("franki-voice",), heartbeat=20, max_msg_size=4096)
-        self.browser.connect(ws)
-        admin.voice_sockets[token] = ws
+        protocol = "franki-chat" if chat else "franki-voice"
+        ws = web.WebSocketResponse(
+            protocols=(protocol,), heartbeat=20, max_msg_size=65536 if chat else 4096
+        )
+        if not chat:
+            self.browser.connect(ws)
+        admin.sockets[key] = ws
+
+        def authorized():
+            return token in admin.sessions and admin.clock() < deadline
+
         try:
             await ws.prepare(request)
             async with asyncio.timeout(deadline - admin.clock()):
-                await self.voice_loop(
-                    ws, self.browser, lambda: token in admin.sessions and admin.clock() < deadline
-                )
+                if chat:
+                    await BrowserChat(self, ws).run(authorized)
+                else:
+                    await self.voice_loop(ws, self.browser, authorized)
         except TimeoutError:
             await ws.close(code=1008, message=b"Session expired")
         finally:
-            if admin.voice_sockets.get(token) is ws:
-                admin.voice_sockets.pop(token)
-            self.browser.disconnect(ws)
+            admin.sockets.pop(key, None)
+            if not chat:
+                self.browser.disconnect(ws)
         return ws
 
     async def voice_loop(self, ws, speaker, authorized):
@@ -312,7 +325,8 @@ class Receiver:
                             continue
                         if action == "start" and pcm is None:
                             if (
-                                other.capturing
+                                self.chat_pending is not None
+                                or other.capturing
                                 or other.playing
                                 or other.feedback.active
                                 or (
@@ -517,12 +531,12 @@ class Receiver:
         app = web.Application(middlewares=[local_only], client_max_size=512 * 1024)
         app.on_response_prepare.append(protect_response)
 
-        async def talk(request):
-            return await self.browser_audio(request, admin)
+        async def browser(request):
+            return await self.browser_socket(request, admin)
 
         async def close_browser(app):
-            if self.browser.connection is not None:
-                await self.browser.connection.close(code=1001)
+            for ws in list(admin.sockets.values()):
+                await ws.close(code=1001)
 
         app.on_shutdown.append(close_browser)
 
@@ -884,7 +898,9 @@ class Receiver:
                     "speech.json",
                     "timing.json",
                 }:
-                    path = self.recordings / (stem + ".wav")
+                    path = self.recordings / (
+                        stem + (".json" if stem.startswith("chat-") else ".wav")
+                    )
                 else:
                     continue
                 try:
@@ -907,7 +923,7 @@ class Receiver:
                         "transcription": TranscriptionWorker.result(path)
                         if path.exists() or path.with_suffix(".json").exists()
                         else {"status": "removed"},
-                        "audio_available": path.is_file(),
+                        "audio_available": path.suffix == ".wav" and path.is_file(),
                         "response": ResponseWorker.result(path),
                         "speech": SpeechWorker.result(path),
                         "timing": TurnTiming.snapshot(path),
@@ -933,8 +949,9 @@ class Receiver:
             app.router.add_get(path, documentation.guide)
         app.router.add_post("/login", admin.login)
         app.router.add_post("/logout", admin.logout)
-        app.router.add_post("/talk-ticket", admin.voice_ticket)
-        app.router.add_get("/talk", talk)
+        for path in ("/talk", "/chat"):
+            app.router.add_post(path + "-ticket", admin.socket_ticket)
+            app.router.add_get(path, browser)
         app.router.add_post("/reveal-key", reveal)
         app.router.add_post("/retry-recording", retry)
         app.router.add_static("/static/", ROOT / "static")

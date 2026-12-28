@@ -25,6 +25,7 @@ actor = ContextVar("call_actor", default="")
 
 class TurnTiming:
     def __init__(self, recording: Path, origin: str, started: float | None = None):
+        self.chat = origin == "chat"
         self.device_session = None
         self.speaker = None
         self.on_result = None

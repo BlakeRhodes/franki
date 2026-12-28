@@ -31,7 +31,6 @@ CORE = {
 # Entry points for multi-step operations. Rank these by their purpose rather
 # than incidental terms in argument schemas (e.g. "color" on a canvas node).
 ENTRY_POINTS = {
-    "obsidian__delegate": "obsidian vault notes canvases tags backlinks projects",
     "computer__delegate": "computer shell terminal directory folder rename mkdir",
     "memory__forget": "forget erase",
     "computer__run_command": "shell terminal directory folder rename mkdir",

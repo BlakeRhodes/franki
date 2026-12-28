@@ -1,6 +1,6 @@
 # Conversations, knowledge and forgetting
 
-The browser and Echo share one local archive. With [memory sharing](providers.md) enabled, Franki chooses a conversation for each request. Try “Help me plan a trip to Venice,” followed by “How about in May?” Switch subjects, then say “Let’s go back to the Venice trip.” To force a fresh start, say “Start a new conversation.”
+Chat, browser voice and the Echo share one local archive. With [memory sharing](providers.md) enabled, Franki chooses a conversation for each request. Try “Help me plan a trip to Venice,” followed by “How about in May?” Switch subjects, then say “Let’s go back to the Venice trip.” To force a fresh start, choose **New chat** before sending a message or say “Start a new conversation.”
 
 ## Conversation & memory
 
@@ -12,13 +12,21 @@ Open **Franki configuration → Conversation & memory**. Enter a whole number, s
 
 The reply model sees short previews of the active conversation and up to five alternatives when routing. It can ask for clarification. The answer receives only the selected conversation’s working history, including available summaries, pending tasks and recent complete exchanges. A fresh conversation has no earlier dialogue. Relevant knowledge and archived excerpts can still inform the answer. Provider capacity, tool schemas, the request and space for a reply determine how much fits.
 
+## Why does Franki ask for a topic?
+
+You can ask a question directly. With memory sharing on, Franki chooses which saved conversation to use for each message. A single Chat view can contain several conversations. Signing in opens an empty view, but a recent voice or chat conversation may still be active.
+
+If several conversations seem relevant or the selected one conflicts with the words in your question, Franki may ask “Which conversation did you mean?” This stops the request before Franki answers or uses tools. A common word shared with an older conversation can trigger the question unnecessarily.
+
+For a follow-up, name the subject and repeat the request. For a standalone question, choose **New chat** and send it again. This skips conversation selection for that message. Saved knowledge and archive excerpts remain eligible under your sharing settings.
+
 ## What Franki learns
 
 Say “I prefer green tea in the morning.” After Franki finishes speaking, give the background worker time to process it. Try “What tea do I prefer?” and “How do you know?” To correct it, say “Actually, I prefer black tea in the morning now, instead of green tea.”
 
-The reply provider can receive completed exchanges and related knowledge for summarization and extraction. These extra requests can incur charges. Franki looks for facts, preferences, relationships, decisions, project information and commitments. Each automatic entry links to supporting exchanges. Repetition can add evidence, a clear correction can replace an older entry, and conflicting information can be marked uncertain. Review sources before relying on a memory. Models can miss details or misinterpret a statement. Avoid speaking secrets.
+The reply provider can receive completed exchanges and related knowledge for summarization and extraction. These extra requests can incur charges. Franki looks for facts, preferences, relationships, decisions, project information and commitments. Each automatic entry links to supporting exchanges. Repetition can add evidence, a clear correction can replace an older entry, and conflicting information can be marked uncertain. Review sources before relying on a memory. Models can miss details or misinterpret a statement. Avoid sharing secrets.
 
-Turning off memory sharing disables automatic history, routing, learning and indexing. Franki still keeps a local archive. A private exchange remains unavailable to automatic recall. Pending eligible work can resume after restart. Completed tool names and observed file changes can accompany eligible history. Raw transcripts and spoken answers may contain private data.
+Turning off memory sharing disables automatic history, routing, learning and indexing. Franki still keeps a local archive. A private exchange remains unavailable to automatic recall. Pending eligible work can resume after restart. Completed tool names and observed file changes can accompany eligible history. Messages, transcripts and replies may contain private data.
 
 ## Semantic search
 
@@ -43,9 +51,9 @@ Expand an exchange to inspect up to two neighboring turns on each side. Choose *
 
 ## Forget something
 
-Ask “Find the saved note about my tea preference and forget it.” Listen to the proposed scope and [confirm](security.md) only the intended deletion. Forgetting a learned note also forgets its supporting exchanges in the archive. An exchange may contain other details. Forgetting an exchange invalidates dependent knowledge, summaries, queued work and vectors. Rebuilding the index cannot restore a forgotten record.
+Ask “Find the saved note about my tea preference and forget it.” Review the proposed scope and [confirm](security.md) only the intended deletion. Forgetting a learned note also forgets its supporting exchanges in the archive. An exchange may contain other details. Forgetting an exchange invalidates dependent knowledge, summaries, queued work and vectors. Rebuilding the index cannot restore a forgotten record.
 
-Normal forgetting leaves the original files. To remove source files too, ask Franki to **forget the exchange and permanently delete its original recording and transcript**. Check that the confirmation mentions both operations. Franki rechecks the files before deletion. Neither operation removes audit records, generated reply files, backups, copies already sent to a provider or independent mentions in other conversations. See [storage and recovery](operations.md).
+Normal forgetting leaves the original files. To remove source files too, ask Franki to forget the exchange and permanently delete the original chat message or the original recording and transcript. Check that the confirmation mentions both operations. Franki rechecks the files before deletion. Neither operation removes audit records, generated reply files, backups, copies already sent to a provider or independent mentions in other conversations. See [storage and recovery](operations.md).
 
 ## Use a separate local MCP client
 
@@ -55,4 +63,4 @@ For trusted integrations only, the local memory server provides `remember_memory
 uv run --no-sync python -m franki.memory_mcp --database .local/memory.sqlite3
 ```
 
-An independent client with database access operates outside the voice confirmation flow. Stop it before backing up or restoring the database.
+An independent client with database access operates outside Franki’s chat and voice confirmation flow. Stop it before backing up or restoring the database.

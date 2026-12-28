@@ -1,21 +1,31 @@
 # Logs and troubleshooting
 
-Start at **Debug log** on the signed-in host. Select **Latest request** to follow new recordings, or pick a specific request by time, ID and transcript. **All requests** shows concurrent work together with security events. Try a short question with no sensitive details.
+Start at **Debug log** on the signed-in host. Select **Latest request** to follow new messages and recordings, or pick a specific request by time, ID and text. **All requests** shows concurrent work together with security events. Try a short question with no sensitive details.
 
 ## Read the console
 
-The newest lines are at the bottom. **Live** checks about once a second while the log is visible. Several events can arrive in one update. The log sorts them by when they happened, including fractions of a millisecond that the display rounds down. Scroll up, select text or press **Live** to pause. Press **Paused** to resume at the latest page. **Wrap** switches line wrapping. **Copy** includes matching lines, including private transcripts and replies. It omits the temporary line with live approval details.
+The newest lines are at the bottom. **Live** checks about once a second while the log is visible. Several events can arrive in one update. The log sorts them by when they happened, including fractions of a millisecond that the display rounds down. Scroll up, select text or press **Live** to pause. Press **Paused** to resume at the latest page. **Wrap** switches line wrapping. **Copy** includes matching lines, including private chat messages, transcripts and replies. It omits the temporary line with live approval details.
 
 - **INFO+** shows the normal flow, warnings and errors. Choose **WARN+** or **ERROR** to narrow it down. **DEBUG+** adds stage times.
-- **Older** and **Newer** page through 20 recordings at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
-- Choose **Model and tool calls** to follow numbered requests, including topic selection, specialist work and spoken reply repairs. A start line appears before a result is available. Match the recording ID and call number to the outcome and duration. Voice detection, transcription and speech synthesis also appear here. The model usage total counts language model calls.
-- Choose **Tools** to see available tools, numbered calls and outcomes. Match a start and completion by recording ID and call number. A denied call never ran. A confirmation request waits for a separate voice reply. Retries and startup recovery have no tools.
+- **Older** and **Newer** page through 20 requests at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
+- Choose **Model and tool calls** to follow numbered requests, including topic selection, specialist work and reply repairs. A start line appears before a result is available. Match the request ID and call number to the outcome and duration. Voice detection, transcription and speech synthesis also appear here. The model usage total counts language model calls.
+- Choose **Tools** to see available tools, numbered calls and outcomes. Match a start and completion by request ID and call number. A denied call never ran. For a confirmation, use the buttons in the originating chat or reply by voice on the original device. Retries and startup recovery have no tools.
 - For an external lookup, check the entire request for a successful call to that server. Tool discovery lists available actions. The final model reply can have zero tool calls even when an earlier step used a tool.
-- Choose **Agent and working sounds** for request starts, checks and interruptions. **DEBUG+** includes working sound clips. If Franki is silent, open **Franki configuration → Working sounds** and try **Preview in browser** or **Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
+- Choose **Agent and working sounds** for request starts, checks and interruptions. **DEBUG+** includes working sound clips. If working sounds are missing during a voice request, open **Franki configuration → Working sounds** and try **Preview in browser** or **Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
 - Choose **Confirmations** to follow requests, playback, unclear replies, approvals, cancellations, expiries and outcomes. The highlighted `franki.confirm` line shows details while a decision is pending. When the action ends, the history keeps its status without the private arguments.
-- Choose **Context** to inspect the history selected for a conversation. The `franki.context` line shows recent exchanges, older topic history, tool summaries, archive matches and estimated history tokens. At **DEBUG+** the latest 12 included recording IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
+- Choose **Context** to inspect the history selected for a conversation. The `franki.context` line shows recent exchanges, older topic history, tool summaries, archive matches and estimated history tokens. At **DEBUG+** the latest 12 included request IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
 - Times use the browser’s time zone. Older recordings may lack precise timings. A **Reply summary** at the response time means the call time is unknown. A retry replaces the previous attempt’s timing. New attempts have no event count limit. The log flags older histories that were truncated. [Response retention](operations.md) still applies.
-- **Security** and **Confirmations** show recent activity across requests. Their IDs identify device sessions, which can span multiple recordings.
+- **Security** and **Confirmations** show recent activity across requests. Their IDs identify connections, which can span multiple requests.
+
+## An external edit did not save
+
+Check **Debug log** for the write and a separate verification event. A successful lookup, approval or completed tool call alone cannot establish that the requested values were saved.
+
+- **Target not verified** — give the full path or record ID and a unique section. Check the integration's read-only tools and permissions.
+- **Target changed** — read the latest version and review a fresh proposal.
+- **Unverified or timed out** — the write may have taken effect. Say “check again” in the same conversation. Check the original service directly if the result remains uncertain.
+
+See [editing existing records and documents](tools.md) for supported tools.
 
 ## Find the stopping point
 
@@ -31,20 +41,27 @@ The newest lines are at the bottom. **Live** checks about once a second while th
 | Blue or red without a capture | Wait for red before speaking. After a tap, pause or tap again to send. After a hold, release to send. A broken connection discards an incomplete recording. Check storage, queue counts and security events. |
 | `franki.receiver` only | First-use downloads and loading take time. Check the terminal and model verification below. Listen to the matching WAV privately to check capture quality. |
 | `not_configured` or a provider error | Check [model selection](providers.md), key, account access or Ollama availability. Refresh installed models. Check that the model supports the required tools and structured output. |
-| `franki.response` completed but no sound | Check `franki.speech`. For a fresh recording, check Piper assets and the originating browser tab or [Echo connection](network.md). Browser retries have no audio. A newer recording can supersede a pending reply. |
-| A tool is missing or denied | Check [computer access](tools.md), provider sharing and external grants. Check audit availability and disk space. Try a fresh voice request. |
+| `franki.response` completed but no sound | Chat replies are silent. For a fresh recording, check `franki.speech`, Piper assets and the originating browser tab or [Echo connection](network.md). Browser retries have no audio. A newer recording can supersede a pending reply. |
+| A tool is missing or denied | Check [computer access](tools.md), provider sharing and external grants. Check audit availability and disk space. Try a fresh request. |
 | A shell command fails to write a file | Ask Franki to run `whoami`, `pwd` and `ls -ld` on the relevant folder. Check the account’s permissions, mount options and free space. Check the target before retrying in case a command partially succeeded. |
-| Franki misses a follow-up | Check **Debug log → Context** for the earlier recording, the history budget and any search warning. Review memory and file sharing. If a target is unclear, cancel and give the exact file path. |
+| Franki misses a follow-up | Check **Debug log → Context** for the earlier request, the history budget and any search warning. Review memory and file sharing. If a target is unclear, cancel and give the exact file path. |
+
+## Troubleshoot browser chat
+
+- **No reply.** Check the saved [reply model](providers.md). Under **Debug log → Chat and recordings**, find `franki.chat` and look for `franki.response` with the same ID. Chat skips transcription, working sounds and speech. If the connection closed, check for completed actions before sending again.
+- **Franki is busy.** Finish the current request or approval first. **Stop** interrupts a chat request. Commands already running can finish.
+- **Franki asks for a topic.** A **clarification** under **Debug log → Context** means conversation selection stopped before answering. Name the earlier subject, or choose **New chat** and repeat a standalone question. See [how Franki selects a conversation](memory.md).
+- **Messages disappeared.** Reloading, signing out or starting a new chat clears the view. Look under **Memory → Conversations** for saved exchanges.
 
 ## Browser voice
 
-- **Talk is unavailable.** Open [Franki](http://127.0.0.1:8766/) on the host and sign in. Finish any exchange on the Echo. If another tab owns voice, close it before trying again.
+- **Talk is unavailable.** Open [Franki](http://127.0.0.1:8766/) on the host and sign in. Finish any exchange in Chat or on the Echo. If another tab owns voice, close it before trying again.
 - **No microphone input.** Allow [microphone access](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia) and use a browser with Web Audio support. Check the input device in the browser and operating system. Wait for **Listening…** and watch the level meter. Keep this tab visible while recording.
 - **No sound.** Try **Franki configuration → Working sounds → Preview in browser**. This tests output without a microphone, model or Echo. If silent, check tab muting, volume and the selected output device. If the preview works, ask a fresh question and keep the tab open for playback. The first question may take longer while Whisper and Piper load.
 
 ## Why did the Echo stop listening?
 
-If recording ends as soon as you let go, check **ATOM Echo setup** for [tap to talk](firmware.md) support. Release in less than 0.8 seconds for a tap. Older firmware and receivers require holding the button. For a tapped recording, look under **Debug log → Recordings** for a `franki.receiver` line.
+If recording ends as soon as you let go, check **ATOM Echo setup** for [tap to talk](firmware.md) support. Release in less than 0.8 seconds for a tap. Older firmware and receivers require holding the button. For a tapped recording, look under **Debug log → Chat and recordings** for a `franki.receiver` line.
 
 | Tap to talk message | What happened |
 | --- | --- |
@@ -57,17 +74,19 @@ If background voices keep the light red, tap again to send. The separate `franki
 
 ## Why didn’t Franki accept my confirmation?
 
-Open **Debug log → Confirmations**. Clear the text filter, choose **INFO+** and return to **Live**. The highlighted line appears while an action is pending. Reply by voice on the same Echo or browser tab and check the outcome in the log.
+Open **Debug log → Confirmations**. Clear the text filter, choose **INFO+** and return to **Live**. The highlighted line appears while an action is pending. For Chat, use **Approve** or **Cancel** in the original tab within 60 seconds. For a voice request, reply by voice on the same Echo or browser tab. Check the outcome in the log.
 
 - A message to wait for the Echo or the same browser tab to finish speaking means the prompt is still playing or awaiting playback. Once you see **Awaiting confirmation**, make a fresh recording saying “Yes” or “Cancel”.
 - If Franki asks again, listen to the prompt and reply within the original 60 seconds. Tap again after speaking to send sooner. The time includes transcription and validation.
-- An expired request, a changed target or an interrupted connection requires a fresh request. Check the outcome before repeating an action. See [spoken approval](security.md).
+- An expired request, a changed target or an interrupted connection requires a fresh request. Check the outcome before repeating an action. See [approval rules](security.md).
 
-## What does Retry latest do?
+## What does Retry latest recording do?
 
-**Retry latest** targets the host’s newest recording, even if you selected a different request in the log. Return to **Live**, check **Latest request** and verify the transcript before retrying. The recording needs a completed transcript, a configured model, no pending reply for that recording and no pending confirmation.
+**Retry latest recording** targets the host’s newest voice recording, even if **Latest request** shows a chat message. Check the recording ID in the confirmation dialog before retrying. The recording needs a completed transcript, a configured model, no pending reply for that recording and no pending confirmation.
 
-A retry can incur provider charges and replace the saved reply and timings. It skips tools and earlier conversation context. It cannot approve an action.
+To repeat a chat request, send it again in Chat. A new message can use tools. Check for completed actions before repeating a request.
+
+A recording retry can incur provider charges and replace the saved reply and timings. It skips tools and earlier conversation context. It cannot approve an action.
 
 For a browser recording, the new reply appears in the log. Speech shows `offline` because the retry has no authenticated destination. It will not play in the browser or on the Echo. Make a fresh recording to test playback.
 
@@ -81,7 +100,7 @@ Franki checks pinned sizes and SHA-256 digests. If a named asset fails verificat
 
 ## Measure latency
 
-In `franki.speech`, **firstAudio** is the time in milliseconds from the host receiving the end of a fresh recording until the first playback acknowledgement. It approximates playback start. Retries measure from the new attempt. **playback** includes speaking time.
+For Chat, **DEBUG+** shows the time from message receipt to reply. For voice, **firstAudio** in `franki.speech` is the time in milliseconds from the host receiving the end of a fresh recording until the first playback acknowledgement. It approximates playback start. Retries measure from the new attempt. **playback** includes speaking time.
 
 At **DEBUG+**, compare queue waits, transcription, topic selection, MCP discovery, generation, synthesis and audio delivery. Model and tool calls are included in generation. First-use model loading is included in transcription or synthesis. Avoid adding substeps to their parents. Compare a cold start with a few similar follow-up requests.
 
@@ -89,8 +108,8 @@ The latest attempt’s `.timing.json` stores elapsed seconds, stage counts, mile
 
 ## Limits that can delay work
 
-- Per rolling minute the configured Echo can make 12 connection attempts and five failed authentications. It shares 12 recording starts with the browser. Reconnecting does not reset these limits.
+- Per rolling minute the configured Echo can make 12 connection attempts and five failed authentications. The host shares a limit of 12 requests per minute across Echo and browser recording starts, chat messages and chat approval decisions. Reconnecting does not reset these limits.
 - Transcription, response and speech each queue up to eight jobs. Check the storage and queue line below the console.
 - Individual commands and tool calls have timeouts. Under **Debug log → Agent and working sounds**, check model requests, tool attempts, elapsed time and the outcome. Providers can omit usage information.
 - Up to eight external servers are supported. Discovery allows eight pages, 128 tools and 512 KiB of catalog data per server, with 256 tools total. MCP streams are limited to 1 MiB and provider tool results to 128 KiB. Request smaller pages.
-- Admin configuration requests have a 512 KiB limit. Shorten large prompts and retry.
+- Chat accepts up to 8,192 characters per message. Admin configuration requests have a 512 KiB limit. Shorten large prompts and retry.

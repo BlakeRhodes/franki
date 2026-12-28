@@ -2,7 +2,17 @@
 
 [Install the host](install.md) and sign in at [Franki](http://127.0.0.1:8766/) on the Linux computer. You can use a browser, an original M5Stack ATOM Echo or both. They share the same settings, [memory archive](memory.md) and tool permissions.
 
-> **Review [security and confirmations](security.md) before speaking.** Computer tools start enabled. Anyone using the signed-in browser or paired Echo can request commands with the Linux account’s permissions. Some commands run immediately. To disable the shell, clear **Franki configuration → Memory & MCP tools → Enable computer tools**.
+> **Review [security and confirmations](security.md) before your first request.** Computer tools start enabled. Anyone using the signed-in browser or paired Echo can request commands with the Linux account’s permissions. Some commands run immediately. To disable the shell, clear **Franki configuration → Memory & MCP tools → Enable computer tools**.
+
+## Chat in the browser
+
+[Choose a model](providers.md), then open **Chat**. Type “What is two plus two?” and press **Enter** or **Send**. Use **Shift+Enter** for a new line. Try “And double that?” for a follow-up. Written replies appear in this tab. Chat needs no microphone and plays no audio.
+
+You can ask directly without naming a topic. Franki can [select a saved conversation](memory.md) even when you see an empty Chat view.
+
+**New chat** clears the visible messages and starts a fresh conversation on your next send. [Memory](memory.md) can still supply relevant knowledge and archive excerpts. Reloading or signing out clears the view. Find saved exchanges under **Memory → Conversations**.
+
+Finish one request before switching between chat and voice. **Stop** interrupts a chat request. A command already running may finish. For [actions that need approval](security.md), review the details and choose **Approve** or **Cancel** in the same chat within 60 seconds.
 
 ## Make your first recording
 
