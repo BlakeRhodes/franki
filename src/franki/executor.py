@@ -3,7 +3,9 @@
 import asyncio
 import os
 import signal
+from time import monotonic
 
+from franki import verification
 from franki.shell import plan_command, snapshot
 
 OUTPUT_LIMIT = 32_768
@@ -19,18 +21,41 @@ async def capture(stream):
     return data.decode("utf-8", errors="replace"), truncated
 
 
-async def execute(arguments, approved_state=None):
-    plan = plan_command(**arguments)
+async def execute(arguments, approved_state=None, *, request="", toolbox=None):
+    def current_plan():
+        if toolbox is not None and approved_state is None:
+            return toolbox.policy.computer_plan(arguments, toolbox.request)
+        return plan_command(**arguments)
+
+    plan = current_plan()
     if plan.destructive or approved_state is not None:
         if approved_state is None:
             raise PermissionError("Missing approval state.")
         if approved_state != plan.approval():
             raise ValueError("Command or target changed since approval.")
 
+    started = monotonic()
+    try:
+        async with asyncio.timeout(verification.SECONDS):
+            outputs = await asyncio.to_thread(
+                verification.prepare, plan, arguments.get("verification"), request
+            )
+    except TimeoutError:
+        outputs = [verification.Output("change", plan.folder)]
+    if (
+        plan.argv
+        and plan.argv[0] == "/usr/bin/sed"
+        and (len(outputs) != 1 or outputs[0].expected is None or outputs[0].checks)
+    ):
+        raise ValueError(
+            "Could not verify a matching text change. Nothing ran. Read the file again."
+        )
+    # Inspection can take time. A new overwrite or a changed approval is still blocked.
+    if (outputs or plan.argv) and current_plan() != plan:
+        raise ValueError("Command or target changed before execution.")
+    elapsed = monotonic() - started
     process = await asyncio.create_subprocess_exec(
-        plan.shell,
-        "-c",
-        plan.command,
+        *(plan.argv or (plan.shell, "-c", plan.command)),
         cwd=plan.folder,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
@@ -67,4 +92,12 @@ async def execute(arguments, approved_state=None):
             if after != before:
                 change = "created" if before is None else "removed" if after is None else "modified"
                 result.setdefault(change, []).append(path)
+    started = monotonic()
+    try:
+        async with asyncio.timeout(verification.SECONDS):
+            report = await asyncio.to_thread(verification.finish, outputs, result)
+    except TimeoutError:
+        report = verification.finish([verification.Output("change", plan.folder)], result)
+    report["duration_ms"] = round((elapsed + monotonic() - started) * 1000, 2)
+    result["verification"] = report
     return result

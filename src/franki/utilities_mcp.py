@@ -10,10 +10,11 @@ from decimal import Decimal, DecimalException, localcontext
 from functools import cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from mcp.server import Server
 from mcp.types import Tool
 from pint import UnitRegistry
 from pint.errors import PintError
+
+from franki.builtin_mcp import tool_server
 
 OPERATORS = {
     ast.Add: operator.add,
@@ -196,7 +197,7 @@ def tool(function, description, properties, required=()):
     return Tool(
         name=function.__name__,
         description=description,
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": properties,
             "required": list(required),
@@ -252,14 +253,7 @@ FUNCTIONS_BY_NAME = {
 
 
 def create_server():
-    server = Server("franki utilities")
-
-    @server.list_tools()
-    async def list_tools():
-        return TOOLS
-
-    @server.call_tool()
-    async def call_tool(name, arguments):
+    async def call_tool(name, arguments, approved):
         if name not in FUNCTIONS_BY_NAME:
             raise ValueError("Unknown utility.")
         try:
@@ -273,4 +267,4 @@ def create_server():
                 "Unknown or incompatible units. Check the dimensions and symbols."
             ) from None
 
-    return server
+    return tool_server("franki utilities", TOOLS, call_tool)

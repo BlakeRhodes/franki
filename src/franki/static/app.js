@@ -304,8 +304,8 @@ function filterEntries(entries, source, level, search, request = '') {
     (source === 'all' || entry.source === source || (source === 'confirmation' && entry.logger === 'confirm') ||
       (source === 'calls' && (entry.call || entry.logger === 'tools' ||
         (entry.logger === 'agent' && /model request \d+/i.test(entry.line)))) ||
-      (source === 'tools' && ['tools','mcp','capability','specialist'].includes(entry.logger)) ||
-      (source === 'agent' && ['agent', 'audio', 'verify', 'capability', 'specialist'].includes(entry.logger)) ||
+      (source === 'tools' && ['tools','mcp','capability'].includes(entry.logger)) ||
+      (source === 'agent' && ['agent', 'audio', 'verify', 'capability'].includes(entry.logger)) ||
       (source === 'context' && ['topic', 'context'].includes(entry.logger))) &&
     levels.indexOf(entry.level) >= levels.indexOf(level) &&
     (!query || entry.line.toLowerCase().includes(query)));
@@ -985,17 +985,21 @@ async function policyRequest(url, body) {
 }
 
 const computerSwitch = field('computer-enabled');
-computerSwitch.onchange = async () => {
-  computerSwitch.disabled = true;
-  try {
-    const data = await policyRequest('/tool-policy', {computer_enabled:computerSwitch.checked});
-    computerSwitch.checked = data.computer_enabled;
-    field('computer-status').textContent = computerSwitch.checked ? 'Computer tools enabled.' : 'Computer tools disabled.';
-  } catch (error) {
-    computerSwitch.checked = !computerSwitch.checked;
-    field('computer-status').textContent = error.message;
-  } finally { computerSwitch.disabled = false; }
-};
+const strictApprovals = field('strict-computer-approvals');
+for (const [control, key] of [[computerSwitch, 'computer_enabled'], [strictApprovals, 'strict_computer_approvals']]) {
+  control.onchange = async () => {
+    control.disabled = true;
+    try {
+      const data = await policyRequest('/tool-policy', {[key]:control.checked});
+      control.checked = data[key];
+      const label = control === computerSwitch ? 'Computer tools' : 'Strict approvals';
+      field('computer-status').textContent = label + (control.checked ? ' enabled.' : ' disabled.');
+    } catch (error) {
+      control.checked = !control.checked;
+      field('computer-status').textContent = error.message;
+    } finally { control.disabled = false; }
+  };
+}
 
 async function reviewTools(row) {
   const identity = {server:row.querySelector('[data-field="name"]').value,
@@ -1241,6 +1245,8 @@ async function loadMcpSettings() {
     const data = await readJson(await api('/mcp-settings'));
     computerSwitch.checked = data.computer_enabled;
     computerSwitch.disabled = false;
+    strictApprovals.checked = data.strict_computer_approvals;
+    strictApprovals.disabled = false;
     renderInventory(data.servers);
     if (!drafts.has('web-settings')) renderWebSettings(data.servers, data.web_search);
     if (drafts.has('mcp-settings')) return;
@@ -1427,17 +1433,15 @@ async function manageFlags(values) {
       : await readJson(await api('/feature-flags'));
     if (values) drafts.delete('feature-flags');
     const labels = {
-      mcp_subagents:'Use a separate subagent for each external MCP server',
-      computer_specialist:'Delegate computer operations to the computer specialist',
       memory_consolidation:'Combine memory search and retrieval',
-      supervisor_tool_selection:'Show all primary capabilities to franki (requires all built-in options above)'
+      supervisor_tool_selection:'Show all primary capabilities to franki (requires combined memory search)'
     };
     const list = field('flag-list');
     list.replaceChildren();
     const inputs = {};
     function update() {
       const primary = inputs.supervisor_tool_selection;
-      primary.disabled = Object.values(inputs).some(i => i !== primary && i !== inputs.mcp_subagents && !i.checked);
+      primary.disabled = !inputs.memory_consolidation.checked;
       if (primary.disabled) primary.checked = false;
     }
     for (const [key, label] of Object.entries(labels)) {

@@ -19,6 +19,25 @@ OFF = FeatureFlags().public()
 ALL = dict.fromkeys(OFF, True)
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+def test_retired_routing_flags_are_ignored(tmp_path, legacy):
+    settings = Settings(tmp_path)
+    settings.commit(
+        {
+            **settings.data,
+            "feature_flags": dict(ALL, mcp_subagents=legacy, computer_specialist=legacy),
+        }
+    )
+    reloaded = Settings(tmp_path)
+    assert set(reloaded.feature_flags.public()) == {
+        "memory_consolidation",
+        "supervisor_tool_selection",
+    }
+    assert reloaded.feature_flags.public() == ALL
+    reloaded.save_feature_flags(OFF)
+    assert Settings(tmp_path).data["feature_flags"] == OFF
+
+
 async def test_routing_configuration_is_private_atomic_and_persistent(tmp_path):
     receiver = Receiver(tmp_path)
     settings = receiver.settings
@@ -36,7 +55,9 @@ async def test_routing_configuration_is_private_atomic_and_persistent(tmp_path):
         for bad in (
             {},
             dict(OFF, unknown=False),
-            dict(OFF, computer_specialist=1),
+            dict(OFF, mcp_subagents=True),
+            dict(OFF, computer_specialist=True),
+            dict(OFF, memory_consolidation=1),
             dict(OFF, supervisor_tool_selection=True),
         ):
             assert (await client.post(url, headers=headers, json=bad)).status == 400
@@ -56,13 +77,11 @@ async def test_supervisor_catalog_and_hidden_tool_dispatch(tmp_path):
         Capabilities(
             box,
             FeatureFlags(**ALL),
-            ResponseClient(),
-            settings.response,
             "Hi",
         )
         box.select_tools("Hi")
         assert names(box) == {
-            "computer__delegate",
+            "computer__run_command",
             "memory__remember",
             "memory__recall",
             "memory__forget",
@@ -80,7 +99,7 @@ async def test_supervisor_catalog_and_hidden_tool_dispatch(tmp_path):
         }
         for name in (
             "tool_search",
-            "computer__run_command",
+            "computer__delegate",
             "memory__search_memory",
         ):
             assert not json.loads(await box.call(name, {}))["ok"]
@@ -89,7 +108,7 @@ async def test_supervisor_catalog_and_hidden_tool_dispatch(tmp_path):
 
 
 @pytest.mark.parametrize("provider", ["openai", "ollama"])
-async def test_obsidian_isolated_lookup_and_revocation(tmp_path, provider):
+async def test_direct_lookup_and_revocation(tmp_path, provider):
     settings = Settings(tmp_path)
     spec = {
         "name": "obsidian",
@@ -103,8 +122,8 @@ async def test_obsidian_isolated_lookup_and_revocation(tmp_path, provider):
             Tool(
                 name=name,
                 description="Read heading",
-                annotations=ToolAnnotations(readOnlyHint=name == "get_note_outline"),
-                inputSchema={"type": "object"},
+                annotations=ToolAnnotations(read_only_hint=name == "get_note_outline"),
+                input_schema={"type": "object"},
             )
             for name in spec["permissions"]
         ]
@@ -117,142 +136,38 @@ async def test_obsidian_isolated_lookup_and_revocation(tmp_path, provider):
     async with registry.open() as box:
         await box.add("obsidian", session)
         client = ResponseClient()
-        steps = iter(
-            [
-                tool("obsidian__delegate", {"request": "Read heading"}),
-                tool("obsidian__get_note_outline", {}),
-                reply("First heading"),
-                reply("Done"),
-            ]
-        )
-
-        async def provider_call(messages, config, scope, extra):
-            if scope.domain:
-                assert names(scope) == {"obsidian__get_note_outline"}
-                assert "private-history" not in str(messages)
-            else:
-                assert "obsidian__delegate" in names(scope)
-                assert "private-tool-body" not in str(messages)
-                assert "obsidian__get_note_outline" not in names(scope)
-            return next(steps)
-
-        client.openai = client.ollama = provider_call
         settings.data["response"] = {"provider": provider, "model": "test"}
-        Capabilities(
-            box, FeatureFlags(mcp_subagents=True), client, settings.response, "Read Obsidian"
+        Capabilities(box, FeatureFlags(), "Read Obsidian")
+        model = client.openai = client.ollama = AsyncMock(
+            side_effect=[tool("obsidian__get_note_outline", {}), reply("First heading")]
         )
         assert (
-            await client.generate(
-                "Read Obsidian",
-                settings.response,
-                toolbox=box,
-                history=[{"role": "user", "content": "private-history"}],
-            )
-            == "Done"
+            await client.generate("Read Obsidian", settings.response, toolbox=box)
+            == "First heading"
         )
+        assert model.await_count == 2
+        assert all(call.args[2] is box for call in model.await_args_list)
+        assert "private-tool-body" in str(model.await_args.args[0])
+        assert "obsidian__get_note_outline" in names(box)
+        assert "obsidian__delete" not in names(box)
         session.call_tool.assert_awaited_once()
         spec["permissions"]["get_note_outline"] = "deny"
         box.refresh_tools()
-        assert "obsidian__delegate" not in names(box)
+        assert "obsidian__get_note_outline" not in names(box)
 
 
-@pytest.mark.parametrize("provider", ["openai", "ollama"])
-async def test_specialist_fits_two_searches_and_can_reload_an_evicted_tool(tmp_path, provider):
-    from franki.responses import tool_overhead
-
-    settings = Settings(tmp_path)
-    settings.data["response"] = {"provider": provider, "model": "test"}
-    tools = [
-        Tool(
-            name=f"{group}_{i}",
-            description=f"{group} lookup",
-            annotations=ToolAnnotations(readOnlyHint=True),
-            inputSchema={"type": "object", "description": "x" * 960},
-        )
-        for group, count in (("workspace", 10), ("outline", 5), ("section", 5), ("other", 1))
-        for i in range(count)
-    ]
-    spec = {
-        "name": "obsidian",
-        "url": "http://localhost",
-        "permissions": {t.name: "allow" for t in tools},
-    }
-    settings.data["mcp_servers"] = [spec]
-    session = AsyncMock()
-    session.list_tools.return_value = ListToolsResult(tools=tools)
-    session.call_tool.side_effect = [
-        CallToolResult(content=[TextContent(type="text", text="workspace evidence")]),
-        CallToolResult(content=[TextContent(type="text", text="large result " * 3000)]),
-    ]
-    registry = MCPRegistry(tmp_path / "memory.sqlite3", settings=settings)
-    registry.policy.servers["obsidian"] = spec
-    async with registry.open() as box:
-        await box.add("obsidian", session)
-        client = ResponseClient()
-        box.input_budget = 6144
-        box.context_capacity = 5400
-        calls = 0
-        initial = set()
-        missing = ""
-
-        async def request(messages, config, scope, extra):
-            nonlocal calls, initial, missing
-            if not scope.domain:
-                if calls:
-                    return reply("Done")
-                return tool("obsidian__delegate", {"request": "workspace"})
-            calls += 1
-            visible = names(scope)
-            assert "tool_search" in visible
-            assert tool_overhead(config, scope) < box.input_budget
-            assert "obsidian__other_0" not in visible
-            if calls == 1:
-                initial = visible - {"tool_search"}
-                assert len(initial) == 10
-                return tool(min(initial), {})
-            if calls == 5:
-                assert "earlier_rounds" in messages[0]["content"]
-                assert missing in messages[0]["content"]
-                assert "large result" not in str(messages)
-                return reply("Read complete")
-            assert "workspace evidence" in str(messages)
-            if calls == 2:
-                first = tool("tool_search", {"query": "outline"})
-                second = tool("tool_search", {"query": "section"})
-                first.calls.extend(second.calls)
-                first.continuation.extend(second.continuation)
-                return first
-            if calls == 3:
-                assert len(visible) < 21
-                for item in messages[-2:]:
-                    hits = json.loads(item.get("output") or item["content"])["result"]["matches"]
-                    assert len(hits) == 5 and hits[0] in visible
-                missing = min(initial - visible)
-                return tool("tool_search", {"query": missing})
-            assert calls == 4 and missing in visible
-            return tool(missing, {})
-
-        client.openai = client.ollama = request
-        Capabilities(box, FeatureFlags(mcp_subagents=True), client, settings.response, "workspace")
-        assert await client.generate("workspace", settings.response, toolbox=box) == "Done"
-        assert calls == 5
-        assert session.call_tool.await_count == 2
-
-
-async def test_nested_approvals_survive_flag_change(tmp_path, monkeypatch):
+async def test_direct_command_approvals_survive_flag_change(tmp_path, monkeypatch):
     (tmp_path / "a").write_text("old")
     (tmp_path / "b").write_text("old")
     steps = [
-        tool("computer__delegate", {"request": "Update both files"}),
         command("printf first > a"),
         command("cat a"),
         command("printf second > b"),
         command("cat b"),
-        reply("Verified both."),
         reply("Updated both."),
     ]
     async with echo(tmp_path, monkeypatch, steps) as h:
-        h.settings.save_feature_flags(dict(OFF, computer_specialist=True))
+        h.settings.save_feature_flags(ALL)
         first = await h.say("Use the terminal to replace both files.")
         assert h.result(first)["confirmation"] == "requested"
         h.settings.save_feature_flags(OFF)
@@ -263,7 +178,7 @@ async def test_nested_approvals_survive_flag_change(tmp_path, monkeypatch):
         third = await h.say("Sure!")
         assert h.result(third)["text"] == "Updated both."
         assert (tmp_path / "b").read_text() == "second"
-        assert h.provider.await_count == 7
+        assert h.provider.await_count == 5
 
 
 async def test_memory_aliases_search_read_and_confirm_forgetting(tmp_path, monkeypatch):
@@ -287,46 +202,21 @@ async def test_memory_aliases_search_read_and_confirm_forgetting(tmp_path, monke
         assert not h.store.read(ref)["found"]
 
 
-async def test_declining_specialist_write_ends_both_loops(tmp_path, monkeypatch):
+async def test_declining_direct_write_with_all_flags_enabled(tmp_path, monkeypatch):
     (tmp_path / "a").write_text("original")
-    steps = [tool("computer__delegate", {"request": "Change a"}), command("printf updated > a")]
+    steps = [command("printf updated > a")]
     async with echo(tmp_path, monkeypatch, steps) as h:
         h.settings.save_feature_flags(ALL)
         assert h.result(await h.say("Update file a."))["confirmation"] == "requested"
         await h.say("No.")
-        assert h.voice.action is None and h.provider.await_count == 2
+        assert h.voice.action is None and h.provider.await_count == 1
         assert (tmp_path / "a").read_text() == "original"
-
-
-async def test_delegation_cannot_access_another_domain_or_invent_success(tmp_path, monkeypatch):
-    steps = iter(
-        [
-            tool("computer__delegate", {"request": "check time"}),
-            tool("docs__lookup", {}),
-            reply("Done."),
-            reply("Unable to verify."),
-        ]
-    )
-
-    def provider(messages, config, scope, extra):
-        step = next(steps)
-        if step.answer == "Unable to verify.":
-            assert "No successful specialist operation" in str(messages)
-        return step
-
-    async with echo(tmp_path, monkeypatch, provider) as h:
-        h.settings.save_feature_flags(ALL)
-        timing = await h.say("Check the time.")
-        assert h.result(timing)["text"] == "Unable to verify."
-        assert not h.result(timing)["tools_used"]
 
 
 async def test_internal_narration_repaired_without_repeating_operation(tmp_path, monkeypatch):
     calls = iter(
         [
-            tool("computer__delegate", {"request": "Show time"}),
             command("printf 123"),
-            reply("123"),
             reply("The user wants me to report the time."),
             reply("123"),
         ]
@@ -342,24 +232,19 @@ async def test_internal_narration_repaired_without_repeating_operation(tmp_path,
         h.settings.save_feature_flags(ALL)
         t = await h.say("Get the time.")
         assert h.result(t)["text"] == "123"
-        brief = json.loads(h.provider.await_args_list[1].args[0][0]["content"])["assignment"]
-        assert brief["operation"] == "command"
-        assert brief["objective"] == "Get the time." and brief["request"] == "Show time"
-        assert brief["constraints"] and brief["success_criteria"] and brief["verification"]
         assert [r["tool"] for r in h.result(t)["tools_used"]] == ["run_command"]
         assert h.provider.await_args.args[2] is None
         events = [e["message"] for e in t.data["events"] if e.get("call")]
         assert any(
-            "Model request 5 · spoken delivery repair" in e and "started" in e for e in events
+            "Model request 3 · spoken delivery repair" in e and "started" in e for e in events
         )
         assert any(
-            "Model request 5 · spoken delivery repair" in e and "returned" in e for e in events
+            "Model request 3 · spoken delivery repair" in e and "returned" in e for e in events
         )
 
 
 @pytest.mark.parametrize("full", [False, True])
-@pytest.mark.parametrize("delegate", [False, True])
-async def test_external_servers_are_independent_of_supervisor_selection(tmp_path, full, delegate):
+async def test_external_servers_are_independent_of_supervisor_selection(tmp_path, full):
     settings = Settings(tmp_path)
     servers = ["calendar", "tickets", "blocked"]
     registry = MCPRegistry(tmp_path / "memory.sqlite3", settings=settings)
@@ -379,8 +264,8 @@ async def test_external_servers_are_independent_of_supervisor_selection(tmp_path
                     Tool(
                         name="lookup",
                         description="Lookup",
-                        annotations=ToolAnnotations(readOnlyHint=True),
-                        inputSchema={"type": "object"},
+                        annotations=ToolAnnotations(read_only_hint=True),
+                        input_schema={"type": "object"},
                     )
                 ]
             )
@@ -388,32 +273,20 @@ async def test_external_servers_are_independent_of_supervisor_selection(tmp_path
                 content=[TextContent(type="text", text="Found")]
             )
             await box.add(server, session)
-        flags = FeatureFlags(**dict(ALL if full else OFF, mcp_subagents=delegate))
-        client = ResponseClient()
-        Capabilities(box, flags, client, settings.response, "Check calendar")
+        settings.data["feature_flags"] = dict(ALL if full else OFF, mcp_subagents=True)
+        Capabilities(box, settings.feature_flags, "Check calendar")
         box.select_tools("Check calendar")
-        visible = names(box)
         assert not any(name.startswith("blocked__") for name in box._eligible())
-        if not delegate:
-            assert "calendar__lookup" in box._eligible()
-            assert "calendar__delegate" not in box._eligible()
-            if full:
-                assert {"calendar__lookup", "tickets__lookup"} <= visible
-            return
-        assert {"calendar__delegate", "tickets__delegate"} <= visible
-        assert not json.loads(await box.call("calendar__lookup", {}))["ok"]
-        steps = iter([tool("calendar__lookup", {}), reply("Found")])
-
-        async def provider(messages, config, scope, extra):
-            assert names(scope) == {"calendar__lookup"}
-            assert not json.loads(await scope.call("tickets__lookup", {}))["ok"]
-            return next(steps)
-
-        client.openai = client.ollama = provider
-        assert json.loads(await box.call("calendar__delegate", {"request": "Lookup"}))["ok"]
+        assert {"calendar__lookup", "tickets__lookup"} <= box._eligible().keys()
+        assert not {"calendar__delegate", "tickets__delegate"} & box._eligible().keys()
+        assert "calendar__lookup" in names(box)
+        if full:
+            assert "tickets__lookup" in names(box)
+        assert not json.loads(await box.call("calendar__delegate", {"request": "Lookup"}))["ok"]
+        assert json.loads(await box.call("calendar__lookup", {}))["ok"]
         sessions["calendar"].call_tool.assert_awaited_once()
         sessions["tickets"].call_tool.assert_not_awaited()
         registry.policy.servers["calendar"]["permissions"]["lookup"] = "deny"
         box.refresh_tools()
-        assert "calendar__delegate" not in names(box)
-        assert "tickets__delegate" in names(box)
+        assert "calendar__lookup" not in names(box)
+        assert "tickets__lookup" in box._eligible()

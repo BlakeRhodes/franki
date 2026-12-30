@@ -20,7 +20,6 @@ current: ContextVar["TurnTiming | None"] = ContextVar("turn_timing", default=Non
 # A saved start without a matching finish (e.g. after a host restart) is history,
 # never evidence of a live operation.
 _live = WeakValueDictionary()
-actor = ContextVar("call_actor", default="")
 
 
 class TurnTiming:
@@ -219,9 +218,8 @@ class CallTrace:
 
     @classmethod
     def tool(cls, usage, name):
-        role = actor.get()
         label = f"#{usage.tools} {name.replace('__', '.', 1)}"
-        return cls("tools", label + (f" · {role}" if role else ""))
+        return cls("tools", label)
 
     def finish(self, outcome, level="INFO"):
         if not self.timing or self.timing.active.pop(self, None) is None:

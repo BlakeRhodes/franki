@@ -26,25 +26,27 @@ async def test_readback_verifies_generated_content(tmp_path, monkeypatch):
 
 async def test_verification_requires_the_correct_target(tmp_path, monkeypatch):
     steps = [
-        command("printf one > a && printf two > b"),
+        command(
+            'python3 -c \'open("a","w").write("one"); open("b","w").write("two")\'',
+            write_paths=["a", "b"],
+        ),
         command("cat a"),
         command("date"),
-        reply("Everything’s fine."),
         reply("Everything’s fine."),
     ]
     async with echo(tmp_path, monkeypatch, steps) as h:
         turn = await h.say("Write and verify both files.")
         assert "couldn't verify" in h.result(turn)["text"]
-        assert h.provider.await_count == 5
+        assert h.provider.await_count == 4
         assert "Verify the result" in h.provider.await_args_list[-1].args[-1]
-        assert "Checking outstanding work" in str(turn.data)
+        assert "1 outstanding" in str(turn.data)
 
 
 async def test_provider_can_recover_with_a_read_instead_of_repeating_the_write(
     tmp_path, monkeypatch
 ):
     steps = [
-        command("printf one > a"),
+        command('python3 -c \'print("one",end="")\' > a'),
         reply("All done."),
         command("cat ./a"),
         reply("It reads one."),
@@ -98,7 +100,11 @@ def test_large_results_trim_whole_rounds_and_keep_a_compact_summary():
         ],
     ]
     agent.observations = [{"tool": "computer__run_command", "ok": True, "modified": ["/a"]}]
-    agent.pending_checks.add("/a")
+    agent.pending_checks[("write", "/a", "review_contents")] = {
+        "target": "/a",
+        "check": "review_contents",
+        "attempts": 1,
+    }
     messages = agent.messages()
     assert len(messages) == 3 and messages[0]["role"] == "user"
     assert "unverified_paths" in messages[0]["content"] and "/a" in messages[0]["content"]

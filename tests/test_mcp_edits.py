@@ -13,7 +13,6 @@ from test_turns import echo, reply, tool
 from franki import mcp_tools
 from franki.mcp_edits import UNSAVED, UNVERIFIED, Edits, Interview
 from franki.responses import ResponseClient
-from franki.settings import FeatureFlags
 
 PATH = "Lab/Inventory.md"
 OLD = "| Device | Count |\n| --- | --- |\n| Tester | 1 |"
@@ -37,7 +36,7 @@ TOOLS = {
 }
 
 
-def configure(settings, monkeypatch, server, delegated=False, permission="confirm"):
+def configure(settings, monkeypatch, server, *, permission="confirm"):
     url = "http://example.invalid/mcp"
     settings.save_mcp_servers([{"name": server, "url": url}])
     settings.save_tool_policy(
@@ -49,15 +48,14 @@ def configure(settings, monkeypatch, server, delegated=False, permission="confir
             },
         }
     )
-    settings.save_feature_flags(FeatureFlags(mcp_subagents=delegated).public())
     session = AsyncMock()
     session.list_tools.return_value = ListToolsResult(
         tools=[
             Tool(
                 name=name,
-                inputSchema={"type": "object", "properties": {k: {} for k in keys}},
+                input_schema={"type": "object", "properties": {k: {} for k in keys}},
                 annotations=ToolAnnotations(
-                    readOnlyHint=name.startswith(("get", "search", "read"))
+                    read_only_hint=name.startswith(("get", "search", "read"))
                 ),
             )
             for name, keys in TOOLS.items()
@@ -73,7 +71,9 @@ def configure(settings, monkeypatch, server, delegated=False, permission="confir
 
 
 def result(value, error=False):
-    return CallToolResult(isError=error, content=[TextContent(type="text", text=json.dumps(value))])
+    return CallToolResult(
+        is_error=error, content=[TextContent(type="text", text=json.dumps(value))]
+    )
 
 
 def outline():
@@ -83,13 +83,13 @@ def outline():
 
 
 @pytest.mark.parametrize(
-    ("server", "delegated", "provider"),
-    [("obsidian", False, "openai"), ("journal", True, "ollama")],
+    ("server", "provider"),
+    [("obsidian", "openai"), ("journal", "ollama")],
 )
-async def test_section_interview(host, monkeypatch, server, delegated, provider):  # noqa: F811
+async def test_section_interview(host, monkeypatch, server, provider):  # noqa: F811
     settings = host.receiver.settings
     settings.data["response"]["provider"] = provider
-    session = configure(settings, monkeypatch, server, delegated)
+    session = configure(settings, monkeypatch, server)
     session.call_tool.side_effect = [
         result({"results": [{"path": PATH}]}),
         outline(),
@@ -102,26 +102,11 @@ async def test_section_interview(host, monkeypatch, server, delegated, provider)
     def call(name, args):
         return tool(server + "__" + name, args)
 
-    delegation = (
-        [
-            call(
-                "delegate",
-                {
-                    "request": "Search files by name Inventory, get note outline, read heading and patch if asked"
-                },
-            )
-        ]
-        if delegated
-        else []
-    )
     script = [
-        *delegation,
         call("search_files_by_name", {"query": "Inventory"}),
         call("get_note_outline", {"path": PATH}),
-        *([reply("Found two headings")] if delegated else []),
         reply("What is Devices used for?"),
         reply("Saved. Next!"),
-        *delegation,
         call("get_vault_file_partial", READ),
         call("patch_vault_file", WRITE),
         reply("New chat"),

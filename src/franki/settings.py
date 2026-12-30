@@ -83,8 +83,6 @@ class ResponseSettings:
 
 @dataclass(frozen=True)
 class FeatureFlags:
-    mcp_subagents: bool = False
-    computer_specialist: bool = False
     memory_consolidation: bool = False
     supervisor_tool_selection: bool = False
 
@@ -95,12 +93,8 @@ class FeatureFlags:
         values = self.public()
         if not all(type(v) is bool for v in values.values()):
             raise ValueError("Feature flags must be boolean.")
-        # External MCP routing is independent of the built-in workflows.
-        values.pop("mcp_subagents")
-        if self.supervisor_tool_selection and not all(values.values()):
-            raise ValueError(
-                "Enable computer delegation and combined memory search before showing all capabilities."
-            )
+        if self.supervisor_tool_selection and not self.memory_consolidation:
+            raise ValueError("Enable combined memory search before showing all capabilities.")
 
 
 class SettingsDraft:
@@ -117,7 +111,8 @@ class SettingsDraft:
 
     @property
     def feature_flags(self):
-        return FeatureFlags(**self.data.get("feature_flags", {}))
+        saved = self.data.get("feature_flags", {})
+        return FeatureFlags(**{key: saved[key] for key in FeatureFlags().public() if key in saved})
 
     def save_feature_flags(self, values):
         if not isinstance(values, dict) or values.keys() != FeatureFlags().public().keys():
@@ -165,6 +160,10 @@ class SettingsDraft:
     def computer_enabled(self) -> bool:
         return self.data.get("computer_enabled", True) is True
 
+    @property
+    def strict_computer_approvals(self) -> bool:
+        return self.data.get("strict_computer_approvals", False) is not False
+
     def configured_server(self, name, url):
         for server in self.mcp_servers:
             if server["name"] == name and server["url"] == url:
@@ -174,7 +173,9 @@ class SettingsDraft:
     def save_tool_policy(self, body):
         if not isinstance(body, dict):
             raise TypeError("Expected a policy object.")
-        if set(body) == {"computer_enabled"} and isinstance(body["computer_enabled"], bool):
+        if set(body) in ({"computer_enabled"}, {"strict_computer_approvals"}) and isinstance(
+            next(iter(body.values())), bool
+        ):
             self.commit({**self.data, **body})
             return
         if set(body) != {"server", "url", "permissions"}:

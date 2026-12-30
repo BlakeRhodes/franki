@@ -411,7 +411,7 @@ async def test_approval_rechecks_the_target_after_cd_and_through_a_link(shell, t
 
 
 def test_command_checks_are_independent_of_account_privileges(shell):
-    assert not plan_command("sudo -n date").destructive
+    assert plan_command("sudo -n date").destructive
     assert plan_command("sudo -n -u someone rm -- example").destructive
     assert not plan_command("rm -rf -- directory").simple_delete
 

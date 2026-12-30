@@ -60,7 +60,7 @@ For manual changes, open **franki configuration** in the signed-in browser. Use 
 | Voice recording | Set the maximum length of a spoken prompt for Talk and the Echo. |
 | [Working sounds](tools.md) | Adjust the delay, frequency and volume of grumbles. These changes save automatically. **Preview in browser** works without a microphone or Echo. |
 | [Storage and retention](operations.md) | Set the recording storage limit and choose when data expires. Zero days keeps a category indefinitely. |
-| [Feature flags](development.md) | Choose how franki delegates work and selects tools. |
+| [Feature flags](development.md) | Choose how franki handles computer operations and selects tools. |
 | [Memory & MCP tools](tools.md) | Switch computer access on or off, connect external servers, review permissions and configure [web search](web-search.md). Use the separate **Memory** tab to search the archive. |
 
 For backups and upgrades, see [storage and recovery](operations.md). For the source map and test commands, see [development](development.md).

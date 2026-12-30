@@ -29,7 +29,7 @@ All other settings changes through franki require approval. Ask for one group at
 | [External servers and permissions](tools.md) | Server name, URL and individual tool grants. Renaming, replacing or removing a server clears its credentials and grants and can reset web search. |
 | [Web search](web-search.md) | Enabled state, service, search tool, optional reader and result count. Enabling requires compatible tools with permission. |
 | [Storage and retention](operations.md) | Age limits and storage cap. Shorter retention can permanently delete existing files or audit events at cleanup. |
-| [Feature flags](development.md) | How franki delegates work, searches memory and selects tools for new requests. |
+| [Feature flags](development.md) | How franki searches memory and selects tools for new requests. |
 
 - In **Chat**, choose **Approve** or **Cancel** in the original tab within 60 seconds. Typing “yes” cannot approve a change.
 - For voice, wait until the prompt finishes. Start a new recording on the same Talk tab or Echo and say “Yes” or “Cancel” within 60 seconds. Review long proposals under **Debug log → Confirmations**. If the details are incomplete, cancel.

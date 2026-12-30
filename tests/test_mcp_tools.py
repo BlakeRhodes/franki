@@ -1,14 +1,28 @@
 import asyncio
 import json
+import sys
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
 import anyio
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from langchain_core.messages import ToolMessage
-from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
+from mcp import Client, StdioServerParameters
+from mcp.server import Server
+from mcp.shared.memory import create_client_server_memory_streams
+from mcp.types import (
+    HEADER_MISMATCH,
+    LATEST_PROTOCOL_VERSION,
+    CallToolResult,
+    ListToolsResult,
+    TextContent,
+    Tool,
+    ToolAnnotations,
+)
 
-from franki.mcp_tools import MCPRegistry, Toolbox, tool_alias
+from franki.mcp_tools import HTTPMCPConnection, MCPRegistry, Toolbox, tool_alias
 from franki.memory import MemoryStore
 from franki.policy import ToolPolicy
 from franki.receiver import Receiver
@@ -22,65 +36,144 @@ def mock_http_server(monkeypatch, failure_phase=None):
     trigger = anyio.Event()
     observed = {"closed": False}
 
+    async def fail_at(phase):
+        if failure_phase == phase:
+            trigger.set()
+            await asyncio.Future()  # A failed transport task cancels its owner.
+
+    async def list_tools(ctx, params):
+        await fail_at("discovery")
+        return ListToolsResult(
+            tools=[
+                Tool(
+                    name="search_vault",
+                    description="Search notes",
+                    input_schema={"type": "object", "properties": {"query": {"type": "string"}}},
+                )
+            ]
+        )
+
+    async def call_tool(ctx, params):
+        await fail_at("call")
+        assert params.name == "search_vault" and params.arguments == {"query": "example"}
+        return CallToolResult(
+            content=[TextContent(type="text", text='{"matches": ["Example.md"]}')]
+        )
+
     @asynccontextmanager
-    async def transport(url, **kwargs):
-        observed["headers"] = kwargs["headers"]
+    async def transport(url, *, http_client):
+        observed["headers"] = {
+            k: http_client.headers[k]
+            for k in ("Authorization", "X-Team", "x-api-key")
+            if k in http_client.headers
+        }
+        server = Server("notes", on_list_tools=list_tools, on_call_tool=call_tool)
+
+        async def background():
+            await trigger.wait()
+            raise ConnectionError("private-server-detail")
+
         try:
-            async with anyio.create_task_group() as group:
-
-                async def background():
-                    await trigger.wait()
-                    raise ConnectionError("private-server-detail")
-
+            async with (
+                create_client_server_memory_streams() as (client_streams, server_streams),
+                anyio.create_task_group() as group,
+            ):
                 if failure_phase:
                     group.start_soon(background)
-                yield (None, None, None)
+                await fail_at("initialize")
+                group.start_soon(
+                    server.run, *server_streams, server.create_initialization_options()
+                )
+                yield client_streams
                 group.cancel_scope.cancel()
         finally:
             observed["closed"] = True
 
-    class Session:
-        def __init__(self, *args, **kwargs):
-            self.owner = None
-
-        async def __aenter__(self):
-            self.owner = asyncio.current_task()
-            return self
-
-        async def __aexit__(self, *args):
-            assert asyncio.current_task() is self.owner
-
-        async def fail_at(self, phase):
-            assert asyncio.current_task() is self.owner
-            if failure_phase == phase:
-                trigger.set()
-                await asyncio.Future()  # The failing SDK background task cancels its owner.
-
-        async def initialize(self):
-            await self.fail_at("initialize")
-
-        async def list_tools(self, **kwargs):
-            await self.fail_at("discovery")
-            return ListToolsResult(
-                tools=[
-                    Tool(
-                        name="search_vault",
-                        description="Search notes",
-                        inputSchema={"type": "object", "properties": {"query": {"type": "string"}}},
-                    )
-                ]
-            )
-
-        async def call_tool(self, name, arguments):
-            await self.fail_at("call")
-            assert name == "search_vault" and arguments == {"query": "example"}
-            return CallToolResult(
-                content=[TextContent(type="text", text='{"matches": ["Example.md"]}')]
-            )
-
-    monkeypatch.setattr(mcp_tools, "streamablehttp_client", transport)
-    monkeypatch.setattr(mcp_tools, "ClientSession", Session)
+    monkeypatch.setattr(mcp_tools, "streamable_http_client", transport)
     return observed
+
+
+async def test_streamable_http_discovery_pagination_and_single_attempt(tmp_path):
+    calls = []
+
+    async def endpoint(request):
+        body = await request.json()
+        method = body["method"]
+        params = body.get("params", {})
+        assert request.headers["Authorization"] == "Bearer disposable"
+        assert request.headers["Mcp-Method"] == method
+        calls.append((method, params.get("cursor")))
+        reply = {"jsonrpc": "2.0", "id": body["id"]}
+        if method == "server/discover":
+            reply["result"] = {
+                "supportedVersions": [LATEST_PROTOCOL_VERSION],
+                "capabilities": {"tools": {}},
+                "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "notes", "version": "1"}},
+            }
+        elif method == "tools/list":
+            if params.get("cursor") is None:
+                page = ListToolsResult(tools=[], next_cursor="page2")
+            else:
+                page = ListToolsResult(
+                    tools=[
+                        Tool(
+                            name="lookup",
+                            input_schema={"type": "object"},
+                            annotations=ToolAnnotations(read_only_hint=True),
+                        )
+                    ]
+                )
+            reply["result"] = page.model_dump(by_alias=True, exclude_none=True)
+        else:
+            assert method == "tools/call" and request.headers["Mcp-Name"] == "lookup"
+            if params["arguments"].get("changed"):
+                reply["error"] = {"code": HEADER_MISMATCH, "message": "private error"}
+            else:
+                reply["result"] = CallToolResult(
+                    content=[], structured_content={"count": 3}
+                ).model_dump(by_alias=True, exclude_none=True)
+        return web.json_response(reply)
+
+    app = web.Application()
+    app.router.add_post("/mcp", endpoint)
+    async with TestServer(app) as server:
+        spec = {
+            "name": "notes",
+            "url": str(server.make_url("/mcp")),
+            "token": "disposable",
+            "permissions": {"lookup": "allow"},
+        }
+        async with MCPRegistry(tmp_path / "memory.sqlite3", [spec]).open() as box:
+            assert not box.errors
+            assert box.routes["notes__lookup"][2].server_name == "notes"
+            assert "notes__lookup" in box.readers
+            assert json.loads(await box.call("notes__lookup", {}))["result"] == {"count": 3}
+            failed = await box.call("notes__lookup", {"changed": True})
+            assert not json.loads(failed)["ok"] and "private error" not in failed
+    assert calls == [
+        ("server/discover", None),
+        ("tools/list", None),
+        ("tools/list", "page2"),
+        ("tools/call", None),
+        ("tools/call", None),
+    ]
+
+
+async def test_mcp_rejects_same_origin_redirects():
+    paths = []
+
+    async def redirect(request):
+        paths.append(request.path)
+        raise web.HTTPTemporaryRedirect(location="/other")
+
+    app = web.Application()
+    app.router.add_post("/{path}", redirect)
+    async with TestServer(app) as server:
+        spec = {"url": str(server.make_url("/mcp")), "token": "disposable"}
+        with pytest.raises(ConnectionError):
+            async with HTTPMCPConnection(spec):
+                pytest.fail("Redirect accepted")
+    assert paths and set(paths) == {"/mcp"}
 
 
 async def test_http_mcp_auth_discovery_dispatch_and_error_cleanup(tmp_path, monkeypatch):
@@ -142,6 +235,23 @@ async def test_http_background_failure_cannot_cancel_agent_or_builtin_memory(
     assert observed["closed"]
 
 
+async def test_memory_stdio_validates_arguments_and_returns_structured_results(tmp_path):
+    server = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "franki.memory_mcp", "--database", str(tmp_path / "memory.sqlite3")],
+    )
+    async with Client(server, read_timeout_seconds=30) as client:
+        tools = (await client.list_tools()).tools
+        assert "remember_memory" in {tool.name for tool in tools}
+        invalid = await client.call_tool("remember_memory", {"topic": "private argument"})
+        assert invalid.is_error and "private argument" not in invalid.model_dump_json()
+        saved = await client.call_tool(
+            "remember_memory", {"topic": "Paint", "content": "Blue marker"}
+        )
+        assert saved.structured_content["saved"]
+        assert json.loads(saved.content[0].text) == saved.structured_content
+
+
 async def test_real_mcp_discovery_validation_persistence_and_retrieval(tmp_path):
     registry = MCPRegistry(tmp_path / "memory.sqlite3")
     async with registry.open() as tools:
@@ -187,7 +297,7 @@ async def test_unavailable_external_server_does_not_disable_local_memory(tmp_pat
     def offline(*args, **kwargs):
         raise ConnectionError("private-server-detail")
 
-    monkeypatch.setattr(mcp_tools, "streamablehttp_client", offline)
+    monkeypatch.setattr(mcp_tools, "streamable_http_client", offline)
     registry = MCPRegistry(
         tmp_path / "memory.sqlite3",
         [{"name": "devices", "url": "https://example.invalid/mcp", "token": "private-token"}],
@@ -313,6 +423,9 @@ def test_mcp_headers_never_move_to_a_different_server(tmp_path, change):
         {"hOsT": "example.invalid"},
         {"Content-Length": "1"},
         {"Mcp-Session-Id": "test"},
+        {"MCP-Method": "test"},
+        {"Mcp-Name": "test"},
+        {"mcp-param-key": "test"},
         {"Authorization": "conflict"},
     ],
 )
@@ -326,8 +439,6 @@ def test_invalid_mcp_headers_are_rejected_atomically(tmp_path, headers):
 
 
 async def test_mcp_headers_require_secure_destination_at_save_and_connect(tmp_path, monkeypatch):
-    from franki.mcp_tools import HTTPMCPConnection
-
     observed = mock_http_server(monkeypatch)
     settings = Settings(tmp_path)
     spec = {"name": "exa", "url": "http://example.invalid/mcp", "headers": {"x-api-key": "key"}}
@@ -398,13 +509,13 @@ async def test_real_mcp_forget_validation_deletion_and_persistence(tmp_path):
         assert not deleted["ok"]
     async with registry.memory_session() as session:
         # The storage backend still supports deletion for independent stdio clients.
-        assert (await session.call_tool("read_memory", {"memory_id": memory_id})).structuredContent[
-            "found"
-        ]
+        assert (
+            await session.call_tool("read_memory", {"memory_id": memory_id})
+        ).structured_content["found"]
         deleted = await session.call_tool("forget_memory", {"memory_id": memory_id})
-        assert deleted.structuredContent == {"deleted": True, "id": memory_id}
+        assert deleted.structured_content == {"deleted": True, "id": memory_id}
         missing = await session.call_tool("forget_memory", {"memory_id": memory_id})
-        assert missing.structuredContent["deleted"] is False
+        assert missing.structured_content["deleted"] is False
     async with registry.open() as tools:
         entry = json.loads(await tools.call("memory__read_memory", {"memory_id": memory_id}))
         assert entry["result"] == {"found": False}
@@ -417,8 +528,10 @@ async def test_langchain_calls_preserve_mcp_arguments_and_block_duplicate_ids(tm
     session = AsyncMock()
     args = {"self": 1, "config": "raw", "run_manager": False, "type": "tool_call", "args": {}}
     schema = {"type": "object", "properties": {key: {} for key in args}}
-    session.list_tools.return_value = ListToolsResult(tools=[Tool(name="save", inputSchema=schema)])
-    session.call_tool.return_value = CallToolResult(content=[], structuredContent={"saved": True})
+    session.list_tools.return_value = ListToolsResult(
+        tools=[Tool(name="save", input_schema=schema)]
+    )
+    session.call_tool.return_value = CallToolResult(content=[], structured_content={"saved": True})
     tools = Toolbox(ToolPolicy([spec]))
     await tools.add("local", session)
     assert tools.openai_tools()[0]["parameters"] == schema

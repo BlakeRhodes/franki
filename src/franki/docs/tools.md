@@ -10,19 +10,17 @@ franki checks connected tools and permissions at the start of a request. She sen
 
 If a tool is missing, franki can use `tool_search` to search the permitted catalog locally. Each search uses one tool attempt and returns up to five matches. Discovery never runs the selected actions or changes their permissions. Searches can add a round trip.
 
-When an external specialist has limited context, franki makes room for recent results by sending fewer tool definitions. She prioritizes the strongest matches from each new search and can look up an omitted tool again by name. **Debug log** shows when the selection shrinks.
-
-franki gives each specialist a written assignment with the objective, target, operation, relevant context, constraints, success criteria and verification steps. The specialist receives the assignment and current task details without the full conversation. franki checks tool results before reporting success. An assignment never grants permission to run a tool.
+franki calls permitted external MCP tools directly. The reply model receives the tool results in the current conversation. Tools set to **Confirm** still require your approval.
 
 In **Debug log**, look for the available tool count at connection time and the selected count on each model request. The selected count includes discovery when present. Schema token counts are local estimates. They exclude the conversation, instructions and tool results.
 
-See [Feature flags](development.md) for specialist routing and comparisons.
+See [Feature flags](development.md) for memory search and tool selection.
 
 ## PyCharm project discovery
 
 Open your project in PyCharm. Give `get_project_modules` **Allow** access and ask “Which modules are in the current PyCharm project?” franki checks open projects before supplying `projectPath`. With several open, name one or answer the numbered question in Chat or by voice. franki checks the selection again on reconnect. A closed project requires a fresh choice.
 
-External lookup specialists use tools marked read-only with **Allow** access. franki stops an immediate repeat of a failed external operation or three consecutive external failures. Check **Debug log → Tools** and check for partial changes before retrying.
+franki stops an immediate repeat of a failed external operation or three consecutive external failures. Check **Debug log → Tools** and check for partial changes before retrying.
 
 ## Check or change franki’s settings
 
@@ -76,7 +74,7 @@ Open **franki configuration → Memory & MCP tools → Enable computer tools**. 
 
 ## What you can ask
 
-franki has one built-in computer tool. The model calls `computer__run_command` and the log shows `computer.run_command`. With the **Computer** [feature flag](development.md) enabled, the main model uses `computer__delegate` and the specialist calls `computer__run_command`. Look for a successful `computer.run_command` to verify a host command actually ran. The tool passes the command unchanged to your shell. You can ask for a particular command, a script or a result. Settings, saved memories, documentation and separately connected MCP services have their own interfaces.
+Ask for a command, script or result. The model calls `computer__run_command`. Look for a successful `computer.run_command` in the log. For routine operations franki can run a fixed system utility with literal arguments and overwrite protection.
 
 | Request | Example command | When it runs |
 | --- | --- | --- |
@@ -86,14 +84,19 @@ franki has one built-in computer tool. The model calls `computer__run_command` a
 | “Read groceries.” | `cat -- groceries` | Immediately |
 | “Create a note called groceries with the word milk.” | `printf '%s\n' milk > groceries` | Immediately for a new file. Replacing a file requires approval. |
 | “Create a new note with 50 hot dog emojis.” | `python3 -c 'print("🌭" * 50, end="")' > hotdogs.md` | Immediately for a new file |
-| “Rename groceries to shopping.” | `mv -- groceries shopping` | After approval |
+| “Rename groceries to shopping.” | `mv -n -- groceries shopping` | Immediately if the destination is free |
+| “In shopping change milk to bread.” | `sed -i 's/milk/bread/' -- shopping` | Immediately for a recognized text edit. No recovery copy is kept. |
 | “Delete shopping.” | `rm -- shopping` | After approval. franki keeps no recovery copy. |
 
-For a destructive command, review the proposed action in Chat or listen to the spoken prompt. The live **Debug log → Confirmations** line shows the full command and working directory. [Approve or cancel](security.md) using the same browser tab or Echo that requested the action. Approval covers that exact command once, including any operations combined in it. A change to a checked file, directory or setting can invalidate the request.
+Name the file and text to change. Automatic edits support one literal substitution. Scripts, links and combined commands may need approval. A single copy or move can group several files going to one folder.
+
+To review these moves and edits first, select **Memory & MCP tools → Require approval for routine moves and edits**.
+
+Review the full command and working directory in **Debug log → Confirmations**. [Approve or cancel](security.md) in the original browser tab or on the requesting Echo. Approval covers the entire command once. A changed target or setting can invalidate it.
 
 ## How the shell runs
 
-Each call starts a fresh, noninteractive shell with `-c`. franki uses `$SHELL`, falling back to the account’s login shell and then `/bin/sh`. The starting directory defaults to home. Set `working_directory` to another directory by absolute path, relative to home or with `~/`. Commands can work across folders, links and mounted drives. Changes to shell variables and the current directory last for one call.
+Shell commands start a fresh, noninteractive shell with `-c`. franki uses `$SHELL`, falling back to the account’s login shell and then `/bin/sh`. The starting directory defaults to home. Set `working_directory` to another directory by absolute path, relative to home or with `~/`. Commands can work across folders, links and mounted drives. Changes to shell variables and the current directory last for one call.
 
 Programs inherit the receiver’s environment and privileges. For example, a Python script can write files directly, even when its output paths are calculated at runtime. Linux permissions, mount options and access to services still apply. Shell startup files, aliases and environment variables may differ from an interactive terminal. The command receives no interactive input. franki cannot answer a terminal password prompt.
 
@@ -101,7 +104,9 @@ franki checks common shell operations and asks the model to flag destructive com
 
 The shell operates on the original files. Host file watchers see changes as they happen. Linux auditing can record executed programs and system calls according to your host configuration. franki does not add commands to your interactive shell history. franki’s persistent security log omits command text and output.
 
-For scripts, the model can supply up to 32 literal output paths in `write_paths` on the same shell call. franki uses these for overwrite checks and to track observed changes. With result sharing on, franki looks for a separate read of detected new or modified files before reporting success. For example, she can count the characters in the new emoji file. A successful read still needs to match the request. Calculated filenames and unfamiliar commands can escape detection.
+franki checks common file changes locally. She can compare a copy or rename with the original, check literal text, inspect archive members and exclusions, and check CSV headers and rows. A successful exit alone cannot confirm the contents. The **Debug log** shows the kind of check, outcome, time and outstanding count.
+
+For scripts, the model can supply up to 32 literal output paths in `write_paths` for overwrite checks and verification. Optional `verification` entries add expectations for those outputs. With result sharing on, franki can request up to two read-only checks for unresolved work. She reports an observed mismatch or says what she couldn't confirm. Checks have time and size limits. Calculated paths, unfamiliar commands and requirements the model missed can escape detection.
 
 The default timeout is 30 seconds, adjustable from 1 to 3,600 seconds per call. A timeout or cancellation stops the command’s process group. Prior changes can remain, and detached jobs can continue. Check the result before repeating a command.
 

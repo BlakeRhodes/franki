@@ -94,13 +94,13 @@ async def test_debug_log_follows_active_request_beyond_first_page(tmp_path):
     timing.save("generating")
     token = current.set(timing)
     try:
-        with CallTrace.model(timing.usage, "external specialist"):
+        with CallTrace.model(timing.usage, "reply"):
             page = json.loads((await handler(request(query={"limit": "1"}))).body)
             assert page["next_offset"] == 1 and len(page["recordings"]) == 1
             page = json.loads((await handler(request(query={"offset": "1"}))).body)
             live = page["recordings"][0]["timing"]
             assert live["events"][-1]["message"].endswith("started")
-            assert live["active"][0]["label"] == "Model request 1 · external specialist"
+            assert live["active"][0]["label"] == "Model request 1 · reply"
             assert live["active"][0]["seconds"] >= 0
         page = json.loads((await handler(request(query={"offset": "1"}))).body)
         final = page["recordings"][0]["timing"]

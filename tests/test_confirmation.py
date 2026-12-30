@@ -496,7 +496,7 @@ async def test_external_approval_binds_schema_and_original_arguments(
 
     session = AsyncMock()
     schema = {"type": "object", "required": list(args)}
-    session.list_tools.return_value = ListToolsResult(tools=[Tool(name=tool, inputSchema=schema)])
+    session.list_tools.return_value = ListToolsResult(tools=[Tool(name=tool, input_schema=schema)])
     session.call_tool.return_value = CallToolResult(content=[])
 
     @asynccontextmanager
@@ -534,7 +534,7 @@ async def test_external_approval_binds_schema_and_original_arguments(
         return reply
 
     reply = await ask()
-    session.list_tools.return_value.tools[0].inputSchema["additionalProperties"] = True
+    session.list_tools.return_value.tools[0].input_schema["additionalProperties"] = True
     assert await voice.execute(registry, reply, "yes confirm", {}) == CHANGED
     reply = await ask()
     session.call_tool.assert_not_awaited()
@@ -665,5 +665,6 @@ async def test_script_can_request_confirmation_but_cannot_approve_itself(flow, t
     await propose("computer__run_command", {"command": command, "destructive": True})
     assert path.read_text() == "original"
     assert "write_text" in voice.public()["detail"]
-    assert await voice.execute(registry, record("Yes"), "Yes", {}) == "The command completed."
+    answer = await voice.execute(registry, record("Yes"), "Yes", {})
+    assert "couldn't verify" in answer and "report" in answer
     assert path.read_text() == "edited"

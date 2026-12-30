@@ -30,7 +30,7 @@ def project_error(text):
 
 
 def open_projects(result):
-    if not result.isError or len(result.content) != 1:
+    if not result.is_error or len(result.content) != 1:
         return None
     text = getattr(result.content[0], "text", "")
     if len(text) > 65536 or not project_error(text):

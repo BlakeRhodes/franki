@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 
-from franki.shell import plan_command
+from franki.routine import computer_plan
 
 
 class Decision(StrEnum):
@@ -98,6 +98,10 @@ class ToolPolicy:
             spec = current
         return external_decision(tool, spec.get("permissions"))
 
+    def computer_plan(self, arguments, request):
+        strict = self.settings is not None and self.settings.strict_computer_approvals
+        return computer_plan(arguments, request, strict)
+
     def authorize(self, server, tool, arguments, *, request=""):
         decision = self.classify(server, tool)
         if server == "settings" and decision is Decision.CONFIRM:
@@ -113,10 +117,11 @@ class ToolPolicy:
             "timeout",
             "destructive",
             "write_paths",
+            "verification",
         }:
             return Decision.DENY
         try:
-            plan = plan_command(**arguments)
+            plan = self.computer_plan(arguments, request)
         except (ValueError, TypeError, OSError, RuntimeError):
             return Decision.DENY
         arguments["working_directory"] = str(plan.folder)

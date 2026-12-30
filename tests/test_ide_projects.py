@@ -17,7 +17,7 @@ from franki.ide_projects import CLOSED, DISCOVERY_FAILED, NO_ACCESS, open_projec
 def projects(*paths):
     body = json.dumps({"projects": [{"path": path} for path in paths]})
     return CallToolResult(
-        isError=True,
+        is_error=True,
         content=[
             TextContent(
                 type="text",
@@ -30,9 +30,9 @@ def projects(*paths):
     )
 
 
-def connect(fixture, monkeypatch, delegated=False):
+def connect(fixture, monkeypatch):
     settings = fixture.receiver.settings
-    session = configure(settings, monkeypatch, "studio", delegated)
+    session = configure(settings, monkeypatch, "studio")
     session.server_name = "PyCharm MCP Server"
     permissions = {
         "get_project_modules": "allow",
@@ -48,11 +48,11 @@ def connect(fixture, monkeypatch, delegated=False):
     session.list_tools.return_value.tools = [
         Tool(
             name=name,
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {} if name == "other" else {"projectPath": {"type": "string"}},
             },
-            annotations=ToolAnnotations(readOnlyHint=True)
+            annotations=ToolAnnotations(read_only_hint=True)
             if name.startswith(("get_", "search_", "read_"))
             else None,
         )
@@ -61,14 +61,9 @@ def connect(fixture, monkeypatch, delegated=False):
     return session
 
 
-def delegate():
-    return tool("studio__delegate", {"objective": "lookup", "request": "List modules"})
-
-
-@pytest.mark.parametrize("delegated", [True, False])
 @pytest.mark.parametrize("provider", ["openai", "ollama"])
-async def test_current_project(host, monkeypatch, delegated, provider):  # noqa: F811
-    session = connect(host, monkeypatch, delegated)
+async def test_current_project(host, monkeypatch, provider):  # noqa: F811
+    session = connect(host, monkeypatch)
     host.receiver.settings.data["response"]["provider"] = provider
     session.call_tool.side_effect = [projects("/private/franki"), result("franki"), result("found")]
     steps = [
@@ -76,7 +71,7 @@ async def test_current_project(host, monkeypatch, delegated, provider):  # noqa:
         tool("studio__search_file", {}),
         reply("Found"),
     ]
-    model = use_model(host, [delegate(), *steps, reply("Found")] if delegated else steps)
+    model = use_model(host, steps)
     async with await chat(host) as ws:
         assert (await send(ws, text="List the current project modules in studio"))[
             "text"
@@ -89,13 +84,6 @@ async def test_current_project(host, monkeypatch, delegated, provider):  # noqa:
     for args in model.await_args_list:
         assert "private server text" not in str(args.args[0])
         assert "/private/franki" not in str(args.args[0])
-    if delegated:
-        child = model.await_args_list[1].args[2]
-        assert set(child._eligible()) == {
-            "studio__get_project_modules",
-            "studio__search_file",
-            "studio__read_file",
-        }
 
 
 @pytest.mark.parametrize("voice", [True, False])
@@ -143,9 +131,9 @@ async def test_choose_project_and_revalidate(host, monkeypatch, voice):  # noqa:
     ],
 )
 async def test_stop_before_unknown_target(host, monkeypatch, paths, request_text, expected):  # noqa: F811
-    session = connect(host, monkeypatch, True)
+    session = connect(host, monkeypatch)
     session.call_tool.return_value = projects(*paths)
-    use_model(host, [delegate(), tool("studio__get_project_modules", {})])
+    use_model(host, [tool("studio__get_project_modules", {})])
     async with await chat(host) as ws:
         answer = await send(ws, text=request_text)
         assert expected in answer["text"]
@@ -179,9 +167,8 @@ def test_untrusted_errors():
 
 
 @pytest.mark.parametrize("same", [False, True])
-@pytest.mark.parametrize("delegated", [False, True])
-async def test_failure_limit_propagates(host, monkeypatch, same, delegated):  # noqa: F811
-    session = connect(host, monkeypatch, delegated)
+async def test_failure_limit_propagates(host, monkeypatch, same):  # noqa: F811
+    session = connect(host, monkeypatch)
     session.server_name = "Different service"
     session.call_tool.return_value = result("private text", error=True)
     steps = [
@@ -190,7 +177,7 @@ async def test_failure_limit_propagates(host, monkeypatch, same, delegated):  # 
             ["read_file"] * 2 if same else ["read_file", "get_project_modules", "search_file"]
         )
     ]
-    use_model(host, [delegate(), *steps] if delegated else steps)
+    use_model(host, steps)
     async with await chat(host) as ws:
         answer = await send(ws, text="List the modules in studio")
         assert "I stopped" in answer["text"]

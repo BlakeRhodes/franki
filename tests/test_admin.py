@@ -170,7 +170,7 @@ async def test_credentials_never_follow_redirects_or_use_remote_http(tmp_path, m
     from franki import mcp_tools
 
     transport = AsyncMock()
-    monkeypatch.setattr(mcp_tools, "streamablehttp_client", transport)
+    monkeypatch.setattr(mcp_tools, "streamable_http_client", transport)
     async with MCPRegistry(tmp_path / "memory.sqlite3", [spec]).open() as box:
         assert box.errors == ["MCP server notes is unavailable."]
     transport.assert_not_called()

@@ -3,9 +3,9 @@
 import re
 from collections import Counter
 
-from mcp.server import Server
 from mcp.types import Tool
 
+from franki.builtin_mcp import tool_server
 from franki.documentation import GUIDES, read_guide
 
 COMMON_WORDS = {"a", "are", "do", "does", "how", "i", "is", "my", "the", "to", "what", "where"}
@@ -51,33 +51,28 @@ def lookup(guide=None, query=""):
 
 
 def create_server():
-    server = Server("franki documentation")
-
-    @server.list_tools()
-    async def list_tools():
-        return [
-            Tool(
-                name="lookup",
-                description=(
-                    "Look up franki's bundled documentation. Supply a few keywords in query "
-                    "for the three best matching sections, optionally within one page. "
-                    "Supply only guide to read it in full, or no arguments to list documentation pages."
-                ),
-                inputSchema={
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string", "maxLength": 200},
-                        "guide": {"type": "string", "enum": list(GUIDES)},
-                    },
-                    "additionalProperties": False,
+    tools = [
+        Tool(
+            name="lookup",
+            description=(
+                "Look up franki's bundled documentation. Supply a few keywords in query "
+                "for the three best matching sections, optionally within one page. "
+                "Supply only guide to read it in full, or no arguments to list documentation pages."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "maxLength": 200},
+                    "guide": {"type": "string", "enum": list(GUIDES)},
                 },
-            )
-        ]
+                "additionalProperties": False,
+            },
+        )
+    ]
 
-    @server.call_tool()
-    async def call_tool(name, arguments):
+    async def call_tool(name, arguments, approved):
         if name != "lookup":
             raise ValueError("Unknown documentation tool")
         return lookup(**arguments)
 
-    return server
+    return tool_server("franki documentation", tools, call_tool)

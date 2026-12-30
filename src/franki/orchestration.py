@@ -1,7 +1,7 @@
 """Conversation progress is volatile. Only the dispatcher can supply tool evidence."""
 
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 from franki.ide_projects import Projects
@@ -33,21 +33,6 @@ class ToolEvidence:
     outcome: str
 
 
-@dataclass(frozen=True)
-class Assignment:
-    """The supervisor's brief, kept separately from approvals and execution evidence."""
-
-    domain: str
-    objective: str
-    target: str
-    operation: str
-    request: str
-    context: str
-    constraints: str
-    success_criteria: str
-    verification: str
-
-
 @dataclass
 class TaskState:
     objective: str
@@ -62,8 +47,6 @@ class TaskState:
     evidence: list[ToolEvidence] = field(default_factory=list)
     session: str | None = None
     details: str = ""
-    assignment: Assignment | None = None
-    retry: Assignment | None = None
 
     def transition(self, phase, step="", blocker=""):
         if step:
@@ -94,8 +77,6 @@ class TaskState:
             self.details = ""
             self.last_problem = ""
             self.question = ""
-            self.assignment = None
-            self.retry = None
         if edits and (edits.problem or self.target.pending):
             self.last_problem = edits.answer or edits.problem
             self.question = edits.question
@@ -103,8 +84,6 @@ class TaskState:
             self.transition(Phase.BLOCKED, "check again", "unverified")
         elif edits and edits.problem:
             self.transition(Phase.BLOCKED, "resolve blocker", edits.reason)
-        elif self.assignment and self.last_problem:
-            self.transition(Phase.BLOCKED, "resolve blocker", "assignment_incomplete")
         elif self.target.server:
             self.transition(Phase.INFORMATION, "collect details")
         elif self.phase != Phase.BLOCKED:
@@ -205,11 +184,9 @@ class TaskBook:
             )
         ):
             return state, None, state.question
-        retry = bool(state and state.assignment and state.last_problem and RETRY.match(normal))
         # Side questions run independently and can't inherit a pending edit.
         if (
             state
-            and not retry
             and not chose_project
             and not completed
             and not FOLLOWUP.fullmatch(normal)
@@ -252,14 +229,6 @@ class TaskBook:
                     if "section by section" in phrase(request):
                         state.target.sequential = True
                         state.sources.add(row["recording"])
-        state.retry = state.assignment if retry else None
-        if state.retry or (state.question and state.assignment):
-            context.retry = {
-                "assignment": asdict(state.assignment),
-                "previous_failure": state.last_problem or state.blocker,
-            }
-            if state.question:
-                context.retry["awaiting_answer"] = state.question
         target = state.target
         handoff = bool(state.session and state.session != timing.device_session)
         if handoff:
@@ -301,32 +270,3 @@ class TaskBook:
             self.tasks[cid] = state
         state.transition(Phase.PLANNING)
         return state, edits, ""
-
-
-def specialist_result(objective, evidence, answer, *, blocked="", incomplete=False):
-    """Reduce this assignment's observed operations, independent of the model's prose."""
-    completed = [e for e in evidence if e.outcome == "completed" and e.operation != "discovery"]
-    if not blocked and not completed:
-        blocked = "No successful specialist operation."
-    if (
-        not blocked
-        and objective == "edit"
-        and not any(e.operation == "verification" and e.outcome == "verified" for e in evidence)
-    ):
-        blocked = "The specialist did not verify the requested edit."
-    if not blocked and incomplete:
-        blocked = "The specialist couldn't verify completion. Check the result before retrying."
-    status = "blocked" if blocked else "completed"
-    event(f"Delegation · {objective} · {status}")
-    result = {
-        "objective": objective,
-        "status": status,
-        "operations": [asdict(e) for e in evidence if e.outcome != "started"],
-        "summary": blocked or answer,
-        "blocker": blocked,
-        "verified": any(
-            e.operation == "verification" and e.outcome == "verified" for e in evidence
-        ),
-        "remaining": blocked,
-    }
-    return {"ok": not blocked, "result": result}

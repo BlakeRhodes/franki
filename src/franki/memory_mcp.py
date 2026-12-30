@@ -6,116 +6,111 @@ import logging
 import sys
 from pathlib import Path
 
-from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import Tool
 
+from franki.builtin_mcp import tool_server
 from franki.memory import MAX_CONTEXT, MemoryStore
 from franki.retrieval import QUERY_CHARS
 
 
 def create_server(database: Path, *, allow_sources=False):
     store = MemoryStore(database)
-    server = Server("franki memory")
-
-    @server.list_tools()
-    async def list_tools():
-        return [
-            Tool(
-                name="remember_memory",
-                description=(
-                    "Save a durable fact, user preference or agreed decision. Do not save secrets "
-                    "or speculation as facts. Identical notes are deduplicated. The result confirms saving."
-                ),
-                inputSchema={
-                    "type": "object",
-                    "properties": {
-                        "topic": {"type": "string"},
-                        "content": {"type": "string"},
-                    },
-                    "required": ["topic", "content"],
-                    "additionalProperties": False,
-                },
+    tools = [
+        Tool(
+            name="remember_memory",
+            description=(
+                "Save a durable fact, user preference or agreed decision. Do not save secrets "
+                "or speculation as facts. Identical notes are deduplicated. The result confirms saving."
             ),
-            Tool(
-                name="search_memory",
-                description=(
-                    "Search saved facts AND archived conversations by relevant keywords. Returns IDs "
-                    "and excerpts, not the whole archive. Read matching IDs with read_memory. "
-                    "An empty query lists recent entries. Filter by kind to distinguish saved "
-                    "notes from past exchanges. Pass next_offset as offset for another page."
-                ),
-                inputSchema={
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string", "maxLength": QUERY_CHARS},
-                        "kind": {"type": "string", "enum": ["note", "conversation"]},
-                        "day": {
-                            "type": "string",
-                            "description": "Creation date on the host. Use today, yesterday or YYYY-MM-DD.",
-                            "maxLength": 10,
-                        },
-                        "limit": {"type": "integer", "default": 5, "minimum": 1, "maximum": 100},
-                        "offset": {"type": "integer", "default": 0, "minimum": 0},
-                    },
-                    "required": ["query"],
-                    "additionalProperties": False,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string"},
+                    "content": {"type": "string"},
                 },
+                "required": ["topic", "content"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            name="search_memory",
+            description=(
+                "Search saved facts AND archived conversations by relevant keywords. Returns IDs "
+                "and excerpts, not the whole archive. Read matching IDs with read_memory. "
+                "An empty query lists recent entries. Filter by kind to distinguish saved "
+                "notes from past exchanges. Pass next_offset as offset for another page."
             ),
-            Tool(
-                name="read_memory",
-                description=(
-                    "Read one saved fact or exchange by ID from search_memory. For a conversation, "
-                    "context optionally includes that many turns before and after in the same "
-                    "conversation. Notes include supporting exchange IDs and timestamps. Use the ID of a truncated turn to read it in full."
-                ),
-                inputSchema={
-                    "type": "object",
-                    "properties": {
-                        "memory_id": {"type": "string", "minLength": 1},
-                        "context": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": MAX_CONTEXT,
-                            "default": 0,
-                        },
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "maxLength": QUERY_CHARS},
+                    "kind": {"type": "string", "enum": ["note", "conversation"]},
+                    "day": {
+                        "type": "string",
+                        "description": "Creation date on the host. Use today, yesterday or YYYY-MM-DD.",
+                        "maxLength": 10,
                     },
-                    "required": ["memory_id"],
-                    "additionalProperties": False,
+                    "limit": {"type": "integer", "default": 5, "minimum": 1, "maximum": 100},
+                    "offset": {"type": "integer", "default": 0, "minimum": 0},
                 },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            name="read_memory",
+            description=(
+                "Read one saved fact or exchange by ID from search_memory. For a conversation, "
+                "context optionally includes that many turns before and after in the same "
+                "conversation. Notes include supporting exchange IDs and timestamps. Use the ID of a truncated turn to read it in full."
             ),
-            Tool(
-                name="forget_memory",
-                description=(
-                    "Delete one saved fact or archived conversation by an ID from search_memory, "
-                    "when the user asks to forget it. Removes the whole entry from retrieval and "
-                    "future context. Forgetting a note also forgets its supporting exchanges. Forget individual source exchanges for summaries. "
-                    + (
-                        "Set remove_sources only if asked to permanently remove the original audio and transcript too. "
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "memory_id": {"type": "string", "minLength": 1},
+                    "context": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": MAX_CONTEXT,
+                        "default": 0,
+                    },
+                },
+                "required": ["memory_id"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            name="forget_memory",
+            description=(
+                "Delete one saved fact or archived conversation by an ID from search_memory, "
+                "when the user asks to forget it. Removes the whole entry from retrieval and "
+                "future context. Forgetting a note also forgets its supporting exchanges. Forget individual source exchanges for summaries. "
+                + (
+                    "Set remove_sources only if asked to permanently remove the original audio and transcript too. "
+                    if allow_sources
+                    else "Recordings are retained. "
+                )
+                + "Logs and context already sent to the provider are unaffected. "
+                "Check deleted: false means the ID was not found."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "memory_id": {"type": "string", "minLength": 1},
+                    **(
+                        {"remove_sources": {"type": "boolean", "default": False}}
                         if allow_sources
-                        else "Recordings are retained. "
-                    )
-                    + "Logs and context already sent to the provider are unaffected. "
-                    "Check deleted: false means the ID was not found."
-                ),
-                inputSchema={
-                    "type": "object",
-                    "properties": {
-                        "memory_id": {"type": "string", "minLength": 1},
-                        **(
-                            {"remove_sources": {"type": "boolean", "default": False}}
-                            if allow_sources
-                            else {}
-                        ),
-                    },
-                    "required": ["memory_id"],
-                    "additionalProperties": False,
+                        else {}
+                    ),
                 },
-            ),
-        ]
+                "required": ["memory_id"],
+                "additionalProperties": False,
+            },
+        ),
+    ]
 
-    @server.call_tool()
-    async def call_tool(name, arguments):
+    async def call_tool(name, arguments, approved):
         if name == "remember_memory":
             return store.remember(arguments["topic"], arguments["content"])
         if name == "search_memory":
@@ -134,19 +129,18 @@ def create_server(database: Path, *, allow_sources=False):
             return entry
         if name == "forget_memory":
             if arguments.get("remove_sources"):
-                state = getattr(server.request_context.meta, "approved_state", None)
                 if (
                     not allow_sources
-                    or not state
-                    or not state.get("sources")
-                    or state["entry"] != store.read(arguments["memory_id"])
+                    or not approved
+                    or not approved.get("sources")
+                    or approved["entry"] != store.read(arguments["memory_id"])
                 ):
                     raise ValueError("Source removal needs a fresh spoken confirmation.")
-                return store.forget(arguments["memory_id"], approved_sources=state["sources"])
+                return store.forget(arguments["memory_id"], approved_sources=approved["sources"])
             return store.forget(arguments["memory_id"])
         raise ValueError("Unknown memory tool")
 
-    return server, store
+    return tool_server("franki memory", tools, call_tool), store
 
 
 async def run_stdio(server):

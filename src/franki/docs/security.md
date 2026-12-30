@@ -43,7 +43,9 @@ franki uses owner-only files for sensitive settings. Anyone controlling that acc
 
 ## Which commands need confirmation?
 
-With [shell access](tools.md) enabled, routine commands such as `date`, listings, reads and new file creation can run immediately. franki asks for approval when she recognizes an overwrite, move or deletion, when a write target is uncertain, when the model flags a destructive command, or when forgetting a memory. An approved `rm` deletes the file directly. franki keeps no recovery copy. External tools keep their configured permissions.
+With [shell access](tools.md) enabled, routine commands such as `date`, listings, reads and new file creation can run immediately. By default, franki can also run simple copies and requested moves that cannot overwrite another file. She can make a literal text substitution in a regular file named in your edit request. **Edits leave no recovery copy.** To review these moves and edits first, turn on **Require approval for routine moves and edits** under **Memory & MCP tools**. The setting applies to both Chat and voice.
+
+franki asks when she recognizes a replacement, permanent deletion, privileged command, uncertain write or other potentially destructive action outside these exceptions. An approved `rm` deletes the file directly. Forgetting memory still requires approval. External tools keep their configured permissions.
 
 **A confirmation prompt cannot guarantee that every destructive action will be caught.** A script, an unfamiliar program or a computed filename can change data without a prompt. An instruction hidden in a file, web page or tool result could mislead the model. Anything the account can access is available to a command, even if you have turned off sharing of tool results.
 

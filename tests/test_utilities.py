@@ -24,18 +24,12 @@ async def test_utilities_available_with_no_external_access_or_commands(tmp_path)
     registry = MCPRegistry(tmp_path / "memory.sqlite3", settings=settings)
     assert registry.policy.classify("utilities", "unknown") == Decision.DENY
     async with registry.open() as box:
-        Capabilities(
-            box,
-            FeatureFlags(mcp_subagents=True, computer_specialist=True),
-            None,
-            settings.response,
-            "Hello",
-        )
+        Capabilities(box, FeatureFlags(memory_consolidation=True), "Hello")
         box.select_tools("Hello")
         assert {name for name in names(box) if name.startswith("utilities__")} == {
             "utilities__" + name for name in UTILITY_TOOLS
         }
-        assert "computer__delegate" not in names(box)
+        assert "computer__run_command" not in box._eligible()
 
         async def run(name, **args):
             result = json.loads(await box.call("utilities__" + name, args))

@@ -44,13 +44,13 @@ def simulated():
         tools=[
             Tool(
                 name="web_search_exa",
-                inputSchema=schema(
+                input_schema=schema(
                     ["query", "objective"], query="string", objective="string", numResults="number"
                 ),
             ),
             Tool(
                 name="web_fetch_exa",
-                inputSchema=schema(["urls"], urls="array", query="string", maxCharacters="number"),
+                input_schema=schema(["urls"], urls="array", query="string", maxCharacters="number"),
             ),
         ]
     )
@@ -66,26 +66,23 @@ def configure(settings):
     settings.save_web_search(CONFIG, ROLES)
 
 
-async def live_box(settings, session, *, delegate=True, propose=None):
+async def live_box(settings, session, *, propose=None):
     box = Toolbox(ToolPolicy(settings.mcp_servers, settings), propose=propose)
     await box.add("sim", session)
     Capabilities(
         box,
-        FeatureFlags(mcp_subagents=delegate),
-        None,
-        settings.response,
+        FeatureFlags(),
         "Read https://truck.example.com/s10",
     )
     box.select_tools("How many coins?")
     return box
 
 
-@pytest.mark.parametrize("delegate", [True, False])
-async def test_core_web_tools_and_live_revocation(tmp_path, delegate):
+async def test_core_web_tools_and_live_revocation(tmp_path):
     s = Settings(tmp_path)
     configure(s)
     session = simulated()
-    box = await live_box(s, session, delegate=delegate)
+    box = await live_box(s, session)
     assert names(box) == {"web_search", "web_read"}
     assert "web_search automatically" in instructions(s.response, box)
     assert json.loads(await box.call("web_search", {"query": "S10 payload"}))["ok"]
@@ -130,7 +127,7 @@ async def test_switch_off_and_endpoint_change(tmp_path):
     box = await live_box(s, session)
     s.save_web_search({**CONFIG, "enabled": False}, {})
     assert not names(box)
-    assert not names(await live_box(s, session, delegate=False))
+    assert not names(await live_box(s, session))
     assert s.mcp_servers[0]["permissions"] == GRANTS
     s.save_mcp_servers([{"name": "sim", "url": "https://other.test/mcp"}])
     assert not Settings(tmp_path).web_search["server"]
@@ -208,7 +205,7 @@ async def test_reader_uses_only_request_or_search_urls_and_warns_on_repeated_evi
     session = simulated()
     url = "https://mint.example.com/coins?type=pound"
     session.call_tool.return_value = CallToolResult(
-        content=[], structuredContent={"results": [{"url": url}]}
+        content=[], structured_content={"results": [{"url": url}]}
     )
     box = await live_box(s, session)
     assert not json.loads(await box.call("web_read", {"url": url}))["ok"]

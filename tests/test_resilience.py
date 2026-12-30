@@ -5,6 +5,7 @@ import time
 from unittest.mock import AsyncMock
 
 import httpx
+import httpx2
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
@@ -101,7 +102,7 @@ async def test_audit_excludes_arguments_results_and_model_invented_names(tmp_pat
 
 async def test_limits_for_discovery_and_result_only(tmp_path):
     session = AsyncMock()
-    tool = Tool(name="read_memory", inputSchema={"type": "object"})
+    tool = Tool(name="read_memory", input_schema={"type": "object"})
     session.list_tools.return_value = ListToolsResult(tools=[tool] * 129)
     with pytest.raises(ValueError, match="catalog"):
         _ = [t async for t in discover(session)]
@@ -118,17 +119,17 @@ async def test_limits_for_discovery_and_result_only(tmp_path):
 
 
 async def test_mcp_transport_rejects_oversized_body():
-    class Stream(httpx.AsyncByteStream):
+    class Stream(httpx2.AsyncByteStream):
         async def __aiter__(self):
             for _ in range(17):
                 yield b"x" * 65536
 
     def handle(request):
         assert request.headers["accept-encoding"] == "identity"
-        return httpx.Response(200, stream=Stream())
+        return httpx2.Response(200, stream=Stream())
 
-    async with mcp_client(transport=httpx.MockTransport(handle)) as client:
-        with pytest.raises(httpx.StreamError):
+    async with mcp_client(transport=httpx2.MockTransport(handle)) as client:
+        with pytest.raises(httpx2.StreamError):
             await client.get("https://example.invalid/mcp")
 
 

@@ -34,7 +34,7 @@ async def test_local_catalog_ranking_revocation_and_schema_fidelity():
             Tool(
                 name=name,
                 description="Temperature prediction" if name == "forecast" else "Weather station",
-                inputSchema={"type": "object"},
+                input_schema={"type": "object"},
             )
             for name in permissions
         ]

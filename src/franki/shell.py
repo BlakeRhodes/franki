@@ -1,7 +1,10 @@
 """Recognize common changes for spoken confirmation. Only the shell interprets the command."""
 
+import ast
+import itertools
 import os
 import pwd
+import re
 import shlex
 import stat
 from dataclasses import dataclass
@@ -13,6 +16,7 @@ from tree_sitter import Language, Parser, Query, QueryCursor
 from franki.storage import fingerprint
 
 MAX_TIMEOUT = 3600
+SUBSTITUTION = re.compile(r"(\d*)s/([\w =-]+)/([\w =-]*)/(g?)")
 BASH = Language(tree_sitter_bash.language())
 ACTIONS = Query(BASH, "[(command) (file_redirect)] @action")
 
@@ -53,6 +57,8 @@ def literal_path(node, folder):
     if not value:
         return None
     if node.type != "raw_string":
+        if value in {"$HOME", "${HOME}"}:
+            return Path.home()
         if value.startswith(("$HOME/", "${HOME}/")):
             value = str(Path.home() / value.split("/", 1)[1])
         if "$" in value or "`" in value:
@@ -60,6 +66,8 @@ def literal_path(node, folder):
         if node.type != "string":
             if any(c in value for c in "*?[{}"):
                 return None
+            if value == "~":
+                return Path.home()
             if value.startswith("~/"):
                 value = str(Path.home() / value[2:])
     if not folder and not os.path.isabs(value):
@@ -79,7 +87,9 @@ def operands(arguments):
 def command_parts(node):
     name = Path(word(node.child_by_field_name("name"))).name
     args = node.children_by_field_name("argument")
+    privileged = False
     while name in {"command", "exec", "env", "sudo", "doas", "pkexec"} and args:
+        privileged |= name in {"sudo", "doas", "pkexec"}
         index = 0
         while index < len(args):
             arg = word(args[index])
@@ -90,14 +100,151 @@ def command_parts(node):
                 name = Path(arg).name
                 break
         args = args[index:]
-    return name, args
+    return name, args, privileged or name in {"sudo", "doas", "pkexec", "su"}
 
 
-def changes(command, folder, depth=0):
-    """Best-effort hints for prompts and conversation history, never a write allowlist."""
+def actions(command, folder):
+    """Share literal paths and directory changes between approval and verification."""
     root = Parser(BASH).parse(command.encode()).root_node
     actions = QueryCursor(ACTIONS).captures(root).get("action", ())
     for node in sorted(actions, key=lambda n: n.start_byte):
+        if node.type == "file_redirect":
+            yield folder, node, "redirect", []
+            continue
+        name, args, privileged = command_parts(node)
+        if privileged:
+            yield folder, node, "privileged", []
+        if name == "cd":
+            folder = literal_path(args[-1], folder) if args else Path.home()
+            continue
+        yield folder, node, name, args
+
+
+def archive_args(name, args):
+    """Return archive target, source operands and exclusion globs for common creations."""
+    if name not in {"tar", "zip"}:
+        return None
+    target, sources, exclude = None, [], []
+    base = None
+    creating = name == "zip"
+    items = iter(args)
+    excluding = False
+    for i, arg in enumerate(items):
+        value = word(arg)
+        if value == "--exclude" or (name == "tar" and value == "-X"):
+            exclude.append(word(next(items, None)))
+        elif value.startswith("--exclude="):
+            exclude.append(value.partition("=")[2])
+        elif name == "zip" and value in {"-x", "--exclude-files"}:
+            excluding = True
+        elif name == "tar" and value in {"-C", "--directory"}:
+            base = next(items, None)
+        elif name == "tar" and value == "--file":
+            target = next(items, None)
+        elif value == "--create":
+            creating = True
+        elif value.startswith("-") or (name == "tar" and i == 0 and "f" in value):
+            if name == "tar" and not value.startswith("--"):
+                creating |= "c" in value
+                if value.endswith("f"):
+                    target = next(items, None)
+        elif excluding:
+            exclude.append(value)
+        elif name == "zip" and target is None:
+            target = arg
+        else:
+            sources.append((base, arg))
+    if creating and target and word(target) != "-":
+        return target, sources, exclude
+
+
+def python_outputs(node, args, folder):
+    """Recognize common inline Python writes without evaluating the script."""
+    source = next((word(b) for a, b in itertools.pairwise(args) if word(a) == "-c"), "")
+    statement = node
+    while (
+        statement.parent
+        and statement.parent.type == "list"
+        and statement.parent.named_children[-1] == statement
+    ):
+        statement = statement.parent
+    if not source and statement.parent and statement.parent.type == "redirected_statement":
+        source = next(
+            (
+                n.text.decode()
+                for r in statement.parent.named_children
+                if r.type == "heredoc_redirect"
+                for n in r.named_children
+                if n.type == "heredoc_body"
+            ),
+            "",
+        )
+    if not source:
+        return
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return
+    paths = {}
+
+    def path(expr):
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+            return Path(expr.value)
+        if isinstance(expr, ast.Name):
+            return paths.get(expr.id)
+        if isinstance(expr, ast.Call):
+            name = ast.unparse(expr.func)
+            if name in {"Path", "pathlib.Path"} and len(expr.args) == 1:
+                return path(expr.args[0])
+            if name in {"Path.home", "pathlib.Path.home"}:
+                return Path.home()
+            if name.endswith(".expanduser") and isinstance(expr.func, ast.Attribute):
+                value = path(expr.func.value)
+                return value.expanduser() if value else None
+        if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div):
+            left, right = path(expr.left), path(expr.right)
+            if left and right:
+                return left / right
+        return None
+
+    for stmt in tree.body:
+        if (
+            isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1
+            and isinstance(stmt.targets[0], ast.Name)
+        ):
+            paths[stmt.targets[0].id] = path(stmt.value)
+        for call in ast.walk(stmt):
+            if not isinstance(call, ast.Call):
+                continue
+            fn = call.func
+            if isinstance(fn, ast.Attribute) and fn.attr in {"write_text", "write_bytes"}:
+                target = path(fn.value)
+            elif (isinstance(fn, ast.Name) and fn.id == "open") or (
+                isinstance(fn, ast.Attribute) and fn.attr == "open"
+            ):
+                method = isinstance(fn, ast.Attribute) and ast.unparse(fn.value) != "io"
+                position = 0 if method else 1
+                mode = next(
+                    (kw.value for kw in call.keywords if kw.arg == "mode"),
+                    call.args[position] if len(call.args) > position else None,
+                )
+                if not isinstance(mode, ast.Constant) or not any(
+                    c in str(mode.value) for c in "wax+"
+                ):
+                    continue
+                target = path(fn.value if method else call.args[0] if call.args else None)
+            else:
+                continue
+            yield folder / target if target and folder else None
+
+
+def changes(command, start, depth=0):
+    """Best-effort hints for prompts and conversation history, never a write allowlist."""
+    for folder, node, name, args in actions(command, start):
+        if name == "privileged":
+            yield "change", [], False
+            continue
         if node.type == "file_redirect":
             destination = node.child_by_field_name("destination")
             operators = {child.type for child in node.children}
@@ -106,9 +253,12 @@ def changes(command, folder, depth=0):
             ):
                 yield "write", [literal_path(destination, folder)], False
             continue
-        name, args = command_parts(node)
-        if name == "cd":
-            folder = literal_path(args[-1], folder) if args else Path.home()
+        if name in {"python", "python3"}:
+            for path in python_outputs(node, args, folder):
+                yield "write", [path], False
+            continue
+        if archive := archive_args(name, args):
+            yield "write", [literal_path(archive[0], folder)], False
             continue
         if name in {"sh", "zsh", "bash", "dash", "ksh"} and depth < 4:
             for index, arg in enumerate(args[:-1]):
@@ -122,7 +272,8 @@ def changes(command, folder, depth=0):
             operation = "delete"
             simple_delete = (
                 depth == 0
-                and root.named_children == [node]
+                and node.parent.type == "program"
+                and node.parent.named_children == [node]
                 and node.child_by_field_name("name").text in {b"rm", b"unlink"}
                 and len(paths) == 1
                 and (len(args) == 1 or (len(args) == 2 and args[0].text == b"--"))
@@ -131,21 +282,30 @@ def changes(command, folder, depth=0):
             operation = "move"
         elif name in {"mkdir", "touch"}:
             operation = "create"
-        elif name == "tee":
+        elif name in {"tee", "cp"}:
             operation = "write"
-        elif name in {"cp", "install", "truncate"}:
+        elif name in {"install", "truncate"}:
             operation, paths = "write", paths[-1:]
         elif (
             name in {"chmod", "chown", "chgrp"}
             or name == "sed"
             and any(a.text.startswith((b"-i", b"--in-place")) for a in args)
+            or name in {"perl", "ruby"}
+            and any(a.text.startswith(b"-") and b"i" in a.text for a in args)
         ):
             operation, paths = "change", paths[1:]
         elif name == "find" and any(a.text == b"-delete" for a in args):
             operation, paths = "delete", []
         else:
             continue
-        yield operation, [literal_path(p, folder) for p in paths], simple_delete
+        targets = [literal_path(p, folder) for p in paths]
+        if name in {"cp", "mv"} and targets:
+            sources, dest = targets[:-1], targets[-1]
+            if name == "cp":
+                targets = [dest]
+            if dest and dest.is_dir():
+                targets.extend(dest / src.name for src in sources if src)
+        yield operation, targets, simple_delete
 
 
 @dataclass(frozen=True)
@@ -158,6 +318,8 @@ class ShellCommand:
     state: dict
     simple_delete: bool
     destructive: bool
+    aliases: dict[Path, Path]
+    argv: tuple[str, ...] = ()
 
     def approval(self):
         return {
@@ -170,7 +332,18 @@ class ShellCommand:
         }
 
 
-def plan_command(command, working_directory=".", timeout=30, destructive=False, write_paths=None):
+def plan_command(
+    command,
+    working_directory=".",
+    timeout=30,
+    destructive=False,
+    write_paths=None,
+    verification=None,
+):
+    if verification is not None:
+        from franki.verification import validate
+
+        validate(verification)
     if not isinstance(command, str) or not command.strip() or "\0" in command:
         raise ValueError("Use a nonempty command.")
     if not isinstance(working_directory, str) or not working_directory or "\0" in working_directory:
@@ -185,6 +358,7 @@ def plan_command(command, working_directory=".", timeout=30, destructive=False, 
     operations = set()
     simple_delete = False
     operations_found = list(changes(command, folder))
+    aliases = {}
     if write_paths is not None:
         if (
             not isinstance(write_paths, list)
@@ -193,9 +367,18 @@ def plan_command(command, working_directory=".", timeout=30, destructive=False, 
         ):
             raise ValueError("Use up to 32 literal paths for script outputs.")
         if write_paths:
-            operations_found.append(
-                ("write", [folder / Path(p).expanduser() for p in write_paths], False)
-            )
+            # Keep the original approval targets. A script after a literal cd can
+            # also overwrite the same relative name in its effective directory.
+            folders = {cwd for cwd, *_ in actions(command, folder)}
+            base = next(iter(folders)) if len(folders) == 1 else None
+            declared = [Path(p).expanduser() for p in write_paths]
+            paths = [folder / path for path in declared]
+            if base and base != folder:
+                for path in declared:
+                    if not path.is_absolute():
+                        aliases[folder / path] = base / path
+                paths.extend(aliases.values())
+            operations_found.append(("write", paths, False))
     for operation, paths, simple in operations_found:
         operations.add(operation)
         destructive |= operation in {"delete", "move", "change"}
@@ -212,49 +395,13 @@ def plan_command(command, working_directory=".", timeout=30, destructive=False, 
     operation = next(iter(operations), "run") if len(operations) <= 1 else "change"
     state = {"directory": directory[:2] if directory else None, "targets": targets}
     return ShellCommand(
-        command, user_shell(), folder, timeout, operation, state, simple_delete, destructive
+        command,
+        user_shell(),
+        folder,
+        timeout,
+        operation,
+        state,
+        simple_delete,
+        destructive,
+        aliases,
     )
-
-
-def referenced_outputs(arguments, result, pending):
-    """Which pending output paths does this successful follow-up mention?
-
-    This tracks whether a check was attempted. Only the model can compare readback
-    with the user's requested content. It never grants permission to run a shell.
-    """
-    if not pending or not isinstance(arguments, dict):
-        return set()
-    command = arguments.get("command", "")
-    folder = Path(result.get("working_directory") or Path.home())
-    if not command or arguments.get("destructive") or arguments.get("write_paths"):
-        return set()
-    if any(changes(command, folder)):
-        return set()
-    root = Parser(BASH).parse(command.encode()).root_node
-    checked = set()
-    for node in QueryCursor(ACTIONS).captures(root).get("action", ()):
-        if node.type == "file_redirect":
-            args = [node.child_by_field_name("destination")]
-        else:
-            name, args = command_parts(node)
-            if name in {"printf", "echo", "true", "date", "pwd"}:
-                continue
-            if name.startswith(("python", "ruby", "perl", "node")):
-                # A script may refer to a path inside its source string.
-                for path in pending:
-                    target = Path(path)
-                    literals = [path]
-                    if target.is_relative_to(folder):
-                        literals.append(str(target.relative_to(folder)))
-                    if any(
-                        quote + value + quote in word(arg)
-                        for arg in args
-                        for value in literals
-                        for quote in ("'", '"')
-                    ):
-                        checked.add(path)
-        for arg in args:
-            value = literal_path(arg, folder)
-            if value is not None and str(value) in pending:
-                checked.add(str(value))
-    return checked

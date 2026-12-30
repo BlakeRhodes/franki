@@ -15,6 +15,7 @@ from franki.memory import MemoryStore
 from franki.orchestration import Phase
 from franki.policy import Decision
 from franki.shell import plan_command
+from franki.verification import limitation
 
 WINDOW = 60
 REPLY_GUIDANCE = "Say yes to approve, or say cancel."
@@ -493,6 +494,8 @@ def outcome(action, output):
             return "I forgot the conversation and removed its original source files."
         return "I forgot that entry." if data.get("deleted") else "I couldn't find that entry."
     if action.server == "computer":
+        if problem := limitation(data.get("verification", {})):
+            return problem
         if data.get("removed") and action.state["operation"] == "delete":
             return "I deleted the file." if len(data["removed"]) == 1 else "I deleted the files."
         if data.get("created") and data.get("removed") and action.state["operation"] == "move":

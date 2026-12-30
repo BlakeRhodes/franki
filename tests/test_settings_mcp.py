@@ -100,7 +100,7 @@ async def test_live_preferences_and_defaults(host):
         ("response", {"provider": "ollama", "model": "test"}),
         ("privacy", {"share_memory": False}),
         ("retention", {"audio": 2}),
-        ("feature_flags", {"mcp_subagents": True}),
+        ("feature_flags", {"memory_consolidation": True}),
         (
             "semantic",
             {"enabled": True, "url": "https://example.test", "model": "new", "historical": True},

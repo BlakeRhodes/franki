@@ -5,6 +5,7 @@ import re
 from urllib.parse import urlsplit
 
 import httpx
+import httpx2
 
 # The transport owns routing, framing, encoding and MCP session negotiation.
 _RESERVED_HEADERS = frozenset(
@@ -19,6 +20,8 @@ _RESERVED_HEADERS = frozenset(
         "host",
         "keep-alive",
         "last-event-id",
+        "mcp-method",
+        "mcp-name",
         "mcp-protocol-version",
         "mcp-session-id",
         "proxy-authenticate",
@@ -43,7 +46,7 @@ def mcp_headers(headers, token, *, previous=None):
         if not isinstance(name, str) or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9a-zA-Z-]+", name):
             raise ValueError("Enter a valid HTTP header name without spaces or a colon.")
         key = name.lower()
-        if key in _RESERVED_HEADERS:
+        if key in _RESERVED_HEADERS or key.startswith("mcp-param-"):
             raise ValueError("franki manages this HTTP header. Choose a different name.")
         if key == "authorization" and token:
             raise ValueError("Choose either a bearer token or a custom Authorization header.")
@@ -111,7 +114,7 @@ def direct_client(**options):
     return httpx.AsyncClient(**options, follow_redirects=False, trust_env=False)
 
 
-class LimitedStream(httpx.AsyncByteStream):
+class LimitedStream(httpx2.AsyncByteStream):
     """Stop an MCP HTTP or SSE response before the SDK buffers an unbounded message."""
 
     def __init__(self, stream):
@@ -122,7 +125,7 @@ class LimitedStream(httpx.AsyncByteStream):
         async for chunk in self.stream:
             remaining -= len(chunk)
             if remaining < 0:
-                raise httpx.StreamError("MCP response exceeds 1 MiB.")
+                raise httpx2.StreamError("MCP response exceeds 1 MiB.")
             yield chunk
 
     async def aclose(self):
@@ -130,12 +133,23 @@ class LimitedStream(httpx.AsyncByteStream):
 
 
 async def bound_response(response):
+    # The SDK follows same-origin redirects independently of follow_redirects.
+    if response.is_redirect:
+        await response.aclose()
+        raise httpx2.StreamError("MCP redirects are unsupported.")
     if response.headers.get("content-encoding", "identity").lower() != "identity":
         await response.aclose()
-        raise httpx.StreamError("Compressed MCP responses are unsupported.")
+        raise httpx2.StreamError("Compressed MCP responses are unsupported.")
     response.stream = LimitedStream(response.stream)
 
 
 def mcp_client(**options):
     headers = {**(options.pop("headers", None) or {}), "Accept-Encoding": "identity"}
-    return direct_client(headers=headers, event_hooks={"response": [bound_response]}, **options)
+    return httpx2.AsyncClient(
+        headers=headers,
+        follow_redirects=False,
+        trust_env=False,
+        timeout=httpx2.Timeout(10, read=30),
+        event_hooks={"response": [bound_response]},
+        **options,
+    )

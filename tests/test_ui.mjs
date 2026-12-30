@@ -289,7 +289,7 @@ test('overlapping tools, sources, audit and replies retain sub-millisecond order
   const a = make('aaaaaaaa1', [
     entry(.0001, 'response', 'Generating reply'),
     entry(.0011, 'tools', '#1 example.search · started'),
-    entry(.0012, 'specialist', 'example.delegate started'),
+    entry(.0012, 'capability', 'web_search'),
   ]);
   const b = make('aaaaaaaa2', [
     entry(.0002, 'response', 'Generating reply'),
@@ -302,14 +302,14 @@ test('overlapping tools, sources, audit and replies retain sub-millisecond order
   assert.match(live.at(-1), /docs.lookup · completed/);
   assert.equal(select('tools').length, 4);
   assert.equal(select('all', 'aaaaaaaa1').length, 4);
-  a.timing.events.push(entry(.0016, 'specialist', 'example.delegate returned'),
+  a.timing.events.push(entry(.0016, 'capability', 'web_read'),
     entry(.0017, 'tools', '#1 example.search · completed'));
   a.timing.milestones.response_ready = .0018;
   a.response = {status:'completed', text:'Forecast', tools_used:[{server:'example', tool:'search', ok:true}]};
   const finished = select('all');
   assert.deepEqual(Array.from(finished, e => e.line).slice(0,live.length), live);
   assert.deepEqual(Array.from(finished, e => e.logger),
-    ['receiver','receiver','response','response','tools','specialist','audit','tools','tools','specialist','tools','response']);
+    ['receiver','receiver','response','response','tools','capability','audit','tools','tools','capability','tools','response']);
   assert.equal(select('tools','aaaaaaaa1').length, 4);
   assert.match(finished.at(-1).line, /Forecast/);
 });
@@ -511,7 +511,7 @@ test('browser acknowledges only finished playback and drops cancelled audio', ()
   assert.equal(events.filter(event => event.type === 'speaker_finished').length,1);
 });
 
-test('a live request keeps all calls, including nested work, past the old event window', () => {
+test('a live request keeps all calls, including concurrent work, past the old event window', () => {
   const started_at = '2026-01-01T00:00:00Z';
   const events = Array.from({length:1500}, (_, i) => ({
     component:i % 2 ? 'tools' : 'agent', message:'step ' + i, call:true, elapsed:i, level:'INFO'
@@ -520,7 +520,7 @@ test('a live request keeps all calls, including nested work, past the old event 
     recording:'atom-first.wav', captured_at:started_at,
     transcription:{status:'completed', text:'private transcript'},
     timing:{started_at, events, active:[
-      {component:'agent', label:'Model request 44 · external specialist', seconds:125.9},
+      {component:'agent', label:'Model request 44 · reply', seconds:125.9},
       {component:'tools', label:'#15 example.read', seconds:3.5}
     ]}
   };
@@ -566,7 +566,7 @@ test('MCP header rows submit masked replacements, keep blanks and reject duplica
   assert.deepEqual({...read(form)}, {});
 });
 
-test('external MCP routing is independent of full exposure and resets with other flags', async () => {
+test('only built-in feature flags remain and full exposure requires combined memory search', async () => {
   const {page,field,requests} = memoryPage();
   vm.runInContext(source.slice(source.indexOf('async function manageFlags'),source.indexOf('function renderIndex')),page);
   const pending = page.manageFlags({});
@@ -574,7 +574,9 @@ test('external MCP routing is independent of full exposure and resets with other
   requests.shift().resolve({});
   await pending;
   const fields = field('flag-list').children.map(row=>row.children[0]);
-  assert.equal(fields.length,4);
+  assert.deepEqual(fields.map(input => input.name), [
+    'memory_consolidation', 'supervisor_tool_selection'
+  ]);
   const primary = fields.at(-1);
   assert.equal(primary.disabled,true);
   for (const input of fields.slice(0,-1)) {
@@ -583,18 +585,15 @@ test('external MCP routing is independent of full exposure and resets with other
   }
   assert.equal(primary.disabled,false);
   primary.checked = true;
-  assert.equal(fields[0].name, 'mcp_subagents');
   fields[0].checked = false;
   fields[0].onchange();
-  assert.equal(primary.checked,true);
-  assert.equal(primary.disabled,false);
-  fields[1].checked = false;
-  fields[1].onchange();
+  assert.equal(primary.disabled,true);
   assert.equal(primary.checked,false);
   const save = field('feature-flags').onsubmit({preventDefault(){}});
   const edit = requests.shift();
-  assert.equal(edit.body.mcp_subagents,false);
-  assert.equal(edit.body.memory_consolidation,true);
+  assert.ok(!('mcp_subagents' in edit.body));
+  assert.ok(!('computer_specialist' in edit.body));
+  assert.equal(edit.body.memory_consolidation,false);
   assert.equal(edit.body.supervisor_tool_selection,false);
   edit.resolve(edit.body);
   await save;
@@ -809,4 +808,31 @@ test('live settings refresh leaves an unsaved recording limit alone', async () =
   vm.runInContext("drafts.delete('recording-settings')", page);
   await page.loadRecordingSettings();
   assert.equal(duration.value, 5);
+});
+
+test('strict computer approvals save independently and revert on failure', async () => {
+  const fields = new Map();
+  const field = id => {
+    if (!fields.has(id)) fields.set(id, {checked:false, disabled:false});
+    return fields.get(id);
+  };
+  const calls = [];
+  const policyRequest = async (url, body) => {
+    calls.push([url, JSON.parse(JSON.stringify(body))]);
+    if (calls.length === 2) throw new Error('Could not save');
+    return body;
+  };
+  const code = source.slice(source.indexOf('const computerSwitch ='), source.indexOf('async function reviewTools'));
+  vm.runInNewContext(code, {field, policyRequest});
+  const strict = field('strict-computer-approvals');
+  field('computer-enabled').checked = true;
+  strict.checked = true;
+  await strict.onchange();
+  assert.deepEqual(calls[0], ['/tool-policy', {strict_computer_approvals:true}]);
+  strict.checked = false;
+  await strict.onchange();
+  assert.equal(strict.checked, true);
+  assert.equal(strict.disabled, false);
+  assert.equal(field('computer-enabled').checked, true);
+  assert.equal(field('computer-status').textContent, 'Could not save');
 });

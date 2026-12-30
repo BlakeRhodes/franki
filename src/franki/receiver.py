@@ -747,6 +747,7 @@ class Receiver:
                     "servers": self.settings.public_mcp_servers(),
                     "web_search": self.settings.web_search,
                     "computer_enabled": self.settings.computer_enabled,
+                    "strict_computer_approvals": self.settings.strict_computer_approvals,
                 }
             )
 
@@ -759,7 +760,12 @@ class Receiver:
                 self.reset_work()
             except (ValueError, TypeError) as error:
                 return web.json_response({"error": str(error)}, status=400)
-            return web.json_response({"computer_enabled": self.settings.computer_enabled})
+            return web.json_response(
+                {
+                    "computer_enabled": self.settings.computer_enabled,
+                    "strict_computer_approvals": self.settings.strict_computer_approvals,
+                }
+            )
 
         async def web_settings(request):
             return await tool_catalog(request, save_web=True)
@@ -789,7 +795,7 @@ class Receiver:
                             "blocked": t.name in BLOCKED,
                             "restricted": t.name in RESTRICTED,
                             "web_roles": [
-                                role for role in OPERATIONS if binding(role, t.inputSchema)
+                                role for role in OPERATIONS if binding(role, t.input_schema)
                             ],
                         }
                         async for t in discover(session)

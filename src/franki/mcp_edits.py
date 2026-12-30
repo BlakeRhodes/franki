@@ -71,7 +71,7 @@ def words(name):
 def reader(tool):
     """Hints never grant permission. Do not replay mixed read/write operations."""
     hints = tool.annotations
-    if not hints or hints.destructiveHint or hints.readOnlyHint is not True:
+    if not hints or hints.destructive_hint or hints.read_only_hint is not True:
         return False
     name = words(tool.name)
     return not (MUTATION.search(name) or EDIT.match(name))
@@ -184,7 +184,7 @@ class Interview:
 
 
 class Edits:
-    """One turn, shared across delegates and frozen approval continuations."""
+    """One turn, including any frozen approval continuation."""
 
     def __init__(self, task, text, servers):
         self.task = task
@@ -246,7 +246,7 @@ class Edits:
             return ""
         if reason in RETRY_QUESTIONS:
             return RETRY_QUESTIONS[reason]
-        if reason not in {"unknown_fields", "unstable_target", "edit_incomplete"}:
+        if reason not in {"unknown_fields", "unstable_target"}:
             return ""
         path = self.task.path
         if not path:

@@ -5,9 +5,9 @@ import re
 from dataclasses import replace
 
 import jsonschema
-from mcp.server import Server
-from mcp.types import CallToolResult, TextContent, Tool
+from mcp.types import Tool
 
+from franki.builtin_mcp import error_result, tool_server
 from franki.embeddings import EmbeddingClient, local
 from franki.policy import BLOCKED, BUILTIN_SERVERS, RESTRICTED, external_decision
 from franki.settings import SettingsDraft
@@ -26,7 +26,7 @@ GROUPS = {
     "web_search": "Web search enabled, server, search and read tools, limit (1-10)",
     "semantic": "Memory embeddings: enabled, provider, url, model, historical consent",
     "retention": "audio, transcripts, responses and audit in days (0-3650, 0 forever), storage_mib (64-65536)",
-    "feature_flags": "Specialist routing, memory consolidation and supervisor tool selection",
+    "feature_flags": "Memory consolidation and supervisor tool selection",
 }
 EVERYDAY = {
     "working_sounds": r"grumbl\w*|working sounds?|volume|cues?",
@@ -44,7 +44,7 @@ def tool(name, description, properties, *required):
     return Tool(
         name=name,
         description=description,
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": properties,
             "required": list(required),
@@ -328,7 +328,7 @@ def apply(settings, box, name, args):
 
 
 def preview(box, name, args):
-    jsonschema.validate(args, TOOLS[name].inputSchema)
+    jsonschema.validate(args, TOOLS[name].input_schema)
     settings = box.policy.settings
     draft = SettingsDraft(settings.data)
     group = args["group"]
@@ -428,16 +428,8 @@ def execute(box, name, args, approved):
 
 
 def create_server(box):
-    server = Server("franki settings")
-
-    @server.list_tools()
-    async def list_tools():
-        return list(TOOLS.values())
-
-    @server.call_tool(validate_input=False)
-    async def call_tool(name, arguments):
+    async def call_tool(name, arguments, approved):
         try:
-            jsonschema.validate(arguments, TOOLS[name].inputSchema)
             if name == "list":
                 return {
                     k: {
@@ -462,23 +454,12 @@ def create_server(box):
             if name == "options":
                 return await options(box, **arguments)
             if name in ("update", "reset"):
-                return execute(
-                    box,
-                    name,
-                    arguments,
-                    getattr(server.request_context.meta, "approved_state", None),
-                )
+                return execute(box, name, arguments, approved)
             raise ValueError("Unknown tool.")
         except Exception:  # noqa: BLE001 - Never include provider responses in tool errors.
             # SDK and provider errors can contain untrusted arguments or credentials.
-            return CallToolResult(
-                isError=True,
-                content=[
-                    TextContent(
-                        type="text",
-                        text="Could not verify this settings operation. Check the current settings and available options.",
-                    )
-                ],
+            return error_result(
+                "Could not verify this settings operation. Check the current settings and available options."
             )
 
-    return server
+    return tool_server("franki settings", TOOLS.values(), call_tool)

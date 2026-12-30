@@ -8,7 +8,7 @@ The newest lines are at the bottom. **Live** checks about once a second while th
 
 - **INFO+** shows the normal flow, warnings and errors. Choose **WARN+** or **ERROR** to narrow it down. **DEBUG+** adds stage times.
 - **Older** and **Newer** page through 20 requests at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
-- Choose **Model and tool calls** to follow numbered requests, including replies, specialist work and reply repairs. A start line appears before a result is available. Match the request ID and call number to the outcome and duration. Voice detection, transcription and speech synthesis also appear here. The model usage total counts language model calls.
+- Choose **Model and tool calls** to follow numbered requests, including replies and reply repairs. A start line appears before a result is available. Match the request ID and call number to the outcome and duration. Voice detection, transcription and speech synthesis also appear here. The model usage total counts language model calls.
 - Choose **Tools** to see available tools, numbered calls and outcomes. Match a start and completion by request ID and call number. A denied call never ran. For a confirmation, use the buttons in the originating chat or reply by voice on the original device. Retries and startup recovery have no tools.
 - For an external lookup, check the entire request for a successful call to that server. Tool discovery lists available actions. The final model reply can have zero tool calls even when an earlier step used a tool.
 - Choose **Agent and working sounds** for request starts, checks and interruptions. **DEBUG+** includes working sound clips. If working sounds are missing during a voice request, open **franki configuration → Working sounds** and try **Preview in browser** or **Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
@@ -19,7 +19,7 @@ The newest lines are at the bottom. **Live** checks about once a second while th
 
 ## An external edit did not save
 
-Check **Debug log** for the write and a separate verification event. A successful lookup, approval or completed tool call alone cannot establish that the requested values were saved. Look under **Agent and working sounds** for task transitions and delegation outcomes. A blocked section edit with `missing_section_read` means franki needs a read of that exact section. Reading the whole document is insufficient. A `proposal_mismatch` means the proposed original text differed from the read result. Only a server response can establish that the server rejected a stale edit.
+Check **Debug log** for the write and a separate verification event. A successful lookup, approval or completed tool call alone cannot establish that the requested values were saved. Look under **Agent and working sounds** for task transitions. A blocked section edit with `missing_section_read` means franki needs a read of that exact section. Reading the whole document is insufficient. A `proposal_mismatch` means the proposed original text differed from the read result. Only a server response can establish that the server rejected a stale edit.
 
 - **Target not verified** — give the full path or record ID and a unique section. Check the integration's read-only tools and permissions.
 - **Target changed** — read the latest version and review a fresh proposal.

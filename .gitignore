@@ -47,6 +47,9 @@ voices/
 *.onnx
 *.onnx.json
 
+# Local IDE settings
+.idea/
+
 # Python environments, build products and test caches
 .venv/
 __pycache__/

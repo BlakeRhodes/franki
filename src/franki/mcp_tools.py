@@ -6,7 +6,6 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
-from datetime import timedelta
 from pathlib import Path
 from time import perf_counter
 
@@ -14,25 +13,25 @@ from langchain_core.messages import ToolMessage
 from langchain_core.messages.tool import tool_call
 from langchain_core.tools import BaseTool, ToolException
 from langsmith import tracing_context
-from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
-from mcp.shared.memory import create_connected_server_and_client_session
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 
 from franki import ide_projects, settings_mcp
 from franki.computer_mcp import create_server as create_computer_server
 from franki.confirmation import CannotConfirm, PromptRequired
 from franki.destinations import mcp_client, mcp_headers, validate_url
 from franki.docs_mcp import create_server as create_docs_server
-from franki.mcp_edits import failure, reader, words
+from franki.mcp_edits import failure, reader
 from franki.memory_mcp import create_server
 from franki.orchestration import TaskState
 from franki.policy import BUILTIN_SERVERS, Decision, ToolPolicy
 from franki.resources import Usage, action_signature
 from franki.settings import ProviderModelError
 from franki.shell import MAX_TIMEOUT
-from franki.timing import CallTrace, actor, current, stage
+from franki.timing import CallTrace, current, stage
 from franki.tool_selection import SEARCH, ToolSelection
 from franki.utilities_mcp import create_server as create_utilities_server
+from franki.verification import VALIDATOR, limitation
 from franki.web_search import web_result
 
 MAX_TOOL_BYTES = 128 * 1024
@@ -49,7 +48,11 @@ class LocalReply(Exception):
         if not output["ok"] or not isinstance(data, dict):
             self.answer = "The local action failed. Check for partial changes before retrying."
         else:
-            self.answer = data.get("stdout", "").strip()[:500] or "The command completed."
+            self.answer = (
+                limitation(data.get("verification", {}))
+                or data.get("stdout", "").strip()[:500]
+                or "The command completed."
+            )
 
 
 class MCPTool(BaseTool):
@@ -107,7 +110,7 @@ async def discover(session):
             if count > 128 or size > MAX_CATALOG_BYTES:
                 raise ValueError("MCP catalog exceeds the discovery limit.")
             yield tool
-        cursor = page.nextCursor
+        cursor = page.next_cursor
         if not cursor:
             break
         if cursor in seen or len(seen) >= 7:
@@ -120,8 +123,6 @@ class Toolbox:
         self.audit = getattr(policy.settings, "audit", None)
         timing = current.get()
         self.usage = timing.usage if timing else Usage()
-        self.domain = None
-        self.assignment = None
         self.halt = ""
         self.capabilities = None
         self.selection = None
@@ -159,11 +160,11 @@ class Toolbox:
                 self.readers.add(alias)
             routes[alias] = (name, tool.name, session)
             decision = self.policy.classify(name, tool.name)
-            descriptor = [tool.description, tool.inputSchema, alias in self.readers]
+            descriptor = [tool.description, tool.input_schema, alias in self.readers]
             if (
                 name not in BUILTIN_SERVERS
                 and getattr(session, "server_name", None) == "PyCharm MCP Server"
-                and "projectPath" in tool.inputSchema.get("properties", {})
+                and "projectPath" in tool.input_schema.get("properties", {})
             ):
                 descriptor.append("PyCharm")
                 self.projects.tools.add(alias)
@@ -177,7 +178,7 @@ class Toolbox:
                 name=alias,
                 metadata={"mcp": {"server": name}},
                 description=description,
-                args_schema=tool.inputSchema,
+                args_schema=tool.input_schema,
                 dispatch=self._dispatch,
                 handle_tool_error=True,
             )
@@ -190,21 +191,6 @@ class Toolbox:
         for name, tool in self._tools.items():
             server, original, _ = self.routes[name]
             decision = self.policy.classify(server, original)
-            if self.assignment and self.assignment.operation != "command":
-                operation = words(original)
-                if self.assignment.operation == "lookup" and (
-                    name not in self.readers
-                    or decision != Decision.ALLOW
-                    or re.match(
-                        r"^(build|rename|configure|run|refactor|reformat|optimize|apply)\b",
-                        operation,
-                    )
-                ):
-                    continue
-                # A combined read/create call can modify a different resource
-                # before the requested edit has even been identified.
-                if self.assignment.operation == "edit" and operation.startswith("get or create "):
-                    continue
             if (
                 self.edits
                 and self.edits.inspect_only
@@ -227,54 +213,24 @@ class Toolbox:
         if self.edits and (server := self.edits.task.server):
             edit_tools = []
             for alias in eligible:
-                if alias == tool_alias(server, "delegate"):
-                    edit_tools.append(alias)
-                elif alias in self.routes and self.routes[alias][0] == server:
+                if alias in self.routes and self.routes[alias][0] == server:
                     props = json.loads(self.schemas[alias])[1].get("properties", {})
                     if ("target" in props and ("mode" in props or "expectedContent" in props)) or (
                         alias in self.readers
                         and ("outline" in alias or "search" in alias and "name" in alias)
                     ):
                         edit_tools.append(alias)
-            self.selection.load(edit_tools)
+            self.selection.loaded.update(edit_tools)
         if self.capabilities:
             self.selection.loaded.update(self.capabilities.core)
-        elif self.domain:
-            if self.domain == "computer":
-                self.selection.loaded.update(self._tools)
-            elif eligible:
-                self.selection.search(eligible, query)
         self.refresh_tools()
-
-    def awaiting_retry_read(self):
-        if not (
-            self.assignment
-            and self.assignment.operation == "edit"
-            and self.task.retry
-            and self.edits
-        ):
-            return False
-        target = self.edits.task
-        return not any(
-            server == target.server
-            and self.edits.resolved(server, path)
-            and (not target.section or target.section == section)
-            for server, path, section in self.edits.reads
-        )
-
-    def _step_tools(self):
-        eligible = self._eligible()
-        if self.awaiting_retry_read():
-            return {name: tool for name, tool in eligible.items() if name in self.readers}
-        return eligible
 
     def refresh_tools(self):
         loaded = self.selection.loaded
         if self.capabilities and self.capabilities.flags.supervisor_tool_selection:
             self._visible = set(self._eligible())
             return
-        # Retain the ranked writers for the step after a fresh target read.
-        allowed = self._step_tools()
+        allowed = self._eligible()
         self._visible = loaded.intersection(allowed)
         if allowed.keys() - self._visible:
             self._visible.add(SEARCH["name"])
@@ -291,21 +247,8 @@ class Toolbox:
         if self.is_current and not self.is_current():
             return {"ok": False, "error": "Request superseded."}
         query = arguments["query"].strip()
-        eligible = self._step_tools()
-        # A model can ask to discover an already-loaded capability by its domain.
-        if self.capabilities:
-            words = set(re.findall(r"[a-z0-9]+", query.lower()))
-            matches = [
-                name
-                for name, domain in self.capabilities.domains.items()
-                if domain.removeprefix("external:").lower() in words and name in eligible
-            ]
-        else:
-            matches = []
-        if matches:
-            self.selection.loaded.update(matches)
-        else:
-            matches = self.selection.search(eligible, query)
+        eligible = self._eligible()
+        matches = self.selection.search(eligible, query)
         if timing := current.get():
             timing.event("tools", f"Local tool search · matches {len(matches)}")
         return {"ok": True, "result": {"matches": matches}}
@@ -315,9 +258,7 @@ class Toolbox:
         # Keep the server's original JSON schema, including nested references.
         tools = [
             {"name": tool.name, "description": tool.description, "parameters": tool.args_schema}
-            for tool in (
-                self._eligible() if self.capabilities or self.domain else self._tools
-            ).values()
+            for tool in (self._eligible() if self.capabilities else self._tools).values()
             if self._visible is None or tool.name in self._visible
         ]
         if self.edits:
@@ -353,8 +294,8 @@ class Toolbox:
     async def invoke(self, name: str, arguments, call_id: str | None = None) -> ToolMessage:
         """Use one call format for both providers, without logging arguments or results."""
         self.usage.tools += 1
-        # MCP dispatch logs at authorization and execution. Local discovery,
-        # and delegation can finish without entering dispatch.
+        # MCP dispatch logs at authorization and execution. Local discovery
+        # and virtual tools can finish without entering dispatch.
         if name in self.routes:
             return await self._invoke(name, arguments, call_id)
         known = name == SEARCH["name"] or (self.capabilities and name in self.capabilities.virtual)
@@ -380,8 +321,7 @@ class Toolbox:
             timing.event("agent", "External tool retry limit reached", "WARN")
 
     async def _invoke(self, name, arguments, call_id):
-        # Count failures across the whole turn, including direct and delegated work.
-        # Local discovery and the delegation wrapper aren't new external attempts.
+        # Count external calls only. Local tool discovery is not an attempt.
         if isinstance(arguments, str):
             try:
                 arguments = json.loads(arguments)
@@ -443,7 +383,7 @@ class Toolbox:
                 tool_call_id=call_id,
                 status="success" if result["ok"] else "error",
             )
-        if self.capabilities or self.domain:
+        if self.capabilities:
             tool = self._eligible().get(name)
             if (
                 not tool
@@ -528,8 +468,6 @@ class Toolbox:
 
         started = None
         label = f"#{self.calls} {name.replace('__', '.', 1)}"
-        if role := actor.get():
-            label += f" · {role}"
 
         def log(decision, status):
             nonlocal started
@@ -591,13 +529,6 @@ class Toolbox:
                 log("deny", "blocked")
                 self.trace.append({**trace, "ok": False, "decision": "deny"})
                 return json.dumps({"ok": False, "error": self.edits.answer})
-            if (
-                external
-                and self.assignment
-                and self.assignment.operation == "lookup"
-                and name not in self._eligible()
-            ):
-                decision = Decision.DENY
             if decision != Decision.DENY and name in self.projects.tools:
                 problem = await self.projects.bind(self, server, arguments, action, reading)
                 if problem:
@@ -684,6 +615,17 @@ class Toolbox:
                     )
                 if confirm and self.propose:
                     await self.propose(self, name, arguments)
+                if (
+                    server == "computer"
+                    and "verification" in arguments
+                    and not VALIDATOR.is_valid(arguments["verification"])
+                ):
+                    return json.dumps(
+                        {
+                            "ok": False,
+                            "error": "Invalid verification argument. Nothing ran. Omit the optional verification array for automatic checks or provide objects with path and checks such as exact_text.",
+                        }
+                    )
                 if changing:
                     edits.stop(
                         "The required permission or approval is unavailable.", "permission_denied"
@@ -728,9 +670,9 @@ class Toolbox:
                         )
                     else:
                         result = await session.call_tool(original, arguments)
-                ok = not result.isError
-                if result.structuredContent is not None:
-                    payload = result.structuredContent
+                ok = not result.is_error
+                if result.structured_content is not None:
+                    payload = result.structured_content
                 else:
                     payload = "\n".join(
                         c.text for c in result.content if getattr(c, "type", None) == "text"
@@ -744,6 +686,18 @@ class Toolbox:
                     for role in ("search", "read"):
                         if original == web[role]:
                             payload = web_result(payload, "web_" + role, web["limit"])
+                if (
+                    server == "computer"
+                    and timing
+                    and isinstance(payload, dict)
+                    and (report := payload.get("verification"))
+                ):
+                    count = sum(c["passed"] is not True for c in report["checks"])
+                    timing.event(
+                        "verify",
+                        f"Local {report['operation']} · {report['status']} · "
+                        f"{report['duration_ms']} ms · {count} outstanding",
+                    )
                 output = {"ok": ok, "result": payload}
                 if (
                     external
@@ -883,21 +837,13 @@ class HTTPMCPConnection:
                 headers["Authorization"] = f"Bearer {token}"
             validate_url(self.spec["url"], bearer=bool(headers))
             async with (
-                streamablehttp_client(
-                    self.spec["url"],
-                    headers=headers or None,
-                    httpx_client_factory=mcp_client,
-                    timeout=10,
-                    sse_read_timeout=30,
-                ) as streams,
-                ClientSession(
-                    streams[0],
-                    streams[1],
-                    read_timeout_seconds=timedelta(seconds=30),
-                ) as session,
+                mcp_client(headers=headers) as http,
+                Client(
+                    streamable_http_client(self.spec["url"], http_client=http),
+                    read_timeout_seconds=30,
+                ) as client,
             ):
-                info = await session.initialize()
-                self.server_name = info.serverInfo.name if info else None
+                self.server_name = client.server_info.name if client.server_info else None
                 if not self.ready.done():
                     self.ready.set_result(None)
                 while True:
@@ -905,7 +851,10 @@ class HTTPMCPConnection:
                     if future.done():
                         continue
                     try:
-                        result = await getattr(session, method)(*args, **kwargs)
+                        # A high-level call_tool can re-list and resend a changed tool.
+                        # Each approval authorizes a single attempt against the reviewed schema.
+                        target = client.session if method == "call_tool" else client
+                        result = await getattr(target, method)(*args, **kwargs)
                     except Exception:  # noqa: BLE001 - Do not expose server bodies or credentials.
                         if not future.done():
                             future.set_exception(ConnectionError("MCP request failed."))
@@ -946,28 +895,19 @@ class MCPRegistry:
         if self.policy.privacy is not None:
             store.sharing_mask = self.policy.privacy.sharing_mask
         try:
-            async with create_connected_server_and_client_session(
-                server,
-                read_timeout_seconds=timedelta(seconds=30),
-            ) as session:
+            async with Client(server, read_timeout_seconds=30) as session:
                 yield session
         finally:
             store.close()
 
-    def computer_session(self):
-        return create_connected_server_and_client_session(
-            create_computer_server(), read_timeout_seconds=timedelta(seconds=MAX_TIMEOUT + 30)
-        )
+    def computer_session(self, toolbox):
+        return Client(create_computer_server(toolbox), read_timeout_seconds=MAX_TIMEOUT + 30)
 
     def utilities_session(self):
-        return create_connected_server_and_client_session(
-            create_utilities_server(), read_timeout_seconds=timedelta(seconds=10)
-        )
+        return Client(create_utilities_server(), read_timeout_seconds=10)
 
     def docs_session(self):
-        return create_connected_server_and_client_session(
-            create_docs_server(), read_timeout_seconds=timedelta(seconds=30)
-        )
+        return Client(create_docs_server(), read_timeout_seconds=30)
 
     @asynccontextmanager
     async def open(self, propose=None, *, is_current=None):
@@ -976,18 +916,17 @@ class MCPRegistry:
         timing = current.get()
         for name in self.conflicts:
             toolbox.errors.append(f"External MCP server {name} is disabled. Rename it in settings.")
-        stack = AsyncExitStack()
-        try:
+        async with AsyncExitStack() as stack:
             started = perf_counter()
             builtins = {
                 "memory": self.memory_session,
-                "computer": self.computer_session,
+                "computer": lambda: self.computer_session(toolbox),
                 "docs": self.docs_session,
                 "utilities": self.utilities_session,
             }
             if self.policy.settings is not None:
-                builtins["settings"] = lambda: create_connected_server_and_client_session(
-                    settings_mcp.create_server(toolbox), read_timeout_seconds=timedelta(seconds=30)
+                builtins["settings"] = lambda: Client(
+                    settings_mcp.create_server(toolbox), read_timeout_seconds=30
                 )
             if self.policy.settings is not None and not self.policy.settings.computer_enabled:
                 del builtins["computer"]
@@ -1011,8 +950,12 @@ class MCPRegistry:
                 for error in toolbox.errors:
                     timing.event("mcp", error, "ERROR")
                 timing.event("mcp", f"{len(toolbox._tools)} tools available")
-            yield toolbox
-        finally:
-            # Close connections normally, without passing a caller's provider
-            # error through the SDK's task groups (which would wrap/mask it).
-            await stack.aclose()
+            # Pass cancellation through the SDK's task groups, but keep caller errors
+            # outside them so they don't turn into nested ExceptionGroups.
+            try:
+                yield toolbox
+            except Exception as exc:  # noqa: BLE001 - Re-raised after the SDK closes.
+                caller_error = exc
+            else:
+                return
+        raise caller_error
