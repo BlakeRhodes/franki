@@ -1,6 +1,6 @@
 # Logs and troubleshooting
 
-Start at **Debug log** on the signed-in host. Select **Latest request** to follow new messages and recordings, or pick a specific request by time, ID and text. **All requests** shows concurrent work together with security events. Try a short question with no sensitive details.
+Start at **Debug log** in the signed-in browser. Select **Latest request** to follow new messages and recordings, or pick a specific request by time, ID and text. **All requests** shows concurrent work together with security events. Try a short question with no sensitive details.
 
 ## Read the console
 
@@ -50,8 +50,15 @@ See [editing existing records and documents](tools.md) for supported tools.
 
 - **No reply.** Check the saved [reply model](providers.md). Under **Debug log → Chat and recordings**, find `franki.chat` and look for `franki.response` with the same ID. Chat skips transcription, working sounds and speech. If the connection closed, check for completed actions before sending again.
 - **Franki is busy.** Finish the current request or approval first. **Stop** interrupts a chat request. Commands already running can finish.
-- **Conversation unavailable.** Check [memory sharing and expiration](memory.md). Choose **Saved chats** to continue an eligible conversation or **New chat** to start fresh.
+- **Saved chats missing.** Check [memory sharing](memory.md). The left panel starts hidden on narrow screens. Open it with the panel icon. Finish any request or approval before switching chats.
+- **Conversation unavailable.** Hide and reopen the panel to refresh it. Archived chats remain in **Memory**. Choose **New chat** to start fresh.
 - **Messages disappeared.** Reloading, signing out or starting a new chat clears the view. Look under **Memory → Conversations** for saved exchanges.
+
+## Settings change failed
+
+- **Wrong value.** Ask for the current setting. Check **Debug log → Tools** for `settings.get`. A documentation lookup gives instructions. A browser form may still show an unsaved edit.
+- **Change pending or expired.** [Approve](settings.md) in the original Chat tab or on the same voice device within 60 seconds. If the configuration changed, read back the current value before asking again.
+- **Provider switch rejected.** Specify a different model with the provider. Check the OpenAI list or load installed Ollama models. If replies stopped after saving, restore a working pair under [Model & character](providers.md) and check the key or server address.
 
 ## Browser voice
 

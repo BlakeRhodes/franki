@@ -8,10 +8,11 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | --- | --- |
 | `firmware/atom-echo/` | PlatformIO project and ESP32 firmware |
 | `src/franki/capabilities.py`, `tool_selection.py` | Supervisor catalog, domain specialists and tool discovery |
-| `src/franki/receiver.py` | Separate device and local administration listeners |
+| `src/franki/receiver.py` and `wireguard.py` | Echo, desktop and optional single-peer HTTPS listeners |
+| `src/franki/settings.py` and `settings_mcp.py` | Shared settings validation, configuration lookup, proposals and saves |
 | `firmware/atom-echo/src/CaptureButton.h`, `src/franki/listening.py` and `transcription.py` | Button gestures, endpoint detection and local transcription |
 | `src/franki/admin.py` | Sign-in, session validation and WebSocket tickets for Chat and Talk |
-| `src/franki/browser_chat.py` and `static/chat.js` | Text messages, written replies and chat approval controls |
+| `src/franki/browser_chat.py` and `static/chat.js` | Text messages, saved chat sidebar and approvals |
 | `src/franki/browser_voice.py`, `static/microphone.js` and `static/talk.js` | Browser audio capture, Talk controls and playback |
 | `src/franki/static/` | Host interface and documentation styles |
 | `src/franki/docs/` | Markdown documentation in the Python package |
@@ -41,7 +42,7 @@ A new socket starts fresh unless the tab supplies a `conversation_id`. The socke
 
 Protocol 2 devices advertise `tap_to_talk` in `hello`. The receiver acknowledges it in `ready`. The Echo sends `tap` for a short release, including one that happened while waiting for `ready`. Only tapped recordings use `listening.py`. It runs faster-whisper’s local Silero speech detector on a rolling four-second window, measuring quiet in audio samples. A `finish` message asks the Echo to stop. The receiver accepts frames already in flight and saves the recording only after the normal `end` message. The host sends `max_seconds` in `ready` for Talk and tap-capable devices. Both clients stop at the sample or clock limit and send `end`. The host checks the same sample limit and allows five seconds of transport delay. A second press can end capture early. Updated clients keep the old 29-second limit with older hosts. A C++ compiler lets pytest exercise the firmware’s button logic on the host.
 
-The signed-in browser uses the same protocol over the loopback administration listener. A CSRF-protected request issues a single-use, 10-second WebSocket ticket. The browser sends it as an offered subprotocol. Only the public protocol name is selected. `static/microphone.js` produces PCM16 frames and `static/talk.js` schedules playback and acknowledges completion. `browser_voice.py` returns display text and runs local drafts on the transcription executor. Drafts use up to the latest 30 seconds of audio and bypass the response queue. Final transcription uses the entire recording. Browser and Echo turn timing objects select separate speakers while sharing the same voice controls and confirmation checks.
+The signed-in browser uses the same protocol over loopback or [WireGuard HTTPS](install.md). A CSRF-protected request issues a single-use, 10-second WebSocket ticket. The browser sends it as an offered subprotocol. Only the public protocol name is selected. `static/microphone.js` produces PCM16 frames and `static/talk.js` schedules playback and acknowledges completion. `browser_voice.py` returns display text and runs local drafts on the transcription executor. Drafts use up to the latest 30 seconds of audio and bypass the response queue. Final transcription uses the entire recording. Browser and Echo turn timing objects select separate speakers while sharing the same voice controls and confirmation checks.
 
 ## Memory and tool flow
 
@@ -51,11 +52,15 @@ The receiver runs resumable maintenance when idle. It records pending work in SQ
 
 The OpenAI Responses and Ollama adapters keep their native protocols. Each turn exposes permitted MCP tools as LangChain `BaseTool` instances. A `ToolCall` goes through Franki’s policy, [confirmation](security.md) and audit checks. A `ToolMessage` carries the result back with the corresponding call ID. Successful tool names and verified changes to shell targets can be stored in the exchange’s `activity` column. These summaries stay out of the full-text index and diagnostic lines. Franki disables LangSmith tracing for retrieval and tool invocation to keep private data local.
 
-Both providers use the same interruptible conversation loop. Each model response can request tools. Franki returns their results together and checks outstanding shell writes before replying. A pending approval keeps the original request and unprocessed calls in memory. Franki validates and executes the approved call once outside the model loop, then continues with its result.
+Both providers use the same interruptible conversation loop. Each model response can request tools. Franki returns their results together and checks outstanding shell writes before replying. A pending approval keeps the original request and unprocessed calls in memory. Franki rechecks and runs the approved call once outside the model loop. Approved settings changes and verified external edits end the turn with a local reply.
 
 A new recording can supersede a voice request. The host rejects a chat message during a voice request and blocks recording during a chat request. An already dispatched command can finish under its path locks. Franki retains no numbered work queue. Each attempt appends diagnostic events to a private JSON Lines file without an event count limit. The first line identifies the attempt so a late playback cannot add events to a retry. The debug log also reads older inline events. Live timers come from the running host and disappear when a call finishes. Usage metadata measures model and tool activity independently of the event history.
 
 `ToolPolicy.authorize` combines a model’s optional `destructive` flag with local checks. Tree-sitter parses Bash syntax to identify common changes and literal targets for confirmation and history. A model can request more scrutiny but cannot grant approval. For confirmed actions Franki checks the original command, shell, working directory and observed targets again before launch. The executor passes the original text to the account’s shell via `asyncio.create_subprocess_exec`. Programs inherit the receiver’s privileges and environment regardless of the syntax recognized. When command results must stay local, the confirmation handler reports approved actions directly and `LocalReply` ends the model loop for routine commands.
+
+## Settings MCP
+
+`settings__update` and `settings__reset` preview a change on a `SettingsDraft` using the same validation as the browser. Switching reply providers requires a different, compatible model in the same save. The host checks the current user message before saving [everyday preferences](settings.md) without approval. For approvals it compares the proposed values and settings revision again before writing. It reads back the saved fields and reports per-group revisions to the browser so it can refresh without overwriting drafts.
 
 ## Run checks
 
@@ -67,15 +72,14 @@ node tests/test_ui.mjs
 scripts/check-security.sh
 ```
 
-Run `uv run --no-sync pytest -q tests/test_memory.py tests/test_voice_sessions.py` to check the inactivity boundary, restart, device changes and historical recall. The tests use disposable databases, simulated provider replies and both conversation fixture files.
-
-For a live check, choose an installed local Ollama model. Ask two unrelated questions through **Talk**, with a typed Chat question between them. Compare the voice conversation IDs in **Debug log → Context**. Say “Start a new conversation” and check for a new ID. Ask what you discussed earlier and look for memory lookups under **Tools**. The answer should stay in the new conversation.
+Tests use disposable databases and simulated devices and providers. For live checks, [start the host](install.md) with `uv run --no-sync franki`, sign in and choose a working model.
 
 The security script audits locked dependencies and checks the pinned speech assets. It needs network access for advisories and missing downloads. Use [the firmware build](firmware.md) to verify compilation separately. The upload command replaces device firmware.
 
-Tests use simulated devices and providers. For a browser check, [start the host](install.md) and sign in. In **Chat**, send a multiline question and a follow-up. Check the written replies and the matching `franki.chat` entries. Test **New chat** and **Stop**, then send another message. Test **Talk** with tap, hold and **Cancel**. Confirm that only the two sent voice recordings appear for that test in **Debug log**. Check playback in the original tab and verify that closing it releases voice for a new tab.
-
-To check an Echo, tap and release, wait for red, ask a short question and let the pause end the recording. Check the transcript and listen to the reply. Repeat with a second tap to send early, then with a long hold and release. Check the [stop reasons](troubleshooting.md) for both tapped recordings. Test [working sound interruption](firmware.md), reconnect the Echo and repeat a question.
+- **Chat** — Send a multiline message and follow-up. Test **Stop** and **New chat**. With memory sharing on, hide and reopen **Saved chats** at desktop and phone widths. Resume the thread and check the transcript.
+- **Settings** — Ask for the recording limit and compare it with the browser. Request a provider switch with a different model, check the proposal, cancel and verify the original pair.
+- **Talk** — Test tap, hold and **Cancel**. Verify playback in the original tab. Type in Chat between two voice requests. Compare voice IDs in **Debug log → Context**, then say “Start a new conversation” and check for a new ID.
+- **Echo** — Wait for red after tapping. Ask a question and pause. Repeat with a second tap to send early, then hold and release. Check [stop reasons](troubleshooting.md), test [grumble interruption](firmware.md) and reconnect.
 
 ## Keep local data out of Git
 
@@ -104,10 +108,10 @@ If a secret was exposed, revoke it with its issuer. Removing a file from a later
 
 Open **Franki configuration → Feature flags**. Each switch starts off. Save to change how new requests run. **Disable all experimental features** saves the original routing immediately. You do not need to restart Franki. A request waiting for approval keeps its original routing. The usual permission and privacy checks still apply.
 
-- **Use a separate subagent for each external MCP server** gives Franki one delegate per connected integration with permitted tools. Each subagent can use only its own server’s permitted tools. With this switch off, Franki uses permitted MCP tools directly. Existing installations inherit the previous Obsidian switch setting.
-- **Computer** delegates shell work and verification. Commands still run with the host user's access. Delegation provides no operating system sandbox.
-- **Memory** combines keyword search and exact entry retrieval. Forgetting still requires confirmation.
-- **Show all primary capabilities** replaces top-level keyword selection. Enable computer delegation and combined memory search first. The external MCP switch works independently. Permissions can still hide unavailable capabilities.
+- **Use a separate subagent for each external MCP server** gives Franki one delegate per connected integration with permitted tools. Each subagent can use only its own server’s permitted tools. With this switch off, Franki uses permitted MCP tools directly.
+- **Delegate computer operations to the computer specialist** assigns shell work and verification to a separate agent. Commands still run with the host user's access. Delegation provides no operating system sandbox.
+- **Combine memory search and retrieval** lets one tool search by keyword or fetch an exact entry. Forgetting still requires confirmation.
+- **Show all primary capabilities to Franki** replaces top-level keyword selection. Enable computer delegation and combined memory search first. The external MCP switch works independently. Permissions can still hide unavailable capabilities.
 
 To compare a switch, use the same question and model with it off and on. Check the debug log for the operations Franki actually used. Previous conversations may influence the result. To compare independent requests, temporarily turn off memory sharing under **Provider privacy**, then restore your setting. Keep it enabled for memory tests. Use disposable notes for change tests. A delegated operation can involve more model calls and additional API charges on a cloud provider.
 

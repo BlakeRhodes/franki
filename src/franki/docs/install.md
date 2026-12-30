@@ -68,7 +68,7 @@ Enter the key under **Sign in**. Keep the key private. The Echo uses a separate 
 ## Check permissions before your first request
 
 1. Open **Franki configuration → Memory & MCP tools**. **Enable computer tools** starts checked. Commands run with your Linux account’s permissions. To disable the shell, clear the checkbox and wait for the disabled status. The change saves immediately.
-2. Open **Provider privacy**. All three boxes start checked. Choose the data you want to share and press **Save settings**. The selected provider still receives the message or transcript and character prompt when generating an answer.
+2. Open **Provider privacy**. All three boxes start checked. Choose the data you want to share and press **Save settings**. The provider still receives the message or transcript and character prompt when generating an answer. Results from [settings](settings.md), documentation and local utilities can also reach it.
 3. Review **Storage and retention**. Zero days keeps a category indefinitely. [Storage and recovery](operations.md) explains what expires and how the separate memory archive works.
 
 ## Choose your next step
@@ -91,9 +91,9 @@ Start with a working WireGuard tunnel. Reserve one peer address for the phone al
 }
 ```
 
-3. With the interface up, start or restart Franki using `uv run --no-sync franki`. Check for **WireGuard browser** in the terminal. If the interface is missing or recreated, restart Franki after reconnecting. The desktop URL stays the same.
+3. With the interface up, start or restart Franki using `uv run --no-sync franki`. Check for **WireGuard browser** in the terminal. If the interface is missing or recreated, restart Franki after reconnecting. The desktop URL stays the same. If the terminal reports **WireGuard browser disabled**, the local browser remains available. Check the interface name, addresses and certificate files before restarting.
 4. Transfer only `.local/wireguard/phone-ca.crt` to the phone over a trusted connection such as USB. On Android, search Settings for **Install a certificate**, choose **CA certificate** and select the file. This adds a trusted root to the phone. Franki discards the signing key after issuing the server certificate for this IP. Keep `server.pem` on the host.
-5. Enable the tunnel, open `https://10.0.0.1:8766/` in a browser that trusts the certificate and sign in with the admin key. Stop if there is a certificate warning. Tap **Talk** and grant microphone access for voice.
+5. Enable the tunnel, open `https://10.0.0.1:8766/` in a browser that trusts the certificate and sign in with the admin key. Stop if there is a certificate warning. The **Saved chats** sidebar starts hidden on narrow screens. Use the panel icon to open it. Tap **Talk** and grant microphone access for voice.
 
 The certificate lasts one year. Before expiry or after a host IP change, stop Franki, remove the old Franki phone CA from the phone and move the private `wireguard/` directory to secure storage. Restart to issue a new pair and repeat the transfer. To disable access, remove `wireguard.json`, restart Franki and remove the matching firewall rule and phone CA. The explicit local-only command above also suppresses the phone listener.
 

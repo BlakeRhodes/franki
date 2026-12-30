@@ -1,6 +1,6 @@
 # Get started with Franki
 
-[Install the host](install.md) and sign in at [Franki](http://127.0.0.1:8766/) on the Linux computer. You can use a browser, an original M5Stack ATOM Echo or both. They share the same settings, [memory archive](memory.md) and tool permissions.
+[Install the host](install.md) and sign in at [Franki](http://127.0.0.1:8766/) on the Linux computer. You can also [connect a phone over WireGuard](install.md) or use an original M5Stack ATOM Echo. They share the same settings, [memory archive](memory.md) and tool permissions.
 
 > **Review [security and confirmations](security.md) before your first request.** Computer tools start enabled. Anyone using the signed-in browser or paired Echo can request commands with the Linux account’s permissions. Some commands run immediately. To disable the shell, clear **Franki configuration → Memory & MCP tools → Enable computer tools**.
 
@@ -8,7 +8,7 @@
 
 [Choose a model](providers.md), then open **Chat**. Type “What is two plus two?” and press **Enter** or **Send**. Use **Shift+Enter** for a new line. Try “And double that?” for a follow-up. Written replies appear in this tab. Chat needs no microphone and plays no audio.
 
-Each tab starts with an empty Chat. With [memory sharing](providers.md) on, messages stay in the same conversation even when you change subjects. To return to earlier work, choose **Saved chats**, select a conversation and type your follow-up.
+Each tab starts with an empty Chat. With [memory sharing](providers.md) on, messages stay in the same conversation even when you change subjects. To continue earlier work, select a conversation in the **Saved chats** sidebar. Use the panel icon to hide or show it. On narrow screens the list starts hidden and closes after selection.
 
 **New chat** clears the visible messages and starts a fresh conversation on your next send. [Memory](memory.md) can still supply learned knowledge and search past discussions when asked. Reloading or signing out clears the view. Find saved exchanges under **Memory → Conversations**.
 
@@ -27,7 +27,7 @@ Pause for about 2½ seconds to send. To finish sooner, tap **Send** in the brows
 
 To change the maximum prompt length, open **Franki configuration → Voice recording**. Choose a whole number of seconds or minutes from one second to ten minutes, then select **Save recording limit**. The next recording uses the new limit. Both Talk and the Echo use it. An Echo with the old 29-second timer needs a [firmware update](firmware.md). The pause detection and 60-second approval deadline stay the same.
 
-With memory sharing on, Talk and Echo share a [voice conversation](memory.md) across subjects. Say “Start a new conversation” to reset it. After 30 minutes without voice input, the next message starts fresh.
+With memory sharing on, Talk and Echo share a [voice conversation](memory.md) across subjects. Say “Start a new conversation” to reset it. After 30 minutes without voice input, the next voice message starts fresh. A shorter archive timeout takes precedence.
 
 Open **Debug log**, select **Latest request** and follow the same recording ID from top to bottom.
 
@@ -47,12 +47,14 @@ If Franki asks for [approval](security.md), check **Debug log → Confirmations*
 
 ## Find a setting
 
-Open **Franki configuration** on the signed-in host.
+Ask “What’s my recording limit?” to check the live value. Try “Set my recording limit to five minutes” to change it for Talk and Echo. The [settings guide](settings.md) explains which changes take effect immediately, which require approval and what the reply model can see.
+
+For manual changes, open **Franki configuration** in the signed-in browser. Use the menu above the form on narrow screens.
 
 | Section | What you can change |
 | --- | --- |
-| [Model & character](providers.md) | Choose OpenAI or Ollama, select a model and edit Franki’s prompt. |
-| [Conversation & memory](memory.md) | Set the inactivity timeout for each conversation. |
+| [Model & character](providers.md) | Choose a provider and matching reply model together. Edit Franki’s prompt. |
+| [Conversation & memory](memory.md) | Set the inactivity period before chats are archived. |
 | [Semantic search](memory.md) | Configure an embedding server, authorize historical indexing and rebuild the index. |
 | [Provider privacy](providers.md) | Control sharing of memory, file contents and command results. All three start enabled. Use **Save settings** for this section and the model. |
 | Voice recording | Set the maximum length of a spoken prompt for Talk and the Echo. |

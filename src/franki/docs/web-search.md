@@ -26,6 +26,8 @@ The web tools have no audio or conversation-history field. The model chooses the
 
 For example, if your Exa server offers `web_search_exa` and `web_fetch_exa`, choose those for search and reading respectively. Franki supplies the objective and sends a single URL in the reader’s URL list. Other servers can use common fields such as `query` or `q` and `url` or `urls`. Tools requiring extra unsupported fields are omitted. You can leave the reader set to **None** for search results only.
 
+You can also [ask Franki](settings.md) “Which service is configured for web search?” or “Which search tools are available right now?” The first checks saved settings. The second needs a connected integration and file sharing. Changes through Franki require approval. Turning off web search leaves individual MCP grants in place.
+
 ## Check a request
 
 Ask “Look up the payload and bed dimensions of a Chevrolet S10 and tell me which model year you used.” For **Confirm**, check **Debug log → Confirmations** for the proposed tool and arguments. In Chat, choose **Approve** or **Cancel** in the requesting tab. For voice, wait for the prompt to finish and say “Yes” or “Cancel” on the same device. Each call requires its own approval. A spoken preview may be shortened. If you cannot verify what will be sent, cancel the request. Check the sources and calculations before relying on an estimate. A successful tool call only confirms that the service responded.

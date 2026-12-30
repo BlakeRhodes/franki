@@ -29,7 +29,7 @@ Save, then return the setup device to your normal network. Read **Wi-Fi connecte
 
 ## 3. Restrict incoming connections
 
-Allow only the reserved Echo address to reach the host’s TCP audio port. Block other sources. Keep the admin and documentation port **8766** on loopback. If using a separate IoT network, allow the required route and preserve the Echo’s source address.
+Allow only the reserved Echo address to reach the host’s TCP audio port. Block other sources. Keep the admin and documentation port **8766** off the LAN. The desktop browser uses loopback. An optional [WireGuard listener](install.md) serves one phone on the tunnel. If using a separate IoT network, allow the required route and preserve the Echo’s source address.
 
 For an **already active UFW firewall**, first run `sudo ufw status numbered`. The following example assumes one receiving interface and no existing matching rules. Replace the interface and addresses, then apply it once. For other firewalls use the same source, destination and port restrictions.
 
@@ -59,7 +59,7 @@ uv run --no-sync franki
 
 Check the terminal’s **Audio receiver** and **allowed Echo** addresses. After clock synchronization the Echo connects to `wss://HOST:8765/audio`. Sign in again at [Franki](http://127.0.0.1:8766/). Check for **TLSv1.3** under **ATOM Echo setup**. If the board has made many connection attempts, allow a minute for the rate limit to clear.
 
-Without this file both addresses default to loopback. A complete pair of `--listen` and `--echo-ip` overrides the file. Franki rejects incomplete pairs, wildcard and public addresses. LAN addresses must be different. Use `--port` for Echo audio and `--setup-port` for the local web interface, chat and browser voice. Update the device and firewall to match any audio port change.
+Without this file both addresses default to loopback. A complete pair of `--listen` and `--echo-ip` overrides the file. Franki rejects incomplete pairs, wildcard and public addresses. LAN addresses must be different. Use `--port` for Echo audio and `--setup-port` for both the local browser and optional WireGuard browser. Update the device and firewall to match any audio port change.
 
 ## 5. Make a test recording
 

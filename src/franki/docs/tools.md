@@ -1,6 +1,6 @@
 # Computer and MCP tools
 
-The host runs local tools under the Linux user running Franki. Use **Chat** or **Talk** in a signed-in browser on the host, or speak through the paired Echo.
+The host runs local tools under the Linux user running Franki. Use **Chat** or **Talk** in a signed-in browser on the host or [a phone over WireGuard](install.md), or speak through the paired Echo.
 
 See [Web search and privacy](web-search.md) to connect a search provider and review what it receives.
 
@@ -20,23 +20,13 @@ See [Feature flags](development.md) for specialist routing and comparisons.
 
 ## Check or change Franki’s settings
 
-Try “What model are you using?”, “Which Obsidian tools can you use?” or “Turn your grumble volume down to 30 percent.” Changes persist across devices.
+Ask “What model are you using?” to check this host. Look for `settings.get` in **Debug log → Tools**. A `docs.lookup` result describes how Franki works and cannot tell you which model is selected.
 
-| Tool | Purpose |
-| --- | --- |
-| `settings.list` | List groups and approval rules. |
-| `settings.get` | Check live values, defaults and choices. |
-| `settings.options` | Discover models, integrations, permissions and web tools. |
-| `settings.update` | Change specific fields in one group. |
-| `settings.reset` | Restore defaults. Resetting a named integration removes it. |
-
-Direct requests can change working sounds, the next recording limit and the archive timeout immediately. A shorter timeout can archive chats immediately. Other changes require [approval](security.md) and end the turn. If the new model cannot reply, choose another under **Model & character**.
-
-The reply model can receive configuration details including character prompts, addresses and permissions, even with sharing disabled. Keep secrets out of these fields. Model discovery contacts saved destinations. Live external tool discovery requires file sharing and a connected server.
+Try “Set your grumble volume to 30 percent.” Direct requests can change working sounds, recording duration and the archive timeout immediately. Other settings changes require [approval](security.md). The [settings guide](settings.md) covers model switches, resets and the configuration details the reply model can receive even with sharing disabled.
 
 ## Local utilities
 
-Franki can use five built-in tools in live conversations. They run on the host, require no API key or approval and work with shell commands, web search and external sharing disabled. In **Debug log → Latest request**, look for a completed call under the name in the table.
+These five utilities run on the host, require no API key or approval and work with shell commands, web search and external sharing disabled. In **Debug log → Latest request**, look for a completed call under the name in the table.
 
 | Tool | Try asking |
 | --- | --- |
@@ -121,7 +111,7 @@ Franki includes the `memory`, `computer`, `utilities`, `settings` and `docs` ser
 
 Permissions apply to each server and tool name. On every external server, Franki blocks `activate_tool` and `activate_tools`. It requires at least **Confirm** for `fetch`, `run_command`, `write_file`, `move_file`, `trash_file` and `forget_memory`. Other tools can change or delete data immediately if you choose **Allow**. Review what each tool does before granting access.
 
-Changing a server’s name or URL resets grants and credentials. Otherwise, blank values keep saved secrets for matching names. To delete a header, choose **Remove header** and save. Turning off [file sharing](providers.md) pauses external tools.
+Changing a server’s name or URL resets grants and credentials and can disable [web search](web-search.md). Otherwise, blank values keep saved secrets for matching names. To delete a header, choose **Remove header** and save. Turning off [file sharing](providers.md) pauses external tools.
 
 ### Editing existing records and documents
 

@@ -8,8 +8,10 @@ Franki stores private state in `.local/` under its working directory by default.
 | --- | --- |
 | `admin.key` | Local admin credential |
 | `tls/ca.key` and `tls/ca.pem` | Private CA signing key and public certificate used for the Echo connection |
-| `settings.json` | Pairing and service credentials, model, prompt, permissions, working sounds and retention |
+| `settings.json` | Pairing and service credentials, reply and embedding models, character prompt, sharing, integrations, feature flags, recording limit, grumbles, archive timeout and retention |
 | `network.json` | Optional reserved address pair for LAN audio |
+| `wireguard.json` | Optional [phone listener](install.md) interface, host address and allowed peer |
+| `wireguard/phone-ca.crt` and `wireguard/server.pem` | Public phone CA and private HTTPS server credentials, separate from Echo TLS |
 | `recordings/` | Browser (`browser-*.wav`) and Echo (`atom-*.wav`) recordings, transcript text and JSON, response text and JSON, speech status and timings |
 | `recordings/chat-*` | Typed messages (transcript retention), replies and timings (response retention). Chat creates no audio files. |
 | `recordings/*.events.jsonl` | Timestamped events for chat and voice requests. These follow response retention and count toward recording storage. |
@@ -20,6 +22,12 @@ Franki stores private state in `.local/` under its working directory by default.
 | `platformio8/` | Firmware toolchain under the checkout’s `.local/` when using the documented build commands |
 
 For a custom directory, pass `--data-dir` with the same private path on every start. The receiver looks for keys, network configuration, recordings and models there. Use the same `--data-dir` for `python -m franki.echo_tls` and `scripts/pair-echo.py`. The standalone asset command uses `.local/` in the current directory. With a custom location, the receiver can download models there on first use.
+
+## Choose between archiving, retention and forgetting
+
+- To keep a thread in **Saved chats** longer, change **Conversation & memory** before it expires. Archiving keeps the exchanges searchable in [Memory](memory.md).
+- To remove old audio, chat input files, replies, timings or security events on a schedule, use **Storage and retention**. These limits leave the memory database intact.
+- To remove an exchange from the archive, [ask Franki to forget it](memory.md). Specify whether to delete the original input files too. Review the proposed scope before approving.
 
 ## Set retention before accumulating recordings
 
@@ -48,6 +56,8 @@ Check that the copy succeeded before changing anything. Keep a protected off-dev
 
 ## Update a checkout
 
+If you previously named an external server `settings`, rename it before upgrading and have its credentials available. The built-in settings server now reserves that name. Franki skips a conflicting external server until you rename it. After renaming, re-enter credentials, review tool permissions and check any web search mapping.
+
 When upgrading from subject-based voice selection, keep your current database in place. On startup, Franki adds a voice session table to the archive and preserves existing conversations. The first voice message starts a new conversation. Later restarts keep the voice session if it is still eligible.
 
 Only for older betas that predate the conversations and knowledge schema, stop the host and set aside the old memory database, its journals, recordings and speech directory together. Keep the settings, security database, credentials and installed models. Franki cannot import those legacy archives or bulk-import transcripts.
@@ -62,7 +72,7 @@ uv run --no-sync python -m franki.assets
 uv run --no-sync franki
 ```
 
-If you run Franki as a service, replace the last command with a service restart. For custom paths, addresses or ports, include your original start options. Reopen the host page, sign in and [send a message or make a recording](index.md) from each input you use. Firmware changes require a [separate USB upload](firmware.md).
+If you run Franki as a service, replace the last command with a service restart. Skip the asset command for a chat-only installation. For custom paths, addresses or ports, include your original start options. Reopen the host page, sign in and [send a message or make a recording](index.md) from each input you use. Firmware changes require a [separate USB upload](firmware.md).
 
 ## Keep the Echo trust intact
 
@@ -77,6 +87,7 @@ For a lost, compromised or expiring CA, stop Franki, move the old `tls/` directo
 - **Lost admin key.** If the file exists and is private, read it on the host. If compromised, stop Franki, move `admin.key` into a private location outside the checkout and restart. Franki generates a new key. The Echo pairing key is separate.
 - **Lost or exposed device key.** Use [pairing key rotation](security.md). Update the device after saving the replacement.
 - **Startup fails after an address change.** Use the [loopback-only command](install.md) and correct the address reservations, firewall and `network.json` before restarting normally.
+- **Replies stopped after a settings change.** Use **Franki configuration → Model & character** to select a working provider and model together. Check credentials, save and try a new request. You can use the browser controls without a working reply model.
 - **Damaged settings.** Stop Franki and preserve the current data directory. Restore just `settings.json` from a known good backup with owner-only permissions. Start on loopback, review keys, provider sharing, computer access and MCP permissions, then reconnect. An older backup can restore revoked credentials.
 - **Damaged memory database.** Stop all clients and preserve the entire current database and its journals separately. Restore a consistent stopped backup as a unit. Mixing files from different snapshots risks data loss. Restoring an old archive loses newer changes and can reintroduce forgotten information.
 

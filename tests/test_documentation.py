@@ -47,6 +47,10 @@ def test_readme_links_resolve_and_index_reaches_every_guide():
         ("Echo button controls", "firmware.md"),
         ("Echo light colors", "network.md"),
         ("Retry latest", "troubleshooting.md"),
+        ("Which settings need approval?", "settings.md"),
+        ("Switch reply providers", "settings.md"),
+        ("hide saved chats", "memory.md"),
+        ("WireGuard phone", "install.md"),
     ],
 )
 def test_spoken_help_finds_instructions_before_examples(query, guide):

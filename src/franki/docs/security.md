@@ -49,9 +49,9 @@ With [shell access](tools.md) enabled, routine commands such as `date`, listings
 
 ## Settings changes
 
-[Settings tools](tools.md) can read configuration and change working sounds, recording duration and the chat archive timeout on a direct request. Other changes, including enabling computer access, changing the reply provider, authorizing historical indexing or shortening data retention, require approval. A settings approval expires if the configuration changes before execution. Check the full proposal in Chat or **Debug log → Confirmations** before approving.
+[Settings tools](settings.md) can read configuration and change working sounds, recording duration and the chat archive timeout on a direct request. Other changes, including enabling computer access, changing the reply provider, authorizing historical indexing or shortening data retention, require approval. A settings approval expires if the configuration changes before execution. Check the full proposal in Chat or **Debug log → Confirmations** before approving.
 
-The settings tools exclude API keys, pairing keys, bearer tokens and custom header values. Changing a service destination can clear credentials. Replacing or removing an integration also clears its permissions. The settings interface cannot change its own approval rules. Shell commands still have the access described above.
+The reply provider can receive configuration details even with all three sharing options off. These include integration names, permissions, addresses and the character prompt. The settings tools exclude API keys, pairing keys, bearer tokens and custom header values. Changing a service destination can clear credentials. Replacing or removing an integration also clears its permissions. The settings interface cannot change its own approval rules. Shell commands still have the access described above.
 
 ## Chat approval and cancellation
 
@@ -73,11 +73,11 @@ Franki keeps one proposal in memory and uses it only once. Before running the ac
 
 Only task progress can move between connections. Franki requires fresh target evidence on the new connection. A restart cannot restore an approval or replay a pending write.
 
-Approval applies to one action. With result sharing enabled, Franki returns the successful tool result to the original conversation so she can finish the request, check the result and report what happened. For a verified external edit, Franki reports the readback result locally and ends that turn. A later destructive action needs a new decision. If command results must stay local, the request ends with a local response.
+Approval applies to one action. After an approved settings change, Franki checks the saved values, replies locally and ends the request. For other actions with result sharing enabled, Franki returns the successful tool result to the original conversation so she can finish the request, check the result and report what happened. For a verified external edit, Franki reports the readback result locally and ends that turn. A later destructive action needs a new decision. If command results must stay local, the request ends with a local response.
 
 Franki interprets your decision locally. Franki can save chat decisions, recordings, transcripts and replies. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
 
-A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool or retention settings also clears it. Adjusting **Working sounds** leaves unrelated approvals intact. UI retries and startup recovery have no tool session.
+A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool or retention settings also clears it. Adjusting **Working sounds** leaves unrelated approvals intact. Recording retries and startup recovery have no tool session.
 
 ## Stop access and investigate
 

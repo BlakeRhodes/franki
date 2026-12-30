@@ -4,7 +4,11 @@ Open **Franki configuration → Model & character**. Choose one provider. Chat s
 
 Use the sidebar or the menu at the top on smaller screens to switch to **Provider privacy**. You can move between sections without losing edits. **Save settings** applies model, character and privacy together.
 
-When switching providers, choose a different reply model in the same change. For example, ask “Switch to OpenAI and use GPT-6.2 Sol.” Check both values before approving. Franki checks the built-in OpenAI list locally. An Ollama model must be installed on the selected server, which the save check cannot verify offline.
+## Switch providers and models
+
+Select a different model for the new provider and save both together. In the browser, choosing OpenAI selects the default model. Choosing Ollama loads the server’s installed models and asks you to select one. Check the selection before saving.
+
+You can also [ask Franki to change settings](settings.md). For example, “Switch to OpenAI and use GPT-6.2 Sol.” The proposal should show both the old and new provider and model. Switching to OpenAI requires a model from Franki’s built-in list. Switching to Ollama rejects those OpenAI choices. These local checks cannot verify account access or whether an Ollama model is installed. Test with a fresh request.
 
 ## OpenAI
 
@@ -47,7 +51,7 @@ Both providers can make multiple model requests and tool calls in one conversati
 | Share command output with the reply provider | Keeps command results out of the model request, later history and retrieval. Command output can reach the model only when both file and command sharing are enabled. |
 | Share saved memories, topic titles and earlier conversation history | Omits earlier exchanges, past tool summaries and learned knowledge. Disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
 
-Franki can send [documentation and local utility results](tools.md) to the reply model even when all three options are off. The utilities run locally. A remote reply model still receives the message or transcript and the tool results. She handles approvals locally. Those exchanges can still be archived and later shared as eligible conversation history.
+Even with all three options off, the reply model can receive [settings results](settings.md) as well as [documentation and utility results](tools.md). A configuration lookup can include service addresses, the character prompt, integration names and permissions. Keep secrets out of these fields. Franki handles approvals locally. Eligible exchanges can appear in later conversation history.
 
 If either file or command sharing is off, a shell call ends the request with a local response. Franki cannot pass its output back to the model for further steps or verification.
 

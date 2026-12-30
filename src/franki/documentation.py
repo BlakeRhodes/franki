@@ -13,6 +13,7 @@ GUIDES = {
     "install.md": "Install the host",
     "firmware.md": "Flash the Echo",
     "network.md": "Pair and connect",
+    "settings.md": "Change settings",
     "providers.md": "Models and privacy",
     "security.md": "Security",
     "tools.md": "Computer and MCP tools",

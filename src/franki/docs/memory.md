@@ -2,9 +2,17 @@
 
 Chat, browser voice and the Echo share one local archive. With [memory sharing](providers.md) enabled, each Chat tab keeps its own conversation. Changing subjects or typing “start a new conversation” keeps you in that thread.
 
+## Saved chats sidebar
+
+With memory sharing on, the left panel shows conversations you can resume, newest activity first. Each row shows the conversation title and last activity in your browser’s time zone. The highlight marks the conversation selected in this tab.
+
 - Choose **New chat** to clear the view and start fresh on your next message.
-- Select a conversation in the **Saved chats** sidebar on the left. Use the panel icon to hide or reopen the list. On phones the list starts hidden and closes when you choose a chat. A voice request or another tab can change which conversation is active on the host without changing your selection.
-- Signing in or reloading opens an empty view. If a conversation expires or sharing settings prevent access, choose a different chat or start a new one. You can still browse archived conversations in **Memory**.
+- Select a conversation in the **Saved chats** sidebar on the left. Use the panel icon labeled **Hide saved chats** or **Show saved chats**.
+- On narrow screens the list starts hidden and opens over the thread. Choose a chat or tap outside the panel to close it. Escape also works while the panel has focus.
+- Finish or stop a reply, or resolve a pending approval, before switching conversations. Switching preserves text you have typed but haven’t sent. Check the selected title before sending.
+- Signing in or reloading opens an empty thread. If a conversation expires or sharing settings prevent access, choose a different chat or start a new one. You can still browse archived conversations in **Memory**.
+
+The sidebar includes eligible voice conversations. Opening one lets you continue it by typing. A voice request or another tab can change the active conversation on the host without changing this tab’s selection. To refresh the list, hide and reopen it.
 
 ## Talk and Echo
 
@@ -16,7 +24,7 @@ With memory sharing on, Talk and the Echo share one voice conversation. Ask abou
 
 ## Conversation & memory
 
-Open **Franki configuration → Conversation & memory** to change when inactive conversations leave **Saved chats**. Enter a whole number, select minutes, hours or days, then save. The default is six hours. A shorter archive period can end a voice conversation before its 30 minutes are up.
+Open **Franki configuration → Conversation & memory** to change when inactive conversations leave **Saved chats**. Enter a whole number, select minutes, hours or days, then save. The default is six hours. You can also [ask Franki](settings.md) to set the chat archive timeout. A shorter archive period can end a voice conversation before its 30 minutes are up.
 
 - **Active** identifies the most recently used conversation on the host. Its title and archive deadline appear in **Memory**. Franki starts with a neutral title and updates it when a background summary is available.
 - **Dormant** conversations remain available in **Saved chats** until their own archive deadlines. For example, after an hour away you can still open the Venice conversation and type a follow-up with the default settings.
@@ -57,11 +65,11 @@ The embedding server receives search queries and eligible exchanges, knowledge a
 
 ## Browse memory
 
-Sign in to the host and open **Memory**. The local browser can read entries hidden from the reply provider.
+Sign in to the host and open **Memory**. The signed-in browser can read entries hidden from the reply provider.
 
 - **Conversations** shows titles, lifecycle states, summaries, tasks and ordered exchanges.
 - **Knowledge** shows learned information. Expand a record and follow a source link to inspect the original exchange.
-- **Search** offers local keyword, semantic or hybrid search. The last two send the query to the configured embedding provider when available. Hybrid combines keyword and vector rankings. Franki falls back to keywords when the provider is unavailable. Leave the query blank to browse by recency. Filter by type or the creation date on the host.
+- **Search** offers keyword, semantic or hybrid search. The last two send the query to the configured embedding provider when available. Hybrid combines keyword and vector rankings. Franki falls back to keywords when the provider is unavailable. Leave the query blank to browse by recency. Filter by type or the creation date on the host. Select **Summaries** in the type menu to find condensed conversation history.
 
 Expand an exchange to inspect up to two neighboring turns on each side. Choose **Open exchange** to see a full entry. Use **Previous** and **Next** to page through results. **Debug log → Context** shows the conversation ID prefix, inactivity periods, history size and knowledge matches. Select **DEBUG+** for included recording and knowledge IDs. Look under **Tools** for explicit memory searches and reads.
 
