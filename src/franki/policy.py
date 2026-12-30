@@ -11,7 +11,7 @@ class Decision(StrEnum):
     DENY = "deny"
 
 
-BUILTIN_SERVERS = frozenset({"memory", "computer", "docs", "utilities"})
+BUILTIN_SERVERS = frozenset({"memory", "computer", "docs", "utilities", "settings"})
 UTILITY_TOOLS = frozenset(
     {"calculate", "convert_units", "date_time", "statistics", "count_compare"}
 )
@@ -59,6 +59,12 @@ class ToolPolicy:
                 return Decision.DENY
             if server not in BUILTIN_SERVERS and not self.privacy.share_files:
                 return Decision.DENY
+        if server == "settings":
+            if self.settings is None:
+                return Decision.DENY
+            if tool in {"update", "reset"}:
+                return Decision.CONFIRM
+            return Decision.ALLOW if tool in {"list", "get", "options"} else Decision.DENY
         if server == "utilities":
             return Decision.ALLOW if tool in UTILITY_TOOLS else Decision.DENY
         if server == "docs":
@@ -92,8 +98,13 @@ class ToolPolicy:
             spec = current
         return external_decision(tool, spec.get("permissions"))
 
-    def authorize(self, server, tool, arguments):
+    def authorize(self, server, tool, arguments, *, request=""):
         decision = self.classify(server, tool)
+        if server == "settings" and decision is Decision.CONFIRM:
+            from franki.settings_mcp import immediate
+
+            if immediate(tool, arguments, request):
+                return Decision.ALLOW
         if decision is Decision.DENY or server != "computer":
             return decision
         if arguments.keys() - {

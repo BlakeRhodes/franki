@@ -30,10 +30,15 @@ class LiveTurn:
     @asynccontextmanager
     async def dispatch(self, server, tool, arguments, *, read_only=False):
         targets = []
-        effect = server not in BUILTIN_SERVERS or tool in {
-            "remember_memory",
-            "forget_memory",
-        }
+        effect = (
+            server not in BUILTIN_SERVERS
+            or (server == "settings" and tool in ("update", "reset"))
+            or tool
+            in {
+                "remember_memory",
+                "forget_memory",
+            }
+        )
         if read_only:
             effect = False
         if server == "computer":

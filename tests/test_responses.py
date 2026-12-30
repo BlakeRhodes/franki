@@ -22,7 +22,7 @@ from franki.transcription import TranscriptionWorker
 def config_body(**updates):
     return {
         "provider": "openai",
-        "model": "gpt-6.3-astra",
+        "model": "local" if updates.get("provider") == "ollama" else "gpt-6.3-astra",
         "api_key": "sk-test-placeholder",
         "character_prompt": DEFAULT_CHARACTER,
         **updates,
@@ -450,3 +450,25 @@ async def test_transcription_callback_queues_response_after_saved_text(tmp_path)
     assert client.calls[0][0] == "Put the cable in the drawer."
     assert responses.result(path)["status"] == "completed"
     assert json.loads(path.with_suffix(".json").read_text())["status"] == "completed"
+
+
+async def test_browser_switch_rejects_stale_or_cross_provider_model(tmp_path):
+    receiver = Receiver(tmp_path)
+    save = route(receiver.setup_app(), "POST", "/response-settings")
+    settings = receiver.settings
+    settings.save_response(config_body())
+    for provider, invalid, valid in [
+        ("ollama", ["gpt-6.3-astra", "gpt-6.2-sol"], "batiai/qwen4-35b:iq4"),
+        ("openai", ["batiai/qwen4-35b:iq4", "another:latest"], "gpt-6.2-sol"),
+    ]:
+        before = settings.path.read_bytes()
+        for model in invalid:
+            response = await save(
+                request(config_body(provider=provider, model=model), method="POST")
+            )
+            assert response.status == 400
+            assert "model" in json.loads(response.body)["error"]
+            assert settings.path.read_bytes() == before
+        response = await save(request(config_body(provider=provider, model=valid), method="POST"))
+        assert response.status == 200
+        assert (settings.response.provider, settings.response.model) == (provider, valid)

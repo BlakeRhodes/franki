@@ -4,6 +4,8 @@ Open **Franki configuration → Model & character**. Choose one provider. Chat s
 
 Use the sidebar or the menu at the top on smaller screens to switch to **Provider privacy**. You can move between sections without losing edits. **Save settings** applies model, character and privacy together.
 
+When switching providers, choose a different reply model in the same change. For example, ask “Switch to OpenAI and use GPT-6.2 Sol.” Check both values before approving. Franki checks the built-in OpenAI list locally. An Ollama model must be installed on the selected server, which the save check cannot verify offline.
+
 ## OpenAI
 
 1. Create an API key for your project using the [OpenAI API quickstart](https://developers.openai.com/api/docs/quickstart). API usage is billed separately from ChatGPT.

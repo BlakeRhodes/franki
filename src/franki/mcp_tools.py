@@ -18,6 +18,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.memory import create_connected_server_and_client_session
 
+from franki import settings_mcp
 from franki.computer_mcp import create_server as create_computer_server
 from franki.confirmation import CannotConfirm, PromptRequired
 from franki.destinations import mcp_client, mcp_headers, validate_url
@@ -27,6 +28,7 @@ from franki.memory_mcp import create_server
 from franki.orchestration import TaskState
 from franki.policy import BUILTIN_SERVERS, Decision, ToolPolicy
 from franki.resources import Usage
+from franki.settings import ProviderModelError
 from franki.shell import MAX_TIMEOUT
 from franki.timing import CallTrace, actor, current, stage
 from franki.tool_selection import SEARCH, ToolSelection
@@ -125,6 +127,7 @@ class Toolbox:
         self.selection = None
         self._visible = None
         self._provider_calls: set[str] = set()
+        self.request = ""
         self.propose = propose
         self.is_current = is_current
         self.schemas = {}
@@ -160,7 +163,7 @@ class Toolbox:
             if decision is Decision.DENY or (decision is Decision.CONFIRM and not self.propose):
                 continue
             description = tool.description or tool.name
-            if decision is Decision.CONFIRM:
+            if decision is Decision.CONFIRM and name != "settings":
                 description = "Requires a separate spoken confirmation. " + description
             tools[alias] = MCPTool(
                 name=alias,
@@ -469,7 +472,11 @@ class Toolbox:
             operation = "command"
         elif server == "utilities":
             operation = "calculation"
-        elif original in {"remember_memory", "forget_memory"} or changing:
+        elif (
+            original in {"remember_memory", "forget_memory"}
+            or changing
+            or (server == "settings" and original in ("update", "reset"))
+        ):
             operation = "change"
         else:
             operation = "read"
@@ -529,7 +536,7 @@ class Toolbox:
             decision = (
                 Decision.DENY
                 if (self.is_current is not None and not self.is_current())
-                else self.policy.authorize(server, original, arguments)
+                else self.policy.authorize(server, original, arguments, request=self.request)
             )
             if inspection and not (reading and server == self.edits.task.server):
                 self.edits.stop(
@@ -573,6 +580,23 @@ class Toolbox:
                     "verification_unavailable",
                 )
                 return json.dumps({"ok": False, "error": edits.problem})
+            if (
+                server == "settings"
+                and original in ("update", "reset")
+                and decision != Decision.DENY
+            ):
+                try:
+                    settings_mcp.preview(self, original, arguments)
+                except settings_mcp.INVALID as error:
+                    self.trace.append({**trace, "ok": False})
+                    log("deny", "blocked")
+                    message = "Invalid or protected setting. Check settings__get for fields and valid options."
+                    if isinstance(error, ProviderModelError):
+                        message = (
+                            f"{error} Use settings__options with group=response and the target "
+                            "provider, then submit provider and model together. Nothing changed."
+                        )
+                    return json.dumps({"ok": False, "error": message})
             if action is not None:
                 if (
                     decision is not Decision.CONFIRM
@@ -619,7 +643,8 @@ class Toolbox:
                 # An earlier command could have changed the target while we waited for its lock.
                 if turn and (
                     (self.is_current and not self.is_current())
-                    or self.policy.authorize(server, original, arguments) != decision
+                    or self.policy.authorize(server, original, arguments, request=self.request)
+                    != decision
                 ):
                     raise CannotConfirm
                 authorization = "approved" if action else "allow"
@@ -632,7 +657,7 @@ class Toolbox:
                     edits.attempted = True
                     edits.task.pending = edits.check
                 with stage("tool_calls", ("tools", label)):
-                    if action is not None and server in {"computer", "memory"}:
+                    if action is not None and server in {"computer", "memory", "settings"}:
                         result = await session.call_tool(
                             original, arguments, meta={"approved_state": action.state}
                         )
@@ -834,7 +859,7 @@ class MCPRegistry:
         # Leave credentials for legacy servers untouched until the user renames them.
         self.conflicts = sorted(
             {s["name"] for s in self.external_servers if settings is not None}
-            & {"docs", "utilities"}
+            & {"docs", "utilities", "settings"}
         )
         self.external_servers = [
             s for s in self.external_servers if s["name"] not in self.conflicts
@@ -888,6 +913,10 @@ class MCPRegistry:
                 "docs": self.docs_session,
                 "utilities": self.utilities_session,
             }
+            if self.policy.settings is not None:
+                builtins["settings"] = lambda: create_connected_server_and_client_session(
+                    settings_mcp.create_server(toolbox), read_timeout_seconds=timedelta(seconds=30)
+                )
             if self.policy.settings is not None and not self.policy.settings.computer_enabled:
                 del builtins["computer"]
             specs = [{"name": name} for name in builtins]

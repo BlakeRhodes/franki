@@ -18,6 +18,22 @@ In **Debug log**, look for the available tool count at connection time and the s
 
 See [Feature flags](development.md) for specialist routing and comparisons.
 
+## Check or change Franki’s settings
+
+Try “What model are you using?”, “Which Obsidian tools can you use?” or “Turn your grumble volume down to 30 percent.” Changes persist across devices.
+
+| Tool | Purpose |
+| --- | --- |
+| `settings.list` | List groups and approval rules. |
+| `settings.get` | Check live values, defaults and choices. |
+| `settings.options` | Discover models, integrations, permissions and web tools. |
+| `settings.update` | Change specific fields in one group. |
+| `settings.reset` | Restore defaults. Resetting a named integration removes it. |
+
+Direct requests can change working sounds, the next recording limit and the archive timeout immediately. A shorter timeout can archive chats immediately. Other changes require [approval](security.md) and end the turn. If the new model cannot reply, choose another under **Model & character**.
+
+The reply model can receive configuration details including character prompts, addresses and permissions, even with sharing disabled. Keep secrets out of these fields. Model discovery contacts saved destinations. Live external tool discovery requires file sharing and a connected server.
+
 ## Local utilities
 
 Franki can use five built-in tools in live conversations. They run on the host, require no API key or approval and work with shell commands, web search and external sharing disabled. In **Debug log → Latest request**, look for a completed call under the name in the table.
@@ -97,7 +113,7 @@ Franki retains up to 32 KiB each of standard output and standard error. [Provide
 
 ## Connect an external MCP server
 
-Franki includes the `memory`, `computer`, `utilities` and `docs` servers. To add another service, get its Streamable HTTP endpoint.
+Franki includes the `memory`, `computer`, `utilities`, `settings` and `docs` servers. To add another service, get its Streamable HTTP endpoint.
 
 1. In **Memory & MCP tools → Add MCP server**, enter a unique name and final Streamable HTTP URL. Built-in names are reserved. Omit credentials and query strings. Redirects are unsupported.
 2. For authentication, enter a **Bearer token** or choose **Add header** for each custom HTTP header. For Exa, use `https://mcp.exa.ai/mcp`, enter `x-api-key` and paste the API key as its value. Both methods require HTTPS outside loopback.

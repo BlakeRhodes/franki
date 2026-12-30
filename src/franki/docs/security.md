@@ -47,6 +47,12 @@ With [shell access](tools.md) enabled, routine commands such as `date`, listings
 
 **A confirmation prompt cannot guarantee that every destructive action will be caught.** A script, an unfamiliar program or a computed filename can change data without a prompt. An instruction hidden in a file, web page or tool result could mislead the model. Anything the account can access is available to a command, even if you have turned off sharing of tool results.
 
+## Settings changes
+
+[Settings tools](tools.md) can read configuration and change working sounds, recording duration and the chat archive timeout on a direct request. Other changes, including enabling computer access, changing the reply provider, authorizing historical indexing or shortening data retention, require approval. A settings approval expires if the configuration changes before execution. Check the full proposal in Chat or **Debug log → Confirmations** before approving.
+
+The settings tools exclude API keys, pairing keys, bearer tokens and custom header values. Changing a service destination can clear credentials. Replacing or removing an integration also clears its permissions. The settings interface cannot change its own approval rules. Shell commands still have the access described above.
+
 ## Chat approval and cancellation
 
 Review the action and its arguments, including the full command and working directory for shell requests. Choose **Approve** or **Cancel** in the original chat tab within 60 seconds of Franki sending the prompt. Typing “yes” or speaking into a microphone cannot approve a chat action. Closing the chat connection cancels a pending proposal. Chat cannot approve a voice request.
@@ -71,7 +77,7 @@ Approval applies to one action. With result sharing enabled, Franki returns the 
 
 Franki interprets your decision locally. Franki can save chat decisions, recordings, transcripts and replies. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
 
-A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool or retention settings also clears it. Adjusting **Working sounds** leaves it intact. UI retries and startup recovery have no tool session.
+A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool or retention settings also clears it. Adjusting **Working sounds** leaves unrelated approvals intact. UI retries and startup recovery have no tool session.
 
 ## Stop access and investigate
 

@@ -1,3 +1,4 @@
+const drafts = new Set();
 const key = document.querySelector('#key');
 const status = document.querySelector('#status');
 const field = id => document.getElementById(id);
@@ -683,6 +684,7 @@ async function refresh() {
   try {
     const proposal = chat.proposal;
     const data = await readJson(await api('/settings'));
+    syncSettings(data.settings_revisions);
     talk.update(data);
     if (proposal === chat.proposal) chat.update(data.confirmation);
     field('active-conversation').textContent = data.conversation ?
@@ -711,6 +713,26 @@ async function refresh() {
     field('echo-button').textContent = '';
     field('debug-log-status').textContent = error.message;
   }
+}
+
+// Only refresh groups changed by Franki. Preserve drafts, including blank credential controls.
+document.addEventListener('input', event => {
+  const form = event.target.form;
+  if (form && field('panel-franki').contains(form)) drafts.add(form.id);
+});
+let revisions;
+function syncSettings(next = {}) {
+  const previous = revisions;
+  revisions = next;
+  if (!previous) return;
+  const changed = (...keys) => keys.some(key => previous[key] !== next[key]);
+  if (changed('working_sounds')) loadSounds();
+  if (changed('recording')) loadRecordingSettings();
+  if (changed('response', 'privacy')) loadResponseSettings();
+  if (changed('semantic', 'conversation')) loadMemorySettings();
+  if (changed('mcp_servers', 'web_search', 'computer', 'permissions')) loadMcpSettings();
+  if (changed('feature_flags') && !drafts.has('feature-flags')) manageFlags();
+  if (changed('retention') && !drafts.has('retention')) savedRetention = null;
 }
 
 const openaiModelOptions = field('model').innerHTML;
@@ -808,6 +830,7 @@ recordingUnit.onchange = () => { recordingDuration.max = 600 / Number(recordingU
 async function loadRecordingSettings() {
   try {
     const {max_seconds} = await readJson(await api('/recording-settings'));
+    if (drafts.has('recording-settings')) return;
     recordingUnit.value = max_seconds % 60 === 0 ? '60' : '1';
     recordingUnit.onchange();
     recordingDuration.value = max_seconds / Number(recordingUnit.value);
@@ -820,6 +843,7 @@ field('recording-settings').onsubmit = async event => {
   try {
     const seconds = Number(recordingDuration.value) * Number(recordingUnit.value);
     await policyRequest('/recording-settings', {max_seconds:seconds});
+    drafts.delete('recording-settings');
     recordingStatus.textContent = 'Limit saved. It applies to the next recording.';
   } catch (error) { recordingStatus.textContent = error.message; }
 };
@@ -834,6 +858,7 @@ function soundValues() {
 async function loadSounds() {
   try {
     const data = await readJson(await api('/working-sounds'));
+    if (drafts.has('working-sounds')) return;
     field('sound-enabled').checked = data.enabled;
     field('sound-volume').value = data.volume;
     field('sound-delay').value = data.delay;
@@ -853,6 +878,7 @@ soundForm.onchange = () => {
   soundWrites = soundWrites.then(async () => {
     try {
       await policyRequest('/working-sounds', values);
+      if (JSON.stringify(soundValues()) === JSON.stringify(values)) drafts.delete('working-sounds');
       soundStatus.textContent = 'Working sounds saved.';
     } catch (error) { soundStatus.textContent = error.message; }
   });
@@ -889,11 +915,11 @@ field('preview-browser').onclick = async event => {
 };
 
 async function loadResponseSettings() {
-  loadSounds();
   try {
     const response = await api('/response-settings');
     const data = await readJson(response);
     chat.configure(data);
+    if (drafts.has('response-settings')) return;
     field('provider').value = data.provider;
     field('share-files').checked = data.share_files;
     field('share-commands').checked = data.share_commands;
@@ -940,6 +966,7 @@ field('response-settings').onsubmit = async event => {
         share_memory:field('share-memory').checked, clear_api_key:field('clear-api-key').checked, character_prompt:field('character-prompt').value})
     });
     const data = await readJson(response);
+    drafts.delete('response-settings');
     field('api-key').value = '';
     field('clear-api-key').checked = false;
     field('key-status').textContent = data.api_key_set ? 'API key saved. Leave the field blank to keep it.' : 'No API key saved.';
@@ -1051,7 +1078,7 @@ function addMcpServer(server = {}) {
   name.value = server.name || '';
   url.value = server.url || '';
   row.querySelector('[data-field="token-status"]').textContent = server.token_set ? 'Token saved. Re-enter the token if the name or URL changes.' : 'No token saved.';
-  row.querySelector('[data-field="remove"]').onclick = () => row.remove();
+  row.querySelector('[data-field="remove"]').onclick = () => { drafts.add('mcp-settings'); row.remove(); };
   const review = row.querySelector('[data-field="review"]');
   review.onclick = () => reviewTools(row);
   review.disabled = !server.name;
@@ -1065,6 +1092,7 @@ function addMcpServer(server = {}) {
     value.placeholder = saved ? 'Saved' : pair.dataset.savedName ? 'Re-enter value' : 'Enter value';
   }
   function changed() {
+    drafts.add('mcp-settings');
     row.querySelector('[data-field="permissions"]').replaceChildren();
     review.disabled = true;
     for (const pair of pairs.children) updateHeader(pair);
@@ -1201,6 +1229,7 @@ field('web-settings').onsubmit = async event => {
       ...webIdentity(), enabled:webEnabled.checked, search:webSearch.value,
       read:webRead.value, limit:field('web-limit').valueAsNumber || 5
     });
+    drafts.delete('web-settings');
     renderWebSettings(webServers, config);
   } catch (error) { webStatus.textContent = error.message; }
   finally { field('web-save').disabled = false; }
@@ -1211,18 +1240,19 @@ async function loadMcpSettings() {
     const data = await readJson(await api('/mcp-settings'));
     computerSwitch.checked = data.computer_enabled;
     computerSwitch.disabled = false;
-    field('mcp-servers').replaceChildren();
     renderInventory(data.servers);
-    renderWebSettings(data.servers, data.web_search);
+    if (!drafts.has('web-settings')) renderWebSettings(data.servers, data.web_search);
+    if (drafts.has('mcp-settings')) return;
+    field('mcp-servers').replaceChildren();
     data.servers.forEach(addMcpServer);
-    const conflict = data.servers.find(s => ['docs','utilities'].includes(s.name));
+    const conflict = data.servers.find(s => ['docs','utilities','settings'].includes(s.name));
     if (conflict) {
       field('mcp-status').textContent = 'The name ' + conflict.name + ' is reserved. Rename the disabled external server and review its permissions.';
     }
   } catch (error) { field('mcp-status').textContent = error.message; }
 }
 
-field('add-mcp').onclick = () => addMcpServer();
+field('add-mcp').onclick = () => { drafts.add('mcp-settings'); addMcpServer(); };
 field('mcp-settings').onsubmit = async event => {
   event.preventDefault();
   const button = event.submitter;
@@ -1236,6 +1266,7 @@ field('mcp-settings').onsubmit = async event => {
       headers:mcpHeaderValues(row),
     }));
     await readJson(await api('/mcp-settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({servers})}));
+    drafts.delete('mcp-settings');
     await loadMcpSettings();
     field('mcp-status').textContent = 'Saved. Review tools to enable access.';
   } catch (error) { field('mcp-status').textContent = error.message; }
@@ -1252,6 +1283,7 @@ field('retention').onsubmit = async event => {
   field('save-retention').disabled = true;
   try {
     savedRetention = (await policyRequest('/security', values)).retention;
+    drafts.delete('retention');
     field('retention-status').textContent = 'Saved. Age limits apply on the next cleanup.';
   } catch (error) { field('retention-status').textContent = error.message; }
   finally { field('save-retention').disabled = false; }
@@ -1373,6 +1405,7 @@ field('login').onsubmit = async event => {
     }
     poll();
     loadResponseSettings();
+    loadSounds();
     loadMemorySettings();
     loadRecordingSettings();
     loadMcpSettings();
@@ -1391,6 +1424,7 @@ async function manageFlags(values) {
   try {
     const flags = values ? await policyRequest('/feature-flags', values)
       : await readJson(await api('/feature-flags'));
+    if (values) drafts.delete('feature-flags');
     const labels = {
       mcp_subagents:'Use a separate subagent for each external MCP server',
       computer_specialist:'Delegate computer operations to the computer specialist',
@@ -1464,9 +1498,11 @@ function renderSemantic(config) {
 async function loadMemorySettings() {
   try {
     const data = await readJson(await api('/memory/settings'));
-    field('timeout-duration').value = data.conversation.duration;
-    field('timeout-unit').value = data.conversation.unit;
-    renderSemantic(data.semantic);
+    if (!drafts.has('config-conversation')) {
+      field('timeout-duration').value = data.conversation.duration;
+      field('timeout-unit').value = data.conversation.unit;
+    }
+    if (!drafts.has('config-semantic')) renderSemantic(data.semantic);
     renderIndex(data.index);
   } catch (error) { field('semantic-status').textContent = field('timeout-status').textContent = error.message; }
 }
@@ -1477,6 +1513,7 @@ field('config-conversation').onsubmit = async event => {
     await policyRequest('/memory/settings/timeout', {
       duration:Number(field('timeout-duration').value),unit:field('timeout-unit').value
     });
+    drafts.delete('config-conversation');
     field('timeout-status').textContent = 'Duration saved.';
     refresh();
   } catch (error) { field('timeout-status').textContent = error.message; }
@@ -1508,7 +1545,7 @@ async function semanticAction(action) {
     } else if (action === 'test') {
       status.textContent = 'Connection successful · ' + data.dimensions + ' dimensions';
     } else {
-      if (action === 'semantic') renderSemantic(data.semantic);
+      if (action === 'semantic') { drafts.delete('config-semantic'); renderSemantic(data.semantic); }
       renderIndex(data.index);
       status.textContent = action === 'rebuild' ? 'Rebuilding the saved index.' : 'Semantic search settings saved.';
     }

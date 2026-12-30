@@ -79,6 +79,7 @@ class Audit:
         if (
             (server == "computer" and tool == "run_command")
             or (server == "memory" and tool in MEMORY)
+            or (server == "settings" and tool in {"get", "list", "options", "update", "reset"})
             or (server == "docs" and tool == "lookup")
             or (server == "utilities" and tool in UTILITY_TOOLS)
         ):

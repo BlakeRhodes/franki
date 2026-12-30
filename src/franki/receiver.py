@@ -145,6 +145,7 @@ class Receiver:
         self.speech = speech
         self.confirmations = VoiceConfirmations(self.settings)
         self.sounds = working.WorkingSounds(self.speaker, self.settings, self.confirmations)
+        self.settings.on_change = self.apply_live_setting
         self.browser_sounds = working.WorkingSounds(self.browser, self.settings, self.confirmations)
         for worker in (speech, transcriptions, responses):
             if worker is not None:
@@ -164,6 +165,17 @@ class Receiver:
             self.last_recording = previous[-1].name
             if not self.last_recording.startswith("browser-"):
                 self.speaker.latest_recording = self.last_recording
+
+    def apply_live_setting(self, name):
+        if name == "working_sounds":
+            self.sounds.refresh()
+            self.browser_sounds.refresh()
+        elif self.responses and self.responses.conversations:
+            store = self.responses.conversations.store
+            if name == "conversation":
+                store.change_timeout(self.settings.timeout)
+            elif name == "semantic":
+                store.index.configure(changed=True)
 
     def reset_work(self):
         if self.turns:
@@ -578,6 +590,7 @@ class Receiver:
                     "connected": self.connected,
                     "tap_to_talk": self.tap_to_talk,
                     "confirmation": self.confirmations.public(),
+                    "settings_revisions": self.settings.mcp_revisions,
                     "last_recording": self.last_recording,
                     "transcription": (
                         TranscriptionWorker.result(self.recordings / self.last_recording)
@@ -639,8 +652,6 @@ class Receiver:
                             {"clip": await self.sounds.preview(body["volume"])}
                         )
                     self.settings.save_working_sounds(body)
-                    self.sounds.refresh()
-                    self.browser_sounds.refresh()
                 return web.json_response(
                     {
                         **self.settings.working_sounds,
@@ -828,12 +839,9 @@ class Receiver:
                         raise ValueError
                     action = request.match_info["action"]
                     if action == "timeout":
-                        store.expire()
                         self.settings.save_conversation(body)
-                        store.change_timeout(self.settings.timeout)
                     elif action == "semantic":
                         self.settings.save_semantic(body)
-                        index.configure(changed=True)
                     elif action == "rebuild":
                         index.configure(rebuild=True)
                     elif action in ("models", "test"):

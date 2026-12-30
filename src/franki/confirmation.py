@@ -10,6 +10,7 @@ from enum import StrEnum
 from pathlib import Path
 from time import monotonic
 
+from franki import settings_mcp
 from franki.memory import MemoryStore
 from franki.orchestration import Phase
 from franki.policy import Decision
@@ -124,6 +125,12 @@ class CannotConfirm(Exception):
 
 
 async def details(box, server, tool, args):
+    if server == "settings":
+        try:
+            state = settings_mcp.preview(box, tool, args)
+            return state, settings_mcp.summary(state)
+        except settings_mcp.INVALID:
+            raise CannotConfirm from None
     if server == "computer":
         try:
             plan = plan_command(**args)
@@ -296,6 +303,8 @@ class VoiceConfirmations:
             {k: v for k, v in args.items() if k not in {"expected_content", "expectedContent"}},
             ensure_ascii=False,
         )
+        if self.action.server == "settings":
+            detail = settings_mcp.summary(self.action.state)
         prompt = self.prompt_for(self.prompt_timing) or f"{self.action.summary}. {REPLY_GUIDANCE}"
         if getattr(self.original, "chat", False):
             prompt = self.action.summary
@@ -444,6 +453,7 @@ class VoiceConfirmations:
                     return box.edits.answer
                 if (
                     approved is not None
+                    and action.server != "settings"
                     and output.get("ok")
                     and self.fresh(timing, text)
                     and not box.policy.local_only(action.server, action.tool)
@@ -474,6 +484,10 @@ def outcome(action, output):
         if isinstance(data, dict) and data.get("timed_out"):
             return "The command timed out. Check for partial changes before retrying."
         return "The action failed. Check for partial changes before retrying."
+    if action.server == "settings":
+        if not data["after"]:
+            return "Those settings were already in effect."
+        return f"I saved the {data['group'].replace('_', ' ')} settings. Effective {data['effective']}."
     if action.server == "memory":
         if data.get("sources_removed"):
             return "I forgot the conversation and removed its original source files."

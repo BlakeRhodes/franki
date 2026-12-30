@@ -34,6 +34,10 @@ DEFAULT_CHARACTER = (
 )
 
 
+class ProviderModelError(ValueError):
+    """A provider switch needs a new reply model in the same save."""
+
+
 def validate_recording_seconds(seconds: int) -> int:
     if type(seconds) is not int or not 1 <= seconds <= MAX_RECORDING_SECONDS:
         raise ValueError(f"Choose a whole number of seconds from 1 to {MAX_RECORDING_SECONDS}.")
@@ -99,7 +103,18 @@ class FeatureFlags:
             )
 
 
-class Settings:
+class SettingsDraft:
+    """Apply the same validation to a proposed configuration without writing it."""
+
+    def __init__(self, data):
+        self.data = data.copy()
+
+    def commit(self, data):
+        self.data = data
+
+    def _save_live_setting(self, name, value):
+        self.data[name] = value
+
     @property
     def feature_flags(self):
         return FeatureFlags(**self.data.get("feature_flags", {}))
@@ -108,24 +123,7 @@ class Settings:
         if not isinstance(values, dict) or values.keys() != FeatureFlags().public().keys():
             raise ValueError("Supply the complete set of feature flags.")
         flags = FeatureFlags(**values).public()
-        # Voice confirmations use the identity of data as a security epoch.
-        # Changing the routing of future turns grants no new permissions.
-        write_private(
-            self.path, json.dumps({**self.data, "feature_flags": flags}, ensure_ascii=False)
-        )
-        self.data["feature_flags"] = flags
-        self.audit.record("admin", "feature_flags", status="saved")
-
-    def __init__(self, directory: Path):
-        self.directory = directory
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if directory.name == ".local" and not directory.is_symlink():
-            directory.chmod(0o700)
-        self.audit = Audit(directory)
-        self.path = directory / "settings.json"
-        self.data = json.loads(self.path.read_text()) if self.path.exists() else {}
-        if "device_token" not in self.data:
-            self.save(secrets.token_urlsafe(32))
+        self._save_live_setting("feature_flags", flags)
 
     @property
     def recording_seconds(self):
@@ -141,10 +139,7 @@ class Settings:
         return working.validate(self.data.get("working_sounds", working.DEFAULTS))
 
     def save_working_sounds(self, values):
-        # Changing a cue should not invalidate a live voice approval.
-        sounds = working.validate(values)
-        write_private(self.path, json.dumps({**self.data, "working_sounds": sounds}, indent=2))
-        self.data["working_sounds"] = sounds
+        self._save_live_setting("working_sounds", working.validate(values))
 
     @property
     def retention(self):
@@ -152,7 +147,6 @@ class Settings:
 
     def save_retention(self, values):
         self.commit({**self.data, "retention": validate(values)})
-        self.audit.record("admin", "retention", status="saved")
 
     @property
     def token(self) -> str:
@@ -229,7 +223,7 @@ class Settings:
             },
         )
 
-    def save_web_search(self, body, catalog):
+    def save_web_search(self, body, catalog, *, replace_disabled=False):
         if not isinstance(body, dict) or set(body) != {
             "enabled",
             "server",
@@ -247,7 +241,11 @@ class Settings:
         ):
             raise ValueError("Choose a server and a result count from 1 to 10.")
         if not body["enabled"]:
-            config = {**self.web_search, "enabled": False}
+            config = (
+                {k: v for k, v in body.items() if k != "url"}
+                if replace_disabled
+                else {**self.web_search, "enabled": False}
+            )
         else:
             spec = self.configured_server(body["server"], body["url"])
             for role in ("search", "read"):
@@ -326,10 +324,6 @@ class Settings:
             data.pop("web_search", None)
         self.commit(data)
 
-    def commit(self, data: dict):
-        write_private(self.path, json.dumps(data, ensure_ascii=False))
-        self.data = data
-
     def save(self, token: str):
         if not isinstance(token, str) or not 24 <= len(token) <= 128 or not token.isascii():
             raise ValueError("Use an ASCII pairing key of 24–128 characters.")
@@ -347,6 +341,14 @@ class Settings:
         clear_key = body.get("clear_api_key", False)
         if provider not in {"openai", "ollama"}:
             raise ValueError("Choose OpenAI or Ollama.")
+        if provider != current.provider:
+            selected = model.strip() if isinstance(model, str) else ""
+            if not selected or selected == current.model:
+                raise ProviderModelError("Choose a different model when switching providers.")
+            if provider == "openai" and selected not in OPENAI_MODELS:
+                raise ProviderModelError("Choose a model from Franki's OpenAI list.")
+            if provider == "ollama" and selected in OPENAI_MODELS:
+                raise ProviderModelError("Choose an installed Ollama model.")
         if not isinstance(model, str) or not 1 <= len(model.strip()) <= 200:
             raise ValueError("Enter a model name of 1–200 characters.")
         if any(c.isspace() or not c.isprintable() for c in model.strip()):
@@ -381,11 +383,6 @@ class Settings:
     def semantic(self):
         return SemanticSettings(**self.data.get("semantic", {}))
 
-    def _save_live_setting(self, name, value):
-        # These settings apply to future requests without invalidating pending approval.
-        write_private(self.path, json.dumps({**self.data, name: value}, ensure_ascii=False))
-        self.data[name] = value
-
     def save_semantic(self, values):
         config = self.semantic.updated(values)
         self._save_live_setting("semantic", asdict(config))
@@ -410,3 +407,40 @@ class Settings:
         ):
             raise ValueError("Choose a positive whole duration and a unit.")
         self._save_live_setting("conversation", dict(values))
+
+
+class Settings(SettingsDraft):
+    def __init__(self, directory: Path):
+        self.on_change = None
+        self.revision = 0
+        self.mcp_revisions = {}
+        self.directory = directory
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if directory.name == ".local" and not directory.is_symlink():
+            directory.chmod(0o700)
+        self.audit = Audit(directory)
+        self.path = directory / "settings.json"
+        self.data = json.loads(self.path.read_text()) if self.path.exists() else {}
+        if "device_token" not in self.data:
+            self.save(secrets.token_urlsafe(32))
+
+    def commit(self, data: dict):
+        write_private(self.path, json.dumps(data, ensure_ascii=False))
+        self.data = data
+        self.revision += 1
+
+    def _save_live_setting(self, name, value):
+        # These settings apply to future requests without invalidating pending approval.
+        write_private(self.path, json.dumps({**self.data, name: value}, ensure_ascii=False))
+        self.data[name] = value
+        self.revision += 1
+        if self.on_change:
+            self.on_change(name)
+
+    def save_feature_flags(self, values):
+        super().save_feature_flags(values)
+        self.audit.record("admin", "feature_flags", status="saved")
+
+    def save_retention(self, values):
+        super().save_retention(values)
+        self.audit.record("admin", "retention", status="saved")

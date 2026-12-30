@@ -752,3 +752,20 @@ test('chat diagnostics show text and elapsed time without audio events', () => {
   assert.match(rows.at(-1).line, /reply: 2.00 s/);
   assert.doesNotMatch(rows.map(r=>r.line).join(' '), /audio|speech|franki.stt/i);
 });
+
+test('live settings refresh leaves an unsaved recording limit alone', async () => {
+  const {page, field} = memoryPage();
+  const duration = field('recording-duration');
+  duration.value = 4;
+  page.recordingUnit = {onchange() {}};
+  page.recordingDuration = duration;
+  page.api = async () => new Response(JSON.stringify({max_seconds:300}));
+  page.recordingStatus = {};
+  vm.runInContext(source.slice(source.indexOf('async function loadRecordingSettings'),source.indexOf("field('recording-settings').onsubmit")), page);
+  vm.runInContext("drafts.add('recording-settings')", page);
+  await page.loadRecordingSettings();
+  assert.equal(duration.value, 4);
+  vm.runInContext("drafts.delete('recording-settings')", page);
+  await page.loadRecordingSettings();
+  assert.equal(duration.value, 5);
+});

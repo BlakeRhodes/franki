@@ -24,6 +24,7 @@ SEARCH = {
 CORE = {
     *("utilities__" + name for name in UTILITY_TOOLS),
     "docs__lookup",
+    "settings__get",
     "memory__remember_memory",
     "memory__search_memory",
     "memory__read_memory",
@@ -32,6 +33,10 @@ CORE = {
 # Entry points for multi-step operations. Rank these by their purpose rather
 # than incidental terms in argument schemas (e.g. "color" on a canvas node).
 ENTRY_POINTS = {
+    "settings__options": "models installed integrations tools permissions embedding",
+    "settings__list": "settings configuration preferences",
+    "settings__reset": "defaults reset restore",
+    "settings__update": "settings change configure adjust turn enable disable lower raise quieter louder grumble grumbling grumbles sounds volume recording record timeout archive model personality provider sharing privacy retention permissions routing",
     "computer__delegate": "computer shell terminal directory folder rename mkdir",
     "memory__forget": "forget erase",
     "computer__run_command": "shell terminal directory folder rename mkdir",
