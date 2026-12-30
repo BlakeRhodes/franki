@@ -276,6 +276,8 @@ class Agent:
                             raise
                         self.specialist = None
                     self.observe(approved)
+                    if halt := getattr(self.toolbox, "halt", ""):
+                        return halt
                     approved = None
                     continue
                 call = self.calls[0]

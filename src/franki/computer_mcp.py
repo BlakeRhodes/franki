@@ -1,4 +1,4 @@
-"""Expose the host shell to Franki through one MCP tool."""
+"""Expose the host shell to franki through one MCP tool."""
 
 import json
 
@@ -10,7 +10,7 @@ from franki.shell import MAX_TIMEOUT, user_shell
 
 
 def create_server():
-    server = Server("Franki host shell")
+    server = Server("franki host shell")
 
     @server.list_tools()
     async def list_tools():
@@ -20,7 +20,7 @@ def create_server():
                 description=(
                     f"Run a command on the host with {user_shell()} -c as the current user. "
                     "Use for all computer tasks, including file creation, scripts and pipelines. "
-                    "Each call starts a fresh noninteractive shell with Franki's environment, "
+                    "Each call starts a fresh noninteractive shell with franki's environment, "
                     "normal filesystem and network access, and the user's home as default cwd. "
                     "Set destructive for changes that need confirmation. Check exit_code, "
                     "timed_out, stdout and stderr. Each stream is capped at 32768 bytes."
@@ -45,7 +45,7 @@ def create_server():
                             "maxItems": 32,
                             "description": (
                                 "For scripts, include known output filenames as literal paths so "
-                                "Franki can check for overwrites and track what actually changed. "
+                                "franki can check for overwrites and track what actually changed. "
                                 "Omit for reads and simple redirects."
                             ),
                         },

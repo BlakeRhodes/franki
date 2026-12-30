@@ -1,6 +1,6 @@
 # Storage, updates and recovery
 
-Franki stores private state in `.local/` under its working directory by default. Keep that directory private, including any copies. Start Franki from the same project root each time. Starting elsewhere can create a different set of keys and an empty archive.
+franki stores private state in `.local/` under its working directory by default. Keep that directory private, including any copies. Start franki from the same project root each time. Starting elsewhere can create a different set of keys and an empty archive.
 
 ## What lives where
 
@@ -27,21 +27,21 @@ For a custom directory, pass `--data-dir` with the same private path on every st
 
 - To keep a thread in **Saved chats** longer, change **Conversation & memory** before it expires. Archiving keeps the exchanges searchable in [Memory](memory.md).
 - To remove old audio, chat input files, replies, timings or security events on a schedule, use **Storage and retention**. These limits leave the memory database intact.
-- To remove an exchange from the archive, [ask Franki to forget it](memory.md). Specify whether to delete the original input files too. Review the proposed scope before approving.
+- To remove an exchange from the archive, [ask franki to forget it](memory.md). Specify whether to delete the original input files too. Review the proposed scope before approving.
 
 ## Set retention before accumulating recordings
 
-Go to **Franki configuration → Storage and retention**. Set how long to keep audio, **Transcripts and chat messages**, **Replies and timings**, and security events. Select **Save retention settings**.
+Go to **franki configuration → Storage and retention**. Set how long to keep audio, **Transcripts and chat messages**, **Replies and timings**, and security events. Select **Save retention settings**.
 
 - **0 days** keeps a category indefinitely. This is the default.
 - **1–3650 days** permanently removes expired data, including existing files. Cleanup runs at startup and hourly when idle. File age follows modification time. A content-free status can remain beside a WAV to prevent automatic reprocessing.
-- **Recording storage limit** defaults to 2048 MiB across recordings and speech. It accepts 64–65536 MiB. Franki reserves room for pending work and checks for at least 128 MiB of additional free space. It can reject a message, recording or retry near the limit. Lowering the limit does not immediately free space.
+- **Recording storage limit** defaults to 2048 MiB across recordings and speech. It accepts 64–65536 MiB. franki reserves room for pending work and checks for at least 128 MiB of additional free space. It can reject a message, recording or retry near the limit. Lowering the limit does not immediately free space.
 
 These settings leave [long-term memory](memory.md), backups and model caches alone. Stored replies can contain provider output and private tool results. Saving retention settings interrupts the active request and clears any pending confirmation.
 
 ## Stop and back up
 
-Let active requests and any running commands finish. Wait for playback to end. Stop foreground Franki with **Ctrl+C**. Stop any standalone memory client. If you run an existing service, use its service manager instead. Keep the host stopped while copying the databases and any associated journal files.
+Let active requests and any running commands finish. Wait for playback to end. Stop foreground franki with **Ctrl+C**. Stop any standalone memory client. If you run an existing service, use its service manager instead. Keep the host stopped while copying the databases and any associated journal files.
 
 With a custom `--data-dir`, replace both occurrences of `.local` in the backup commands with that directory’s path. The default example copies all state and caches into a new private folder under home. Check available space first. Keep backups outside the checkout and out of shared or synced folders.
 
@@ -56,11 +56,11 @@ Check that the copy succeeded before changing anything. Keep a protected off-dev
 
 ## Update a checkout
 
-If you previously named an external server `settings`, rename it before upgrading and have its credentials available. The built-in settings server now reserves that name. Franki skips a conflicting external server until you rename it. After renaming, re-enter credentials, review tool permissions and check any web search mapping.
+If you previously named an external server `settings`, rename it before upgrading and have its credentials available. The built-in settings server now reserves that name. franki skips a conflicting external server until you rename it. After renaming, re-enter credentials, review tool permissions and check any web search mapping.
 
-When upgrading from subject-based voice selection, keep your current database in place. On startup, Franki adds a voice session table to the archive and preserves existing conversations. The first voice message starts a new conversation. Later restarts keep the voice session if it is still eligible.
+When upgrading from subject-based voice selection, keep your current database in place. On startup, franki adds a voice session table to the archive and preserves existing conversations. The first voice message starts a new conversation. Later restarts keep the voice session if it is still eligible.
 
-Only for older betas that predate the conversations and knowledge schema, stop the host and set aside the old memory database, its journals, recordings and speech directory together. Keep the settings, security database, credentials and installed models. Franki cannot import those legacy archives or bulk-import transcripts.
+Only for older betas that predate the conversations and knowledge schema, stop the host and set aside the old memory database, its journals, recordings and speech directory together. Keep the settings, security database, credentials and installed models. franki cannot import those legacy archives or bulk-import transcripts.
 
 With the host stopped and backed up, run `git status --short --branch` from the project root. For a clean `main` tracking `origin/main`, use `git pull --ff-only`. If you have local edits, a different branch or divergent commits, reconcile them before continuing.
 
@@ -72,29 +72,29 @@ uv run --no-sync python -m franki.assets
 uv run --no-sync franki
 ```
 
-If you run Franki as a service, replace the last command with a service restart. Skip the asset command for a chat-only installation. For custom paths, addresses or ports, include your original start options. Reopen the host page, sign in and [send a message or make a recording](index.md) from each input you use. Firmware changes require a [separate USB upload](firmware.md).
+If you run franki as a service, replace the last command with a service restart. Skip the asset command for a chat-only installation. For custom paths, addresses or ports, include your original start options. Reopen the host page, sign in and [send a message or make a recording](index.md) from each input you use. Firmware changes require a [separate USB upload](firmware.md).
 
 ## Keep the Echo trust intact
 
-Each receiver start issues a new server certificate valid for up to 365 days under the same CA. Check its expiry in **ATOM Echo setup**. Restart Franki before expiry. Restarting the receiver or changing its IP does not require reflashing while the CA remains the same.
+Each receiver start issues a new server certificate valid for up to 365 days under the same CA. Check its expiry in **ATOM Echo setup**. Restart franki before expiry. Restarting the receiver or changing its IP does not require reflashing while the CA remains the same.
 
 Keep the `tls/` directory (0700) and both files (0600) in a protected backup. The CA lasts 3650 days. Run `uv run --no-sync python -m franki.echo_tls` to see its fingerprint and expiry. If one file is missing or the pair mismatches, restore the matching pair with the receiver stopped. Losing both creates a new identity on the next start.
 
-For a lost, compromised or expiring CA, stop Franki, move the old `tls/` directory to private storage, generate a new CA and [rebuild and reflash](firmware.md). Rotate the device key, especially if the previous CA could be in someone else’s hands. Replacing the CA without updating the board prevents it from connecting.
+For a lost, compromised or expiring CA, stop franki, move the old `tls/` directory to private storage, generate a new CA and [rebuild and reflash](firmware.md). Rotate the device key, especially if the previous CA could be in someone else’s hands. Replacing the CA without updating the board prevents it from connecting.
 
 ## Recover access or settings
 
-- **Lost admin key.** If the file exists and is private, read it on the host. If compromised, stop Franki, move `admin.key` into a private location outside the checkout and restart. Franki generates a new key. The Echo pairing key is separate.
+- **Lost admin key.** If the file exists and is private, read it on the host. If compromised, stop franki, move `admin.key` into a private location outside the checkout and restart. franki generates a new key. The Echo pairing key is separate.
 - **Lost or exposed device key.** Use [pairing key rotation](security.md). Update the device after saving the replacement.
 - **Startup fails after an address change.** Use the [loopback-only command](install.md) and correct the address reservations, firewall and `network.json` before restarting normally.
-- **Replies stopped after a settings change.** Use **Franki configuration → Model & character** to select a working provider and model together. Check credentials, save and try a new request. You can use the browser controls without a working reply model.
-- **Damaged settings.** Stop Franki and preserve the current data directory. Restore just `settings.json` from a known good backup with owner-only permissions. Start on loopback, review keys, provider sharing, computer access and MCP permissions, then reconnect. An older backup can restore revoked credentials.
+- **Replies stopped after a settings change.** Use **franki configuration → Model & character** to select a working provider and model together. Check credentials, save and try a new request. You can use the browser controls without a working reply model.
+- **Damaged settings.** Stop franki and preserve the current data directory. Restore just `settings.json` from a known good backup with owner-only permissions. Start on loopback, review keys, provider sharing, computer access and MCP permissions, then reconnect. An older backup can restore revoked credentials.
 - **Damaged memory database.** Stop all clients and preserve the entire current database and its journals separately. Restore a consistent stopped backup as a unit. Mixing files from different snapshots risks data loss. Restoring an old archive loses newer changes and can reintroduce forgotten information.
 
 ## What resumes after a restart
 
-Check the [debug log](troubleshooting.md) after recovery. Franki does not automatically retry interrupted chats. Check for completed actions before sending a message again.
+Check the [debug log](troubleshooting.md) after recovery. franki does not automatically retry interrupted chats. Check for completed actions before sending a message again.
 
-For voice, Franki can finish pending transcriptions and generate replies for them. She also checks the newest recording for an unanswered transcript. A configured provider can receive these transcripts. Startup recovery has no tool access. Recovered browser replies appear in the log without playback. If reply generation was interrupted, Franki marks the latest attempt as an error and waits for an explicit retry.
+For voice, franki can finish pending transcriptions and generate replies for them. She also checks the newest recording for an unanswered transcript. A configured provider can receive these transcripts. Startup recovery has no tool access. Recovered browser replies appear in the log without playback. If reply generation was interrupted, franki marks the latest attempt as an error and waits for an explicit retry.
 
 No approval survives a restart. If a command may already have run, check its effects before giving a new request.

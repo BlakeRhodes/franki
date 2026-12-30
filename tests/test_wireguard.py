@@ -76,9 +76,9 @@ async def test_phone_tls_login_chat_and_voice(tmp_path):
         assert (await client.get("/settings", headers=headers)).status == 401
         login = {"key": (tmp_path / "admin.key").read_text().strip()}
         session = await (await client.post("/login", headers=headers, json=login)).json()
-        headers["X-Franki-Session"] = session["session"]
+        headers["X-franki-Session"] = session["session"]
         assert (await client.post("/talk-ticket", headers=headers, json={})).status == 403
-        headers["X-Franki-CSRF"] = session["csrf"]
+        headers["X-franki-CSRF"] = session["csrf"]
         for path, protocol in (("/chat", "franki-chat"), ("/talk", "franki-voice")):
             response = await client.post(path + "-ticket", headers=headers, json={})
             ticket = (await response.json())["ticket"]
@@ -88,5 +88,5 @@ async def test_phone_tls_login_chat_and_voice(tmp_path):
                 assert socket.protocol == protocol
         async with TestClient(TestServer(receiver.setup_app())) as local:
             assert (
-                await local.get("/settings", headers={"X-Franki-Session": session["session"]})
+                await local.get("/settings", headers={"X-franki-Session": session["session"]})
             ).status == 401

@@ -102,11 +102,11 @@ class Administration:
                     request[BROWSER_SESSION] = ticket[0]
                     return
             raise web.HTTPUnauthorized()
-        token = request.headers.get("X-Franki-Session", "")
+        token = request.headers.get("X-franki-Session", "")
         if token not in self.sessions:
-            raise web.HTTPUnauthorized(text="Sign in to Franki.")
+            raise web.HTTPUnauthorized(text="Sign in to franki.")
         if request.method not in {"GET", "HEAD"}:
-            csrf = request.headers.get("X-Franki-CSRF", "")
+            csrf = request.headers.get("X-franki-CSRF", "")
             if not csrf.isascii() or not hmac.compare_digest(csrf, self.sessions[token][1]):
                 raise web.HTTPForbidden(text="Invalid request token.")
 
@@ -118,7 +118,7 @@ class Administration:
                 asyncio.create_task(ws.close(code=1008, message=b"Session ended"))
 
     async def socket_ticket(self, request):
-        token = request.headers["X-Franki-Session"]
+        token = request.headers["X-franki-Session"]
         path = request.path.removesuffix("-ticket")
         self.tickets = {
             key: value
@@ -132,5 +132,5 @@ class Administration:
         return web.json_response({"ticket": ticket})
 
     async def logout(self, request):
-        self.revoke(request.headers["X-Franki-Session"])
+        self.revoke(request.headers["X-franki-Session"])
         return web.json_response({"signed_out": True})

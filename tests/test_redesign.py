@@ -297,9 +297,9 @@ async def test_memory_configuration_auth_and_independence(tmp_path):
         auth = await (
             await ui.post("/login", json={"key": (tmp_path / "admin.key").read_text().strip()})
         ).json()
-        headers = {"X-Franki-Session": auth["session"]}
+        headers = {"X-franki-Session": auth["session"]}
         assert (await ui.post(url + "/semantic", headers=headers, json=REMOTE)).status == 403
-        headers["X-Franki-CSRF"] = auth["csrf"]
+        headers["X-franki-CSRF"] = auth["csrf"]
         original = settings.response
         data = await (await ui.post(url + "/semantic", headers=headers, json=REMOTE)).json()
         assert original == settings.response and "private" not in json.dumps(data)

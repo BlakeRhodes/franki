@@ -29,7 +29,7 @@ def config_body(**updates):
     }
 
 
-def transcript(directory, name="atom.wav", text="Can you hear me Franki?", status="completed"):
+def transcript(directory, name="atom.wav", text="Can you hear me franki?", status="completed"):
     recordings = directory / "recordings"
     recordings.mkdir(exist_ok=True)
     path = recordings / name
@@ -168,11 +168,11 @@ async def test_openai_request_uses_selected_model_and_character_and_only_final_o
     config = ResponseSettings(
         model=model, api_key="sk-test-placeholder", character_prompt="Speak warmly."
     )
-    answer = await ResponseClient().generate("Can you hear me Franki?", config)
+    answer = await ResponseClient().generate("Can you hear me franki?", config)
     assert answer == "Loud and clear."
     body = json.loads(seen[0].content)
     assert body["model"] == config.model
-    assert body["input"] == "Can you hear me Franki?"
+    assert body["input"] == "Can you hear me franki?"
     assert "Speak warmly." in body["instructions"]
     assert body["store"] is False
     assert body["reasoning"] == {"effort": "low"}
@@ -411,7 +411,7 @@ async def test_large_character_prompt_survives_real_request_decoding_and_round_t
 
     receiver = Receiver(tmp_path)
     app = receiver.setup_app()
-    prompt = "Franki’s character.\n" * 10000
+    prompt = "franki’s character.\n" * 10000
     body = json.dumps(config_body(character_prompt=prompt)).encode("utf-8")
     chunks = iter([body, b""])
 

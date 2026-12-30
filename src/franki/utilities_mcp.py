@@ -252,7 +252,7 @@ FUNCTIONS_BY_NAME = {
 
 
 def create_server():
-    server = Server("Franki utilities")
+    server = Server("franki utilities")
 
     @server.list_tools()
     async def list_tools():

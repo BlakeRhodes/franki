@@ -25,7 +25,7 @@ OPENAI_MODELS = (
 )
 
 DEFAULT_CHARACTER = (
-    "You are Franki, a warm, capable personal assistant. Speak in a natural, conversational "
+    "You are franki, a warm, capable personal assistant. Speak in a natural, conversational "
     "voice. Be concise and direct, usually one to three sentences. Use light, dry wit when "
     "it fits, without forcing a joke. Be candid about uncertainty and mistakes. Avoid "
     "flattery, canned introductions, and long lists. Ask a brief clarifying question when "
@@ -346,7 +346,7 @@ class SettingsDraft:
             if not selected or selected == current.model:
                 raise ProviderModelError("Choose a different model when switching providers.")
             if provider == "openai" and selected not in OPENAI_MODELS:
-                raise ProviderModelError("Choose a model from Franki's OpenAI list.")
+                raise ProviderModelError("Choose a model from franki's OpenAI list.")
             if provider == "ollama" and selected in OPENAI_MODELS:
                 raise ProviderModelError("Choose an installed Ollama model.")
         if not isinstance(model, str) or not 1 <= len(model.strip()) <= 200:

@@ -7,7 +7,7 @@
 #include "franki_ca.h"
 
 #if !defined(MBEDTLS_SSL_PROTO_TLS1_3) || !defined(MBEDTLS_HAVE_TIME_DATE)
-#error "Build with the Franki ESP-IDF configuration for TLS 1.3 and X.509 time checks"
+#error "Build with the franki ESP-IDF configuration for TLS 1.3 and X.509 time checks"
 #endif
 
 // The HTTP upgrade carries the pairing key. Require a verified 1.3 session
@@ -48,7 +48,7 @@ public:
         }
         IPAddress address;
         if (!WiFi.hostByName(_host.c_str(), address)) {
-            Serial.println("Could not resolve Franki host.");
+            Serial.println("Could not resolve franki host.");
             return;
         }
         // Bind the TLS identity to this installation, independently of the LAN IP.

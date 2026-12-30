@@ -40,9 +40,9 @@ async def test_browser_preview_is_private_and_independent_of_echo(tmp_path):
             "/login", json={"key": (tmp_path / "admin.key").read_text().strip()}
         )
         session = await login.json()
-        headers = {"X-Franki-Session": session["session"]}
+        headers = {"X-franki-Session": session["session"]}
         assert (await client.post(url, headers=headers, json=DEFAULTS)).status == 403
-        headers["X-Franki-CSRF"] = session["csrf"]
+        headers["X-franki-CSRF"] = session["csrf"]
 
         async def preview(volume):
             return await client.post(url, headers=headers, json={**DEFAULTS, "volume": volume})
@@ -51,7 +51,7 @@ async def test_browser_preview_is_private_and_independent_of_echo(tmp_path):
         for volume in (0, 73):
             response = await preview(volume)
             assert response.status == 200 and response.content_type == "audio/wav"
-            clip = next(p for p in CLIPS if p.stem == response.headers["X-Franki-Clip"])
+            clip = next(p for p in CLIPS if p.stem == response.headers["X-franki-Clip"])
             rate, pcm = clip_audio(clip, volume)
             assert await response.read() == wav_bytes(pcm, rate)
         assert receiver.settings.working_sounds == DEFAULTS

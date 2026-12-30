@@ -32,7 +32,7 @@ async def send(ws, **body):
 async def test_chat_requires_own_ticket_and_closes_on_logout(host):
     client = host.client
     assert (await client.post("/chat-ticket", json={})).status == 401
-    bad = {**host.headers, "X-Franki-CSRF": "wrong"}
+    bad = {**host.headers, "X-franki-CSRF": "wrong"}
     assert (await client.post("/chat-ticket", headers=bad, json={})).status == 403
     voice_ticket = await voice.ticket(client, host.headers)
     with pytest.raises(aiohttp.WSServerHandshakeError) as error:

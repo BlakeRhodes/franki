@@ -20,7 +20,7 @@ If Linux denies access, check the group and permissions with `ls -l /dev/ttyUSB0
 
 ## Build and upload
 
-On the host, print the CA fingerprint. This creates a private CA if needed. If you use a custom data directory, append the same `--data-dir` argument you use to start Franki.
+On the host, print the CA fingerprint. This creates a private CA if needed. If you use a custom data directory, append the same `--data-dir` argument you use to start franki.
 
 ```sh
 uv run --no-sync python -m franki.echo_tls
@@ -67,7 +67,7 @@ uv run --no-sync pio device monitor --port "$ECHO_PORT" --baud 115200
 ```
 
 1. If you missed the startup output, tap the side reset button with the monitor open.
-2. Find **Setup Wi-Fi** in the serial output. The device generates and stores the password for **Franki-Echo**. Keep the serial output private.
+2. Find **Setup Wi-Fi** in the serial output. The device generates and stores the password for **franki-Echo**. Keep the serial output private.
 3. First boot opens the setup network. To reopen it on a configured device, hold the front button, press and release the side reset button, then release the front button once setup starts.
 
 The portal times out after five minutes. Repeat the reset sequence if needed. Keep the monitor open during [Wi-Fi setup](network.md) to see the assigned IP. Exit with **Ctrl+C** before another upload or key rotation.
@@ -87,9 +87,9 @@ Keep a trusted existing key unless it was exposed. Replace any key previously se
 
 **Tap to talk.** When the Echo is green, press and release the front button in less than 0.8 seconds. You can let go while the light is still blue. Wait for red, then speak. The microphone stays on while the light is red.
 
-If you pause while talking, Franki stops listening after about 2½ seconds of quiet. To stop recording and send early, tap again while the light is red. If Franki detects no speech in the first six seconds, she ends the recording. Background voices can delay automatic stopping.
+If you pause while talking, franki stops listening after about 2½ seconds of quiet. To stop recording and send early, tap again while the light is red. If franki detects no speech in the first six seconds, she ends the recording. Background voices can delay automatic stopping.
 
-**Hold to talk.** For longer pauses, keep the button down while you speak. Hold for at least 0.8 seconds and release to send. Both modes send automatically at the limit under **Franki configuration → Voice recording** (three minutes by default). If your Echo still stops at 29 seconds, build and upload the current firmware once. Later adjustments apply at the start of the next recording. Both modes work for [spoken confirmations](security.md). Only the words you say can approve an action.
+**Hold to talk.** For longer pauses, keep the button down while you speak. Hold for at least 0.8 seconds and release to send. Both modes send automatically at the limit under **franki configuration → Voice recording** (three minutes by default). If your Echo still stops at 29 seconds, build and upload the current firmware once. Later adjustments apply at the start of the next recording. Both modes work for [spoken confirmations](security.md). Only the words you say can approve an action.
 
 The microphone starts after a button press and the receiver’s ready signal. The Linux host detects speech locally. Both the receiver and firmware must support tap to talk. With the Echo connected, check **ATOM Echo setup** for the available controls. If either side is older, use hold-to-talk until you upgrade.
 
@@ -97,6 +97,6 @@ The microphone starts after a button press and the receiver’s ready signal. Th
 
 You can interrupt a wordless grumble with the front button. The same press starts a new recording, which can interrupt the current [foreground request](tools.md). Wait for spoken answers and confirmation prompts to finish before pressing the button. Devices without `working_sounds` support skip grumbles.
 
-Check the feature under **Franki configuration → Working sounds**. Choose **Preview on Echo**, tap the button during the sound and wait for red. Ask a short question and pause. Look for one new recording and its transcript in the debug log.
+Check the feature under **franki configuration → Working sounds**. Choose **Preview on Echo**, tap the button during the sound and wait for red. Ask a short question and pause. Look for one new recording and its transcript in the debug log.
 
 Next → [Pair and connect](network.md)

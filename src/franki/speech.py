@@ -290,7 +290,7 @@ class SpeechWorker:
         self.queue.put_nowait((path, text, speaker.token, timing, perf_counter()))
 
     async def start(self):
-        # Never replay old spoken replies merely because Franki restarted.
+        # Never replay old spoken replies merely because franki restarted.
         self.task = asyncio.create_task(self.run())
 
     async def close(self):

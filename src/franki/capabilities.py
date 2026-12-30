@@ -342,6 +342,9 @@ class Capabilities:
         child = Toolbox(parent.policy, parent.propose, is_current=parent.is_current)
         child.domain = pending.assignment.domain
         child.assignment = pending.assignment
+        child.request = parent.request or self.original
+        child.projects = parent.projects
+        child.failures = parent.failures
         child.database = parent.database
         child.trace, child.activity = parent.trace, parent.activity
         child.usage = parent.usage
@@ -388,6 +391,9 @@ class Capabilities:
                 timing.event(
                     "specialist", f"{pending.name} returned in {perf_counter() - start:.2f}s"
                 )
+        if child.halt:
+            self.box.halt = child.halt
+            return failure(child.halt)
         edits = child.edits
         evidence = self.box.task.evidence[pending.start :]
         blocked = edits.answer if edits and edits.answer and not edits.verified else ""

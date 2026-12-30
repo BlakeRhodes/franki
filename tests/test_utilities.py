@@ -1,4 +1,4 @@
-"""Exercise the utilities through Franki's live MCP and permission paths."""
+"""Exercise the utilities through franki's live MCP and permission paths."""
 
 import json
 from datetime import UTC, datetime

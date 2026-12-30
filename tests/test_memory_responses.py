@@ -492,7 +492,7 @@ async def test_file_followup_uses_selected_conversation_target(tmp_path, monkeyp
     data = tmp_path / ".data"
     settings = Settings(data)
     settings.save_response(config_body())
-    target = tmp_path / "Frankie.md"
+    target = tmp_path / "frankie.md"
     original = "| A | 1 |\n| B | 2 |"
     updated = original.replace("A", "🌭").replace("B", "🌭")
     requests = []
@@ -519,10 +519,10 @@ async def test_file_followup_uses_selected_conversation_target(tmp_path, monkeyp
 
         match len(requests):
             case 1:
-                output = call(f"printf %s {shlex.quote(original)} > Frankie.md")
+                output = call(f"printf %s {shlex.quote(original)} > frankie.md")
             case 2:
                 assert json.loads(messages[-1]["output"])["ok"]
-                output = call("cat -- Frankie.md")
+                output = call("cat -- frankie.md")
             case 3:
                 assert json.loads(messages[-1]["output"])["result"]["stdout"] == original
                 output = [final_message("I created the alphabet table.")]
@@ -543,7 +543,7 @@ async def test_file_followup_uses_selected_conversation_target(tmp_path, monkeyp
             case 6:
                 assert json.loads(messages[-1]["output"])["result"]["modified"] == [str(target)]
                 assert messages[2]["content"] == edit
-                output = call("cat -- Frankie.md")
+                output = call("cat -- frankie.md")
             case 7:
                 assert json.loads(messages[-1]["output"])["result"]["stdout"] == updated
                 output = [final_message("I replaced the letters and checked the table.")]

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
-from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
+from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool, ToolAnnotations
 from test_tool_selection import names
 from test_turns import command, echo, reply, tool
 
@@ -29,10 +29,10 @@ async def test_routing_configuration_is_private_atomic_and_persistent(tmp_path):
         login = await (
             await client.post("/login", json={"key": (tmp_path / "admin.key").read_text().strip()})
         ).json()
-        headers = {"X-Franki-Session": login["session"]}
+        headers = {"X-franki-Session": login["session"]}
         assert await (await client.get(url, headers=headers)).json() == OFF
         assert (await client.post(url, headers=headers, json=ALL)).status == 403
-        headers["X-Franki-CSRF"] = login["csrf"]
+        headers["X-franki-CSRF"] = login["csrf"]
         for bad in (
             {},
             dict(OFF, unknown=False),
@@ -100,7 +100,12 @@ async def test_obsidian_isolated_lookup_and_revocation(tmp_path, provider):
     session = AsyncMock()
     session.list_tools.return_value = ListToolsResult(
         tools=[
-            Tool(name=name, description="Read heading", inputSchema={"type": "object"})
+            Tool(
+                name=name,
+                description="Read heading",
+                annotations=ToolAnnotations(readOnlyHint=name == "get_note_outline"),
+                inputSchema={"type": "object"},
+            )
             for name in spec["permissions"]
         ]
     )
@@ -161,6 +166,7 @@ async def test_specialist_fits_two_searches_and_can_reload_an_evicted_tool(tmp_p
         Tool(
             name=f"{group}_{i}",
             description=f"{group} lookup",
+            annotations=ToolAnnotations(readOnlyHint=True),
             inputSchema={"type": "object", "description": "x" * 960},
         )
         for group, count in (("workspace", 10), ("outline", 5), ("section", 5), ("other", 1))
@@ -369,7 +375,14 @@ async def test_external_servers_are_independent_of_supervisor_selection(tmp_path
             registry.policy.servers[server] = spec
             session = sessions[server] = AsyncMock()
             session.list_tools.return_value = ListToolsResult(
-                tools=[Tool(name="lookup", description="Lookup", inputSchema={"type": "object"})]
+                tools=[
+                    Tool(
+                        name="lookup",
+                        description="Lookup",
+                        annotations=ToolAnnotations(readOnlyHint=True),
+                        inputSchema={"type": "object"},
+                    )
+                ]
             )
             session.call_tool.return_value = CallToolResult(
                 content=[TextContent(type="text", text="Found")]

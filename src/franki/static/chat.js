@@ -88,7 +88,7 @@ function setupChat(field, policyRequest) {
     } else {
       newChat = false;
       if (reply.conversation_id) conversationId = reply.conversation_id;
-      if (reply.text) append('Franki', reply.text);
+      if (reply.text) append('franki', reply.text);
     }
     if (reply.confirmation) present(reply.confirmation);
     else if (reply.conversation_id) refresh();
@@ -114,7 +114,7 @@ function setupChat(field, policyRequest) {
     if (text) input.value = '';
     const turn = pending = {text, row:append('You', text || (event.approve ? 'Approve' : 'Cancel'))};
     dismiss();
-    status.textContent = 'Franki is thinking…';
+    status.textContent = 'franki is thinking…';
     input.focus();
     scroll.scrollTop = scroll.scrollHeight;
     try {
@@ -215,7 +215,7 @@ function setupChat(field, policyRequest) {
       const transcript = document.createDocumentFragment();
       for (const turn of turns) {
         if (turn.user_text) append('You', turn.user_text, transcript);
-        if (turn.assistant_text) append('Franki', turn.assistant_text, transcript);
+        if (turn.assistant_text) append('franki', turn.assistant_text, transcript);
       }
       conversationId = topic.id;
       title.textContent = topic.title;
@@ -289,7 +289,7 @@ function setupChat(field, policyRequest) {
     else refresh();
     field('chat-model').textContent = settings.ready
       ? settings.model + (settings.share_memory ? '' : ' · Memory sharing off')
-      : 'Choose a reply model in Franki configuration';
+      : 'Choose a reply model in franki configuration';
   }
   return {close, configure, update, refresh, get proposal() { return proposal; }};
 }

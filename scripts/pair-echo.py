@@ -1,4 +1,4 @@
-"""Rotate the device key over a trusted USB cable and the local Franki API."""
+"""Rotate the device key over a trusted USB cable and the local franki API."""
 
 import argparse
 import secrets
@@ -25,10 +25,10 @@ def provision(device, token):
         time.sleep(0.2)
         port.reset_input_buffer()
         port.rts = False
-        wait_for(port, b"Franki USB pairing ready")
+        wait_for(port, b"franki USB pairing ready")
         port.write(b"PAIR " + token.encode("ascii") + b"\n")
         port.flush()
-        wait_for(port, b"Franki USB pairing saved")
+        wait_for(port, b"franki USB pairing saved")
 
 
 def main():
@@ -46,7 +46,7 @@ def main():
     ) as host:
         key = (args.data_dir / "admin.key").read_text().strip()
         login = host.post("/login", json={"key": key}).raise_for_status().json()
-        host.headers.update({"X-Franki-Session": login["session"], "X-Franki-CSRF": login["csrf"]})
+        host.headers.update({"X-franki-Session": login["session"], "X-franki-CSRF": login["csrf"]})
         try:
             status = host.get("/security").raise_for_status().json()
             if not status.get("echo_tls"):
@@ -59,7 +59,7 @@ def main():
             token = secrets.token_hex(32)
             provision(str(args.device), token)
             host.post("/settings", json={"device_token": token}).raise_for_status()
-            print("New key saved on Echo and receiver. Check the TLS status in Franki.")
+            print("New key saved on Echo and receiver. Check the TLS status in franki.")
         finally:
             host.post("/logout", json={})
 

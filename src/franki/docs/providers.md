@@ -1,6 +1,6 @@
 # Models and privacy
 
-Open **Franki configuration → Model & character**. Choose one provider. Chat sends typed messages and displays written replies. For voice, Whisper transcribes English speech on the host and Piper reads the reply aloud. The selected model handles answers, summarization and knowledge extraction. Configure optional embeddings separately in [Semantic search](memory.md).
+Open **franki configuration → Model & character**. Choose one provider. Chat sends typed messages and displays written replies. For voice, Whisper transcribes English speech on the host and Piper reads the reply aloud. The selected model handles answers, summarization and knowledge extraction. Configure optional embeddings separately in [Semantic search](memory.md).
 
 Use the sidebar or the menu at the top on smaller screens to switch to **Provider privacy**. You can move between sections without losing edits. **Save settings** applies model, character and privacy together.
 
@@ -8,15 +8,15 @@ Use the sidebar or the menu at the top on smaller screens to switch to **Provide
 
 Select a different model for the new provider and save both together. In the browser, choosing OpenAI selects the default model. Choosing Ollama loads the server’s installed models and asks you to select one. Check the selection before saving.
 
-You can also [ask Franki to change settings](settings.md). For example, “Switch to OpenAI and use GPT-6.2 Sol.” The proposal should show both the old and new provider and model. Switching to OpenAI requires a model from Franki’s built-in list. Switching to Ollama rejects those OpenAI choices. These local checks cannot verify account access or whether an Ollama model is installed. Test with a fresh request.
+You can also [ask franki to change settings](settings.md). For example, “Switch to OpenAI and use GPT-6.2 Sol.” The proposal should show both the old and new provider and model. Switching to OpenAI requires a model from franki’s built-in list. Switching to Ollama rejects those OpenAI choices. These local checks cannot verify account access or whether an Ollama model is installed. Test with a fresh request.
 
 ## OpenAI
 
 1. Create an API key for your project using the [OpenAI API quickstart](https://developers.openai.com/api/docs/quickstart). API usage is billed separately from ChatGPT.
-2. Select **OpenAI** and a model your API project can access. The dropdown is a list built into Franki. Its default is `gpt-6.3-astra`. Selecting a name does not confirm account access.
+2. Select **OpenAI** and a model your API project can access. The dropdown is a list built into franki. Its default is `gpt-6.3-astra`. Selecting a name does not confirm account access.
 3. Enter the key in **OpenAI API key**. On later saves, leaving this blank preserves it. To clear it, select **Remove saved API key** and save.
 
-Franki uses the Responses API. Franki chooses the conversation locally. Tool results, verification and background memory maintenance can involve additional requests. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
+franki uses the Responses API. franki chooses the conversation locally. Tool results, verification and background memory maintenance can involve additional requests. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
 
 ## Ollama
 
@@ -27,11 +27,11 @@ ollama pull qwen3
 ollama ls
 ```
 
-Select **Ollama**, enter the server base URL (normally `http://127.0.0.1:11434`), select **Load installed models** and choose the installed model. Franki does not install models for you. Local Ollama needs no OpenAI key.
+Select **Ollama**, enter the server base URL (normally `http://127.0.0.1:11434`), select **Load installed models** and choose the installed model. franki does not install models for you. Local Ollama needs no OpenAI key.
 
-Franki checks the [loaded model’s context length](https://docs.ollama.com/api/ps) when preparing a tool session. When available, this lets Franki reserve room for the current request, instructions, tools and answer. If the server omits its allocation, Franki assumes a conservative 8,192-token window and the server may truncate a long request. Check [Ollama context length](https://docs.ollama.com/context-length) if earlier exchanges disappear.
+franki checks the [loaded model’s context length](https://docs.ollama.com/api/ps) when preparing a tool session. When available, this lets franki reserve room for the current request, instructions, tools and answer. If the server omits its allocation, franki assumes a conservative 8,192-token window and the server may truncate a long request. Check [Ollama context length](https://docs.ollama.com/context-length) if earlier exchanges disappear.
 
-For local inference use a locally installed model on the host. A remote server or [cloud model](https://docs.ollama.com/quickstart) can send data off this computer. Use a trusted HTTPS endpoint for a remote service. Enter the final base URL without credentials, query parameters or `/api/chat`. Franki does not follow redirects.
+For local inference use a locally installed model on the host. A remote server or [cloud model](https://docs.ollama.com/quickstart) can send data off this computer. Use a trusted HTTPS endpoint for a remote service. Enter the final base URL without credentials, query parameters or `/api/chat`. franki does not follow redirects.
 
 ## Web search and privacy
 
@@ -43,7 +43,7 @@ Both providers can make multiple model requests and tool calls in one conversati
 
 ## Decide what the provider may receive
 
-> **All three sharing options start enabled.** When generating an answer, Franki sends the current message or transcript and character prompt to the selected provider. Computer status, directory listings and file reads are all shell output. They reach the model only when both file and command sharing are enabled. These controls govern what Franki returns to the provider. A shell command can itself use the network and read any data available to the account. Disable [computer tools](tools.md) separately to prevent shell execution.
+> **All three sharing options start enabled.** When generating an answer, franki sends the current message or transcript and character prompt to the selected provider. Computer status, directory listings and file reads are all shell output. They reach the model only when both file and command sharing are enabled. These controls govern what franki returns to the provider. A shell command can itself use the network and read any data available to the account. Disable [computer tools](tools.md) separately to prevent shell execution.
 
 | Under Provider privacy | What clearing the box does |
 | --- | --- |
@@ -51,15 +51,15 @@ Both providers can make multiple model requests and tool calls in one conversati
 | Share command output with the reply provider | Keeps command results out of the model request, later history and retrieval. Command output can reach the model only when both file and command sharing are enabled. |
 | Share saved memories, topic titles and earlier conversation history | Omits earlier exchanges, past tool summaries and learned knowledge. Disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
 
-Even with all three options off, the reply model can receive [settings results](settings.md) as well as [documentation and utility results](tools.md). A configuration lookup can include service addresses, the character prompt, integration names and permissions. Keep secrets out of these fields. Franki handles approvals locally. Eligible exchanges can appear in later conversation history.
+Even with all three options off, the reply model can receive [settings results](settings.md) as well as [documentation and utility results](tools.md). A configuration lookup can include service addresses, the character prompt, integration names and permissions. Keep secrets out of these fields. franki handles approvals locally. Eligible exchanges can appear in later conversation history.
 
-If either file or command sharing is off, a shell call ends the request with a local response. Franki cannot pass its output back to the model for further steps or verification.
+If either file or command sharing is off, a shell call ends the request with a local response. franki cannot pass its output back to the model for further steps or verification.
 
-The choices apply to future requests. Franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. The signed-in [Memory tab](memory.md) can browse the archive and search by keyword locally, even when sharing is off. Turning off memory sharing also pauses automatic indexing and learning.
+The choices apply to future requests. franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. The signed-in [Memory tab](memory.md) can browse the archive and search by keyword locally, even when sharing is off. Turning off memory sharing also pauses automatic indexing and learning.
 
 ## Save and test
 
-Edit **Franki’s character prompt** for tone and length. Keep secrets out of the prompt. Select **Save settings** and type or record a new question. Saving interrupts the active request and clears pending approvals. Queued replies keep their earlier model settings and can fail if sharing permissions changed.
+Edit **franki’s character prompt** for tone and length. Keep secrets out of the prompt. Select **Save settings** and type or record a new question. Saving interrupts the active request and clears pending approvals. Queued replies keep their earlier model settings and can fail if sharing permissions changed.
 
 Ask “What is two plus two?” Open **Debug log → Latest request**. For Chat, look for `franki.chat` followed by `franki.response`. For voice, check `franki.stt`, `franki.response` and `franki.speech` in order. [Retry latest recording](troubleshooting.md) applies only to voice recordings and skips tools and history.
 

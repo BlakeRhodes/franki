@@ -99,7 +99,7 @@ class Phone:
         now = datetime.now(UTC)
         expires = now + timedelta(days=365)
         signer = ec.generate_private_key(ec.SECP256R1())
-        root = certificate("Franki phone CA", signer, None, now, expires, ca=True).sign(
+        root = certificate("franki phone CA", signer, None, now, expires, ca=True).sign(
             signer, hashes.SHA256()
         )
         key = ec.generate_private_key(ec.SECP256R1())

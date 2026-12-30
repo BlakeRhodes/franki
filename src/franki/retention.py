@@ -1,4 +1,4 @@
-"""Retention applies only to Franki capture files and audit events, never to memories."""
+"""Retention applies only to franki capture files and audit events, never to memories."""
 
 import json
 import os

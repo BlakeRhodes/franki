@@ -1,4 +1,4 @@
-"""Read-only guides shared by the local setup app and Franki's documentation tool."""
+"""Read-only guides shared by the local setup app and franki's documentation tool."""
 
 import os
 import stat
@@ -69,12 +69,12 @@ async def guide(request):
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>{escape(GUIDES[name])} · Franki documentation</title>
+  <title>{escape(GUIDES[name])} · franki documentation</title>
   <link rel="stylesheet" href="/static/docs.css">
 </head>
 <body>
   <a class="skip" href="#guide">Skip to content</a>
-  <header><a href="/docs/">Franki <span>/ Docs</span></a><a href="/">Open Franki</a></header>
+  <header><a href="/docs/">franki <span>/ Docs</span></a><a href="/">Open franki</a></header>
   <div class="layout">
     <nav aria-label="Documentation">{"".join(links)}</nav>
     <main id="guide">{body}</main>

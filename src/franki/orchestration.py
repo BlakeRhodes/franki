@@ -4,6 +4,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 
+from franki.ide_projects import Projects
 from franki.mcp_edits import EDIT, Edits, Interview
 from franki.timing import current
 
@@ -50,6 +51,7 @@ class Assignment:
 @dataclass
 class TaskState:
     objective: str
+    projects: Projects = field(default_factory=Projects)
     target: Interview = field(default_factory=Interview)
     phase: Phase = Phase.PLANNING
     step: str = "identify target"
@@ -84,6 +86,9 @@ class TaskState:
 
     def finish(self, edits):
         if self.phase in {Phase.CANCELLED, Phase.APPROVAL}:
+            return
+        if self.projects.pending:
+            self.transition(Phase.INFORMATION, "choose project")
             return
         if edits and edits.verified:
             self.details = ""
@@ -142,7 +147,11 @@ class TaskBook:
             return
         topics = {row["id"] for row in store.active_topics(config.sharing_mask)}
         for cid, state in list(self.tasks.items()):
-            if cid not in topics or state.phase in {Phase.COMPLETED, Phase.CANCELLED}:
+            if (
+                cid not in topics
+                or state.phase == Phase.CANCELLED
+                or (state.phase == Phase.COMPLETED and not state.projects.selected)
+            ):
                 del self.tasks[cid]
                 continue
             # Forgetting even one supporting turn invalidates the derived task.
@@ -158,6 +167,11 @@ class TaskBook:
         cid = context.topic["id"]
         shared = config.share_memory and config.share_files
         state = self.tasks.get(cid) if shared else None
+        completed = state and state.phase == Phase.COMPLETED
+        if completed:
+            # Retain only the conversation's selection, never a prior approval or objective.
+            state = TaskState(text, projects=state.projects, sources=state.sources.copy())
+            self.tasks[cid] = state
         normal = phrase(text)
         if (
             state
@@ -170,6 +184,17 @@ class TaskBook:
             state.transition(Phase.CANCELLED)
             self.tasks.pop(cid)
             return state, None, "I stopped that task. Any changes already made are still in place."
+        chose_project = False
+        if state and state.projects.pending:
+            projects = state.projects
+            if projects.answer(text):
+                chose_project = True
+                context.retry = {"request": projects.request, "project_selected": True}
+                state.last_problem = ""
+            elif len(normal.split()) <= 4 and "?" not in text:
+                return state, None, projects.question()
+            else:
+                state = None
         if (
             state
             and state.question
@@ -185,6 +210,8 @@ class TaskBook:
         if (
             state
             and not retry
+            and not chose_project
+            and not completed
             and not FOLLOWUP.fullmatch(normal)
             and not RESUME.search(text)
             and (

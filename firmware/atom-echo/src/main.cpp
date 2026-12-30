@@ -167,12 +167,12 @@ void listenUntilQuiet() {
 
 void onSocket(WStype_t type, uint8_t *payload, size_t length) {
     if (type == WStype_CONNECTED) {
-        Serial.println("Connected to Franki over verified WSS (TLS 1.3).");
+        Serial.println("Connected to franki over verified WSS (TLS 1.3).");
         setState(State::Idle);
         socketClient.sendTXT("{\"type\":\"hello\",\"protocol\":2,\"playback\":true,"
                              "\"working_sounds\":true,\"tap_to_talk\":true}");
     } else if (type == WStype_DISCONNECTED) {
-        Serial.println("Franki disconnected; retrying. Check server address, port, pairing key, and firewall.");
+        Serial.println("franki disconnected; retrying. Check server address, port, pairing key, and firewall.");
         stopMic();
         stopSpeaker();
         speechId = "";
@@ -268,7 +268,7 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
 // Optional physical provisioning at boot. Never send a key back over serial.
 // Only a full 32-byte hex token is accepted, with no command interpreter.
 void usbPair(String &token) {
-    Serial.println("Franki USB pairing ready");
+    Serial.println("franki USB pairing ready");
     const uint32_t start = millis();
     char line[70];
     size_t n = 0;
@@ -286,7 +286,7 @@ void usbPair(String &token) {
             line[n] = 0;
             if (prefs.putString("token", line + 5) == 64) {
                 token = line + 5;
-                Serial.println("Franki USB pairing saved");
+                Serial.println("franki USB pairing saved");
             }
             return;
         }
@@ -337,11 +337,11 @@ void setup() {
         prefs.putString("portal", portalPassword);
     }
     bool forceSetup = digitalRead(BUTTON_PIN) == LOW || host.length() == 0 || token.length() == 0;
-    Serial.printf("Setup Wi-Fi: Franki-Echo; password: %s\n", portalPassword.c_str());
+    Serial.printf("Setup Wi-Fi: franki-Echo; password: %s\n", portalPassword.c_str());
     wifi.setConfigPortalTimeout(300);
     bool connected = forceSetup
-        ? wifi.startConfigPortal("Franki-Echo", portalPassword.c_str())
-        : wifi.autoConnect("Franki-Echo", portalPassword.c_str());
+        ? wifi.startConfigPortal("franki-Echo", portalPassword.c_str())
+        : wifi.autoConnect("franki-Echo", portalPassword.c_str());
     if (!connected || host.length() == 0 || token.length() < 24 || token.length() > 128) {
         Serial.println("Setup incomplete. Hold the button while restarting to configure.");
         delay(3000);
@@ -361,7 +361,7 @@ void setup() {
     }
     WiFi.setSleep(false);
     Serial.printf("Wi-Fi connected. Echo IP: %s\n", WiFi.localIP().toString().c_str());
-    Serial.printf("Connecting to Franki at %s:%d/audio\n", host.c_str(), portNumber);
+    Serial.printf("Connecting to franki at %s:%d/audio\n", host.c_str(), portNumber);
     configTime(0, 0, ntp.c_str());
     socketClient.start(host.c_str(), portNumber);
     // Let the library delimit the Authorization header. A trailing CRLF in

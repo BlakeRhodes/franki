@@ -14,7 +14,7 @@ if public.is_symlink() or not public.is_file():
 root = x509.load_pem_x509_certificate(public.read_bytes())
 root.verify_directly_issued_by(root)
 if not root.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
-    raise ValueError("Expected a Franki CA certificate")
+    raise ValueError("Expected a franki CA certificate")
 print("Echo CA SHA-256:", root.fingerprint(hashes.SHA256()).hex())
 
 # Re-encode the parsed certificate, never copy arbitrary input into the binary.

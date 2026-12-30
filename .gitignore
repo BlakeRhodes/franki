@@ -1,4 +1,4 @@
-# Franki's default data directory and local snapshots
+# franki's default data directory and local snapshots
 .local/
 .local.*
 .local-*

@@ -1,6 +1,6 @@
 // Convert the browser's native mono stream to 20 ms frames of 16 kHz PCM16LE.
 // Preserve the fractional position across blocks, including on 44.1 kHz devices.
-class FrankiMicrophone extends AudioWorkletProcessor {
+class frankiMicrophone extends AudioWorkletProcessor {
   constructor() {
     super();
     this.frame = new DataView(new ArrayBuffer(640));
@@ -29,4 +29,4 @@ class FrankiMicrophone extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('franki-microphone', FrankiMicrophone);
+registerProcessor('franki-microphone', frankiMicrophone);

@@ -13,11 +13,11 @@ async function readJson(response) {
       throw new Error('HTTP 413: request exceeds the 512 KiB limit. Shorten the input and try again.');
     }
     const message = `HTTP ${response.status}${response.statusText ? `: ${response.statusText}` : ''}`;
-    throw new Error(`${message}. The server did not return JSON. Restart Franki and reload this page.`);
+    throw new Error(`${message}. The server did not return JSON. Restart franki and reload this page.`);
   }
   if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}: ${response.statusText}`);
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    throw new Error('The server returned an unexpected response. Restart Franki and reload this page.');
+    throw new Error('The server returned an unexpected response. Restart franki and reload this page.');
   }
   return data;
 }
@@ -373,7 +373,7 @@ let expiration;
 async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options, redirect:'error', cache:'no-store',
-    headers:{...options.headers, 'X-Franki-Session':session.session, 'X-Franki-CSRF':session.csrf},
+    headers:{...options.headers, 'X-franki-Session':session.session, 'X-franki-CSRF':session.csrf},
   });
   if (response.status === 401) lockPage();
   return response;
@@ -716,7 +716,7 @@ async function refresh() {
   }
 }
 
-// Only refresh groups changed by Franki. Preserve drafts, including blank credential controls.
+// Only refresh groups changed by franki. Preserve drafts, including blank credential controls.
 document.addEventListener('input', event => {
   const form = event.target.form;
   if (form && field('panel-franki').contains(form)) drafts.add(form.id);
@@ -907,7 +907,7 @@ field('preview-browser').onclick = async event => {
         method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(values)
       });
       if (!response.ok) await readJson(response);
-      return {name:response.headers.get('X-Franki-Clip'), audio:await response.arrayBuffer()};
+      return {name:response.headers.get('X-franki-Clip'), audio:await response.arrayBuffer()};
     });
     soundStatus.textContent = clip ? 'Played ' + clip.replace('-', ' ') + ' in this browser.'
       : 'Browser preview interrupted.';
@@ -1430,7 +1430,7 @@ async function manageFlags(values) {
       mcp_subagents:'Use a separate subagent for each external MCP server',
       computer_specialist:'Delegate computer operations to the computer specialist',
       memory_consolidation:'Combine memory search and retrieval',
-      supervisor_tool_selection:'Show all primary capabilities to Franki (requires all built-in options above)'
+      supervisor_tool_selection:'Show all primary capabilities to franki (requires all built-in options above)'
     };
     const list = field('flag-list');
     list.replaceChildren();

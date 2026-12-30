@@ -122,7 +122,7 @@ async def test_local_ui_catalog_and_master_switch(tmp_path, monkeypatch):
 
 async def test_no_side_effects_for_unapproved_deletions(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    data = tmp_path / "Documents" / "Franki"
+    data = tmp_path / "Documents" / "franki"
     data.mkdir(parents=True)
     secret = data / "settings.txt"
     secret.write_text("private")
@@ -138,7 +138,7 @@ async def test_no_side_effects_for_unapproved_deletions(tmp_path, monkeypatch):
         for path in [
             "link.txt",
             "hard.txt",
-            "Documents/Franki/settings.txt",
+            "Documents/franki/settings.txt",
             "Documents/../.ssh/key.txt",
             "credentials.txt",
         ]:

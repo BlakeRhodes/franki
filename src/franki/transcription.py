@@ -166,7 +166,7 @@ class TranscriptionWorker:
                                 "recording": path.name,
                                 "status": "error",
                                 "text": "",
-                                "error": "Local transcription failed. See the receiver terminal for details and restart Franki to retry.",
+                                "error": "Local transcription failed. See the receiver terminal for details and restart franki to retry.",
                             }
                         ),
                     )

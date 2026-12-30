@@ -44,7 +44,7 @@ def mcp_headers(headers, token, *, previous=None):
             raise ValueError("Enter a valid HTTP header name without spaces or a colon.")
         key = name.lower()
         if key in _RESERVED_HEADERS:
-            raise ValueError("Franki manages this HTTP header. Choose a different name.")
+            raise ValueError("franki manages this HTTP header. Choose a different name.")
         if key == "authorization" and token:
             raise ValueError("Choose either a bearer token or a custom Authorization header.")
         if key in seen:

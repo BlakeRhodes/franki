@@ -11,7 +11,7 @@ vm.runInContext(source.slice(0, source.indexOf('async function refresh')) + '\ng
 
 test('plain HTTP errors are shown instead of JSON parser failures', async () => {
   await assert.rejects(context.parseResponse(new Response('413: Request Entity Too Large', {status:413})), /HTTP 413.*512 KiB/);
-  await assert.rejects(context.parseResponse(new Response('404: Not Found', {status:404})), /HTTP 404.*Restart Franki/);
+  await assert.rejects(context.parseResponse(new Response('404: Not Found', {status:404})), /HTTP 404.*Restart franki/);
 });
 
 test('JSON validation errors retain the server message', async () => {
@@ -19,7 +19,7 @@ test('JSON validation errors retain the server message', async () => {
 });
 
 test('a successful large prompt is parsed without truncation', async () => {
-  const prompt = 'Franki’s character.\n'.repeat(10000);
+  const prompt = 'franki’s character.\n'.repeat(10000);
   const result = await context.parseResponse(new Response(JSON.stringify({character_prompt:prompt})));
   assert.equal(result.character_prompt, prompt);
 });
@@ -783,13 +783,13 @@ test('chat diagnostics show text and elapsed time without audio events', () => {
   const captured_at = '2026-01-01T00:00:00Z';
   const rows = context.logEntries([{
     recording:'chat-12345678.json', captured_at, audio_available:false,
-    transcription:{status:'completed', text:'Hello\nFranki'},
+    transcription:{status:'completed', text:'Hello\nfranki'},
     response:{status:'completed', text:'Hi'},
     timing:{origin:'chat', started_at:captured_at, milestones:{response_ready:2}}
   }], []);
   assert.equal(rows[0].id, '12345678');
   assert.equal(rows[0].logger, 'chat');
-  assert.match(rows[0].line, /Hello\\nFranki/);
+  assert.match(rows[0].line, /Hello\\nfranki/);
   assert.match(rows.at(-1).line, /reply: 2.00 s/);
   assert.doesNotMatch(rows.map(r=>r.line).join(' '), /audio|speech|franki.stt/i);
 });

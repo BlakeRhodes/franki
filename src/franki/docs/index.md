@@ -1,8 +1,8 @@
-# Get started with Franki
+# Get started with franki
 
-[Install the host](install.md) and sign in at [Franki](http://127.0.0.1:8766/) on the Linux computer. You can also [connect a phone over WireGuard](install.md) or use an original M5Stack ATOM Echo. They share the same settings, [memory archive](memory.md) and tool permissions.
+[Install the host](install.md) and sign in at [franki](http://127.0.0.1:8766/) on the Linux computer. You can also [connect a phone over WireGuard](install.md) or use an original M5Stack ATOM Echo. They share the same settings, [memory archive](memory.md) and tool permissions.
 
-> **Review [security and confirmations](security.md) before your first request.** Computer tools start enabled. Anyone using the signed-in browser or paired Echo can request commands with the Linux account’s permissions. Some commands run immediately. To disable the shell, clear **Franki configuration → Memory & MCP tools → Enable computer tools**.
+> **Review [security and confirmations](security.md) before your first request.** Computer tools start enabled. Anyone using the signed-in browser or paired Echo can request commands with the Linux account’s permissions. Some commands run immediately. To disable the shell, clear **franki configuration → Memory & MCP tools → Enable computer tools**.
 
 ## Chat in the browser
 
@@ -23,9 +23,9 @@ Choose one input and ask “What is two plus two?” You can check the microphon
 | Browser on the host | Sign in and tap **Talk** in the header. Allow microphone access. | Wait for **Listening…** and check the level meter as you speak. |
 | ATOM Echo | [Flash the firmware](firmware.md), then [pair and connect](network.md). | When the light is green, tap the front button. Wait for red. |
 
-Pause for about 2½ seconds to send. To finish sooner, tap **Send** in the browser or press the Echo button again. For longer pauses, hold the control down for at least 0.8 seconds and release when you finish speaking. Franki sends the recording automatically after three minutes by default.
+Pause for about 2½ seconds to send. To finish sooner, tap **Send** in the browser or press the Echo button again. For longer pauses, hold the control down for at least 0.8 seconds and release when you finish speaking. franki sends the recording automatically after three minutes by default.
 
-To change the maximum prompt length, open **Franki configuration → Voice recording**. Choose a whole number of seconds or minutes from one second to ten minutes, then select **Save recording limit**. The next recording uses the new limit. Both Talk and the Echo use it. An Echo with the old 29-second timer needs a [firmware update](firmware.md). The pause detection and 60-second approval deadline stay the same.
+To change the maximum prompt length, open **franki configuration → Voice recording**. Choose a whole number of seconds or minutes from one second to ten minutes, then select **Save recording limit**. The next recording uses the new limit. Both Talk and the Echo use it. An Echo with the old 29-second timer needs a [firmware update](firmware.md). The pause detection and 60-second approval deadline stay the same.
 
 With memory sharing on, Talk and Echo share a [voice conversation](memory.md) across subjects. Say “Start a new conversation” to reset it. After 30 minutes without voice input, the next voice message starts fresh. A shorter archive timeout takes precedence.
 
@@ -39,28 +39,28 @@ If a step is missing, [find the stopping point](troubleshooting.md). For help by
 
 ## Talk in the browser
 
-Use **Talk** from any section, or focus it and use Space or Enter. **Cancel**, Escape or hiding the tab discards an active recording. You can switch sections within Franki while recording. Keep the tab open after sending to hear the reply. Closing it interrupts the current request.
+Use **Talk** from any section, or focus it and use Space or Enter. **Cancel**, Escape or hiding the tab discards an active recording. You can switch sections within franki while recording. Keep the tab open after sending to hear the reply. Closing it interrupts the current request.
 
 One browser voice connection and one Echo can stay connected. Finish the current exchange on one before using the other. Tap during a wordless working sound to interrupt and start again. Wait for spoken replies to finish.
 
-If Franki asks for [approval](security.md), check **Debug log → Confirmations**. After the prompt finishes, make a new recording saying “Yes” or “Cancel” in the same browser tab or on the same Echo.
+If franki asks for [approval](security.md), check **Debug log → Confirmations**. After the prompt finishes, make a new recording saying “Yes” or “Cancel” in the same browser tab or on the same Echo.
 
 ## Find a setting
 
 Ask “What’s my recording limit?” to check the live value. Try “Set my recording limit to five minutes” to change it for Talk and Echo. The [settings guide](settings.md) explains which changes take effect immediately, which require approval and what the reply model can see.
 
-For manual changes, open **Franki configuration** in the signed-in browser. Use the menu above the form on narrow screens.
+For manual changes, open **franki configuration** in the signed-in browser. Use the menu above the form on narrow screens.
 
 | Section | What you can change |
 | --- | --- |
-| [Model & character](providers.md) | Choose a provider and matching reply model together. Edit Franki’s prompt. |
+| [Model & character](providers.md) | Choose a provider and matching reply model together. Edit franki’s prompt. |
 | [Conversation & memory](memory.md) | Set the inactivity period before chats are archived. |
 | [Semantic search](memory.md) | Configure an embedding server, authorize historical indexing and rebuild the index. |
 | [Provider privacy](providers.md) | Control sharing of memory, file contents and command results. All three start enabled. Use **Save settings** for this section and the model. |
 | Voice recording | Set the maximum length of a spoken prompt for Talk and the Echo. |
 | [Working sounds](tools.md) | Adjust the delay, frequency and volume of grumbles. These changes save automatically. **Preview in browser** works without a microphone or Echo. |
 | [Storage and retention](operations.md) | Set the recording storage limit and choose when data expires. Zero days keeps a category indefinitely. |
-| [Feature flags](development.md) | Choose how Franki delegates work and selects tools. |
+| [Feature flags](development.md) | Choose how franki delegates work and selects tools. |
 | [Memory & MCP tools](tools.md) | Switch computer access on or off, connect external servers, review permissions and configure [web search](web-search.md). Use the separate **Memory** tab to search the archive. |
 
 For backups and upgrades, see [storage and recovery](operations.md). For the source map and test commands, see [development](development.md).

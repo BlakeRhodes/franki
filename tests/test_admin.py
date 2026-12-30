@@ -35,14 +35,14 @@ async def test_admin_session_guards_reads_changes_and_key_reveal(tmp_path, monke
         assert path.stat().st_mode & 0o777 == 0o600
         login = {"key": path.read_text().strip()}
         session = await (await client.post("/login", json=login)).json()
-        headers = {"X-Franki-Session": session["session"]}
+        headers = {"X-franki-Session": session["session"]}
         status = await client.get("/settings", headers=headers)
         assert status.status == 200 and "device_token" not in await status.json()
         assert receiver.settings.token not in await status.text()
         assert status.headers["Cache-Control"] == "no-store"
         for path in ("settings", "tool-policy", "reveal-key", "retry-recording", "logout"):
             assert (await client.post("/" + path, json={}, headers=headers)).status == 403
-        headers["X-Franki-CSRF"] = session["csrf"]
+        headers["X-franki-CSRF"] = session["csrf"]
         assert (
             await client.post(
                 "/reveal-key", json={}, headers={**headers, "Origin": "https://example.invalid"}
@@ -62,7 +62,7 @@ async def test_admin_session_guards_reads_changes_and_key_reveal(tmp_path, monke
         monkeypatch.setattr(admin, "LIFETIME", 0)
         expired = await (await client.post("/login", json=login)).json()
         assert (
-            await client.get("/settings", headers={"X-Franki-Session": expired["session"]})
+            await client.get("/settings", headers={"X-franki-Session": expired["session"]})
         ).status == 401
 
 
@@ -72,7 +72,7 @@ async def test_debug_pages_and_login_rate_limit(tmp_path):
     async with TestClient(TestServer(Receiver(tmp_path).setup_app())) as client:
         login = {"key": (tmp_path / "admin.key").read_text().strip()}
         session = await (await client.post("/login", json=login)).json()
-        headers = {"X-Franki-Session": session["session"]}
+        headers = {"X-franki-Session": session["session"]}
         seen = []
         offset = 0
         while offset is not None:
@@ -118,7 +118,7 @@ async def test_debug_log_shows_only_current_proposal_and_keeps_audit_redacted(
         assert (await client.get("/debug-log")).status == 401
         login = {"key": (data / "admin.key").read_text().strip()}
         session = await (await client.post("/login", json=login)).json()
-        headers = {"X-Franki-Session": session["session"]}
+        headers = {"X-franki-Session": session["session"]}
 
         async def read(offset=0):
             response = await client.get(f"/debug-log?offset={offset}", headers=headers)
@@ -249,11 +249,11 @@ async def test_local_archive_requires_sign_in_and_searches_without_provider(tmp_
         async with TestClient(TestServer(receiver.setup_app())) as ui:
             login = {"key": (tmp_path / "admin.key").read_text().strip()}
             session = await (await ui.post("/login", json=login)).json()
-            headers = {"X-Franki-Session": session["session"]}
+            headers = {"X-franki-Session": session["session"]}
             for url in ("/memory/search", "/memory/read"):
                 assert (await ui.post(url, json={})).status == 401
                 assert (await ui.post(url, json={}, headers=headers)).status == 403
-            headers["X-Franki-CSRF"] = session["csrf"]
+            headers["X-franki-CSRF"] = session["csrf"]
 
             async def search(**args):
                 return await ui.post("/memory/search", json=args, headers=headers)

@@ -124,7 +124,7 @@ async def test_voice_session_survives_subject_device_and_chat_changes(memory):
         "Start a new conversation", config, "chat-d.json", chat_topic=chat.topic["id"]
     )
     assert typed.window.recordings == ["chat-b.json"]
-    reset = await manager.prepare("Franki, start a new conversation.", config, "atom-e.wav")
+    reset = await manager.prepare("franki, start a new conversation.", config, "atom-e.wav")
     assert reset.topic["id"] not in {first.topic["id"], chat.topic["id"]}
     assert not reset.history and not reset.state and not reset.memories
 
@@ -302,10 +302,10 @@ def test_nearby_turns_respect_topic_identity_order_privacy_and_forgetting(memory
     anchor = store.search("Turn4")["matches"][0]["id"]
     entry = store.read(anchor, context=3)
     assert [m["content"] for m in entry["before"]] == [
-        "User: Turn0\nFranki: ok",
-        "User: Turn1\nFranki: ok",
+        "User: Turn0\nfranki: ok",
+        "User: Turn1\nfranki: ok",
     ]
-    assert [m["content"] for m in entry["after"]] == ["User: Turn6\nFranki: ok"]
+    assert [m["content"] for m in entry["after"]] == ["User: Turn6\nfranki: ok"]
     assert "before" not in store.read(anchor)
     assert store.read(hidden, context=2) == {"found": False}
     assert store.search("Turn7")["matches"] == []
@@ -390,7 +390,7 @@ async def test_automatic_recall_filters_before_ranking_and_never_archives_the_pr
     assert "outside" not in str(selected.diagnostics())
     conversations.complete(selected, "next.wav", text, "Okay.")
     latest = store.search("", kind="conversation")["matches"][0]
-    assert store.read(latest["id"])["content"] == "User: What about Juniper?\nFranki: Okay."
+    assert store.read(latest["id"])["content"] == "User: What about Juniper?\nfranki: Okay."
     assert store.forget(note["id"])["deleted"]
     after = await conversations.prepare(text, config, "more.wav")
     assert "outside" not in after.prompt(text)
@@ -439,9 +439,9 @@ async def test_generic_file_reference_does_not_pull_in_other_old_documents(memor
     store.archive_turn(old, "old.wav", "Create a file", "I created a file named old.txt.")
     clock.now += TOPIC_TIMEOUT
     latest, _ = store.select_voice(3)
-    store.archive_turn(latest, "new.wav", "Make a table", "I made Frankie.md.")
+    store.archive_turn(latest, "new.wav", "Make a table", "I made frankie.md.")
     context = await Conversations(store).prepare(
         "In the file you just created.", ResponseSettings(), "followup.wav"
     )
     assert not context.memories and "old.txt" not in str(context.history)
-    assert "Frankie.md" in str(context.history)
+    assert "frankie.md" in str(context.history)

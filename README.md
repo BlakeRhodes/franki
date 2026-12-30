@@ -1,10 +1,10 @@
-# Franki
+# franki
 
-Franki is a Linux assistant with browser chat and voice. Use **Chat** or **Talk** in a browser on the host or on a [phone over WireGuard](src/franki/docs/install.md#use-a-phone-over-wireguard). You can also speak through a paired **M5Stack ATOM Echo**. OpenAI or Ollama generates replies. For voice, Whisper transcribes English speech on the host and Piper speaks the reply on the device you used.
+franki is a Linux assistant with browser chat and voice. Use **Chat** or **Talk** in a browser on the host or on a [phone over WireGuard](src/franki/docs/install.md#use-a-phone-over-wireguard). You can also speak through a paired **M5Stack ATOM Echo**. OpenAI or Ollama generates replies. For voice, Whisper transcribes English speech on the host and Piper speaks the reply on the device you used.
 
-Franki can remember conversations, [check and change her settings](src/franki/docs/settings.md), run shell commands and use external Model Context Protocol (MCP) tools. With memory sharing enabled, each Chat tab has its own conversation. Talk and Echo share a voice conversation until you say “Start a new conversation” or go 30 minutes without voice input.
+franki can remember conversations, [check and change her settings](src/franki/docs/settings.md), run shell commands and use external Model Context Protocol (MCP) tools. With memory sharing enabled, each Chat tab has its own conversation. Talk and Echo share a voice conversation until you say “Start a new conversation” or go 30 minutes without voice input.
 
-By default, Franki archives a conversation after six hours of inactivity. It leaves **Saved chats** and stays searchable in [Memory](src/franki/docs/memory.md). An archive timeout under 30 minutes can also end a voice conversation early.
+By default, franki archives a conversation after six hours of inactivity. It leaves **Saved chats** and stays searchable in [Memory](src/franki/docs/memory.md). An archive timeout under 30 minutes can also end a voice conversation early.
 
 [Documentation](src/franki/docs/index.md) · [Privacy and permissions](src/franki/docs/security.md) · [Troubleshooting](src/franki/docs/troubleshooting.md) · [Development](src/franki/docs/development.md)
 
@@ -12,7 +12,7 @@ By default, Franki archives a conversation after six hours of inactivity. It lea
 
 Chat needs only a browser on the Linux host. For voice, add a microphone and speakers. The Echo, firmware tools and a LAN listener are optional.
 
-> **Before your first request**, review **Franki configuration → Memory & MCP tools**. Computer tools start enabled. Anyone using the signed-in browser or paired Echo can request shell commands with your Linux account’s permissions. Some commands run immediately. Clear **Enable computer tools** to disable shell commands. Under **Provider privacy**, sharing of memory, file contents and command output starts enabled.
+> **Before your first request**, review **franki configuration → Memory & MCP tools**. Computer tools start enabled. Anyone using the signed-in browser or paired Echo can request shell commands with your Linux account’s permissions. Some commands run immediately. Clear **Enable computer tools** to disable shell commands. Under **Provider privacy**, sharing of memory, file contents and command output starts enabled.
 
 With Git and [uv](https://docs.astral.sh/uv/getting-started/installation/) installed, use a regular Linux account. If you already have a checkout, start in its root and skip the first two lines.
 
@@ -25,12 +25,12 @@ uv run --no-sync python -m franki.assets
 uv run --no-sync franki
 ```
 
-For chat alone, you can skip the `franki.assets` command. It downloads and verifies the speech models for voice requests. Leave Franki running. A fresh installation listens only on this computer. For an existing installation, check the [startup options and saved network settings](src/franki/docs/install.md) first.
+For chat alone, you can skip the `franki.assets` command. It downloads and verifies the speech models for voice requests. Leave franki running. A fresh installation listens only on this computer. For an existing installation, check the [startup options and saved network settings](src/franki/docs/install.md) first.
 
-1. In another private terminal in the same directory, run `cat .local/admin.key`. Sign in at [Franki](http://127.0.0.1:8766/) with that key. Keep the key and the entire `.local/` directory private.
+1. In another private terminal in the same directory, run `cat .local/admin.key`. Sign in at [franki](http://127.0.0.1:8766/) with that key. Keep the key and the entire `.local/` directory private.
 2. Review the permissions above. Under **Model & character**, configure [OpenAI or Ollama](src/franki/docs/providers.md) and choose **Save settings**. OpenAI API usage can incur charges. For local inference, use an installed, tool-capable model on a local Ollama server.
 3. In **Chat**, type “What is two plus two?” and press **Enter** or **Send**. Try “And double that?” for a follow-up. **Shift+Enter** adds a line. Use **New chat** to start fresh or select a conversation in the **[Saved chats](src/franki/docs/memory.md)** sidebar. Use the panel icon to hide or reopen it. For actions that need confirmation, review the details in Chat and choose **Approve** or **Cancel** within 60 seconds.
-4. To try voice, tap **Talk** in the header, allow microphone access and wait for **Listening…**. Ask “What is two plus two?” Pause for about 2½ seconds or tap **Send**. Hold and release for longer pauses. Adjust the three-minute limit under **Franki configuration → Voice recording**.
+4. To try voice, tap **Talk** in the header, allow microphone access and wait for **Listening…**. Ask “What is two plus two?” Pause for about 2½ seconds or tap **Send**. Hold and release for longer pauses. Adjust the three-minute limit under **franki configuration → Voice recording**.
 5. For voice diagnostics, open **Debug log → Latest request**. Look for the transcript, reply and playback in order. Without a configured model, you can still test transcription. Expect `not_configured` and no spoken answer.
 
 For phone access, see [Use a phone over WireGuard](src/franki/docs/install.md#use-a-phone-over-wireguard). This optional HTTPS listener accepts one configured tunnel peer.
@@ -49,7 +49,7 @@ When the light is green, tap the front button and wait for red before speaking. 
 
 | Goal | Try it |
 | --- | --- |
-| Check how Franki works | Ask “Check your documentation for the Echo light colors.” Look for `docs.lookup` under **Debug log → Tools**. |
+| Check how franki works | Ask “Check your documentation for the Echo light colors.” Look for `docs.lookup` under **Debug log → Tools**. |
 | Check live settings | Ask “What reply model are you using?” Look for `settings.get` in the log. |
 | Change a preference | Ask “Set your grumble volume to 30 percent.” [See which changes need approval](src/franki/docs/settings.md). |
 | Check a calculation | Ask “Convert 1,200 pounds to grams.” The [built-in utilities](src/franki/docs/tools.md) run locally. Results go to your reply model. |
@@ -58,8 +58,8 @@ When the light is green, tap the front button and wait for red before speaking. 
 
 During voice requests, you may hear a short grumble. Tap during a grumble to interrupt the current request and start another. Commands already running may finish.
 
-When Franki asks for spoken approval, review **Debug log → Confirmations**. After the prompt finishes, use the same browser tab or Echo to say “Yes” or “Cancel” within 60 seconds. Check [what needs confirmation](src/franki/docs/security.md) before enabling tools.
+When franki asks for spoken approval, review **Debug log → Confirmations**. After the prompt finishes, use the same browser tab or Echo to say “Yes” or “Cancel” within 60 seconds. Check [what needs confirmation](src/franki/docs/security.md) before enabling tools.
 
 ## Where your data goes
 
-Franki stores chat messages, recordings, transcripts, replies, settings and databases under `.local/` by default. File and audit retention default to indefinite. Archiving a chat leaves its messages in memory. The selected reply provider receives the current message or transcript and character prompt when generating an answer. [Sharing settings](src/franki/docs/providers.md) control additional context. Even with all three sharing options off, settings, documentation and utility results can reach the model. Enabled tools can contact other services. See [storage, backups and recovery](src/franki/docs/operations.md) before updating or moving an installation.
+franki stores chat messages, recordings, transcripts, replies, settings and databases under `.local/` by default. File and audit retention default to indefinite. Archiving a chat leaves its messages in memory. The selected reply provider receives the current message or transcript and character prompt when generating an answer. [Sharing settings](src/franki/docs/providers.md) control additional context. Even with all three sharing options off, settings, documentation and utility results can reach the model. Enabled tools can contact other services. See [storage, backups and recovery](src/franki/docs/operations.md) before updating or moving an installation.

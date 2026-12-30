@@ -56,10 +56,10 @@ def tool(name, description, properties, *required):
 TOOLS = {
     t.name: t
     for t in [
-        tool("list", "List Franki configuration groups, fields and approval rules.", {}),
+        tool("list", "List franki configuration groups, fields and approval rules.", {}),
         tool(
             "get",
-            "Read Franki's live settings, defaults and choices. Optional field or integration server. credentials gives presence only.",
+            "Read franki's live settings, defaults and choices. Optional field or integration server. credentials gives presence only.",
             {"group": {"enum": [*GROUPS, "credentials"]}, "server": TEXT, "field": TEXT},
             "group",
         ),
@@ -78,7 +78,7 @@ TOOLS = {
         ),
         tool(
             "update",
-            "Change only explicitly requested Franki settings. Use get first for field names. "
+            "Change only explicitly requested franki settings. Use get first for field names. "
             "Switch reply providers with provider and model together in changes. Use settings__options "
             "with group=response and the target provider. Ask which model to use if unspecified. "
             "Grumbles use working_sounds.volume, recording uses max_seconds. Supply server for permissions or mcp_servers.",
@@ -95,7 +95,7 @@ TOOLS = {
         ),
         tool(
             "reset",
-            "Restore requested Franki defaults. Omit fields for a whole group. "
+            "Restore requested franki defaults. Omit fields for a whole group. "
             "Supply server to remove one integration or reset its permissions.",
             {
                 **TARGET,
@@ -428,7 +428,7 @@ def execute(box, name, args, approved):
 
 
 def create_server(box):
-    server = Server("Franki settings")
+    server = Server("franki settings")
 
     @server.list_tools()
     async def list_tools():

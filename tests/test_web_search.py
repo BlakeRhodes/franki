@@ -172,9 +172,9 @@ async def test_admin_discovery_save_disabled_and_rejection(tmp_path, monkeypatch
         login = await (
             await client.post("/login", json={"key": (tmp_path / "admin.key").read_text().strip()})
         ).json()
-        headers = {"X-Franki-Session": login["session"]}
+        headers = {"X-franki-Session": login["session"]}
         assert (await client.post(url, headers=headers, json=CONFIG)).status == 403
-        headers["X-Franki-CSRF"] = login["csrf"]
+        headers["X-franki-CSRF"] = login["csrf"]
 
         async def save(**updates):
             return await client.post(url, headers=headers, json={**CONFIG, **updates})

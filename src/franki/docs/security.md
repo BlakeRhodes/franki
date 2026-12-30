@@ -1,12 +1,12 @@
 # Security and confirmations
 
-Treat both a signed-in browser and the paired Echo as controllers for your Linux account. **Franki trusts the device. It cannot identify the person speaking.** Someone using the Echo can send requests, hear replies and approve actions. Place it where only trusted people can operate it.
+Treat both a signed-in browser and the paired Echo as controllers for your Linux account. **franki trusts the device. It cannot identify the person speaking.** Someone using the Echo can send requests, hear replies and approve actions. Place it where only trusted people can operate it.
 
 ## Before the first request
 
 - If you use an Echo, keep it and the host on a network you control. [Restrict the firewall and reserve both addresses](network.md) before opening the audio listener.
-- Run Franki as a regular user. The shell inherits that account’s permissions, including access to hidden files, account credentials, desktop services and the network. A dedicated Linux account can limit this access.
-- Under **Franki configuration → Memory & MCP tools**, clear **Enable computer tools** if you only need conversations. It starts enabled.
+- Run franki as a regular user. The shell inherits that account’s permissions, including access to hidden files, account credentials, desktop services and the network. A dedicated Linux account can limit this access.
+- Under **franki configuration → Memory & MCP tools**, clear **Enable computer tools** if you only need conversations. It starts enabled.
 - Review [provider sharing](providers.md) and [retention](operations.md). All three sharing options start enabled and retention defaults to indefinite.
 - Keep serial output, log exports, recordings, backups and the entire data directory private. Use a private terminal for keys.
 
@@ -17,7 +17,7 @@ Treat both a signed-in browser and the paired Echo as controllers for your Linux
 | `127.0.0.1:8766` | Admin page, chat, browser voice and documentation | A browser on the host |
 | `https://VPN-IP:8766` | Optional [WireGuard browser](install.md) with the same admin permissions | One configured tunnel peer |
 | `wss://HOST:8765/audio` | Encrypted microphone, playback, button events and pairing credentials | One reserved Echo IP with the correct pairing key |
-| `http://192.168.4.1/` | Temporary device setup portal | A device joined to the password-protected Franki-Echo network |
+| `http://192.168.4.1/` | Temporary device setup portal | A device joined to the password-protected franki-Echo network |
 | Outbound requests | Model downloads, reply provider, MCP services and any network activity of shell commands | Review the commands and services you trust |
 
 The Echo authenticates the host against the private CA provisioned over USB. The certificate name is `franki.home.arpa` regardless of the configured destination IP. No DNS record for that name is required. The device checks the certificate chain, name and validity dates before sending the pairing key. The host checks the Echo IP and key. No plaintext fallback is available.
@@ -37,13 +37,13 @@ The admin page checks the allowed peer, host and browser origin. The sign-in pag
 | `.local/admin.key` | Signs into the desktop or enabled WireGuard browser. See [admin recovery](operations.md) if lost or exposed. |
 | Device pairing key | [Rotate it over USB](firmware.md). To revoke a lost device immediately, use **ATOM Echo setup → Generate new key → Save pairing key**. Saving disconnects the old session. |
 | Setup Wi-Fi password | Generated and stored on the Echo. Read it over USB. Protect physical access and serial output. |
-| Provider key, MCP tokens and custom header values | Stored in `.local/settings.json` alongside the device key. Replace or revoke exposed credentials with the issuing service as well as updating Franki. |
+| Provider key, MCP tokens and custom header values | Stored in `.local/settings.json` alongside the device key. Replace or revoke exposed credentials with the issuing service as well as updating franki. |
 
-Franki uses owner-only files for sensitive settings. Anyone controlling that account can still read or alter them. The files are not encrypted by Franki.
+franki uses owner-only files for sensitive settings. Anyone controlling that account can still read or alter them. The files are not encrypted by franki.
 
 ## Which commands need confirmation?
 
-With [shell access](tools.md) enabled, routine commands such as `date`, listings, reads and new file creation can run immediately. Franki asks for approval when she recognizes an overwrite, move or deletion, when a write target is uncertain, when the model flags a destructive command, or when forgetting a memory. An approved `rm` deletes the file directly. Franki keeps no recovery copy. External tools keep their configured permissions.
+With [shell access](tools.md) enabled, routine commands such as `date`, listings, reads and new file creation can run immediately. franki asks for approval when she recognizes an overwrite, move or deletion, when a write target is uncertain, when the model flags a destructive command, or when forgetting a memory. An approved `rm` deletes the file directly. franki keeps no recovery copy. External tools keep their configured permissions.
 
 **A confirmation prompt cannot guarantee that every destructive action will be caught.** A script, an unfamiliar program or a computed filename can change data without a prompt. An instruction hidden in a file, web page or tool result could mislead the model. Anything the account can access is available to a command, even if you have turned off sharing of tool results.
 
@@ -55,7 +55,7 @@ The reply provider can receive configuration details even with all three sharing
 
 ## Chat approval and cancellation
 
-Review the action and its arguments, including the full command and working directory for shell requests. Choose **Approve** or **Cancel** in the original chat tab within 60 seconds of Franki sending the prompt. Typing “yes” or speaking into a microphone cannot approve a chat action. Closing the chat connection cancels a pending proposal. Chat cannot approve a voice request.
+Review the action and its arguments, including the full command and working directory for shell requests. Choose **Approve** or **Cancel** in the original chat tab within 60 seconds of franki sending the prompt. Typing “yes” or speaking into a microphone cannot approve a chat action. Closing the chat connection cancels a pending proposal. Chat cannot approve a voice request.
 
 ## What to say to confirm or cancel an action
 
@@ -63,19 +63,19 @@ Review the action and its arguments, including the full command and working dire
 2. Wait for the prompt to finish. Use the same browser tab or Echo that requested the action. Tap and release the button, wait for **Listening…** or the red light, say **“Yes”**, then pause or tap again to send. “Yes, please”, “Yep”, “Go ahead”, “Yes, confirm” and “Yes, confirmed” also work.
 3. Say **“No”** or **“Cancel”** to decline. Words like “stop” and “wait” cancel the action even if you also said “yes”. To change the target, cancel and make a fresh request.
 
-Franki checks the whole reply locally. If you ask a question or the reply is unclear, she repeats the proposed action and asks again. A silent tap leaves the request waiting. Saying “Start a new conversation” cancels the pending action. The original **60 seconds** start when the first prompt finishes and include transcription and validation. A repeated prompt does not restart the clock. Check **Debug log → Confirmations** for the remaining time. Without a pending request, an ordinary “yes” is part of your conversation.
+franki checks the whole reply locally. If you ask a question or the reply is unclear, she repeats the proposed action and asks again. A silent tap leaves the request waiting. Saying “Start a new conversation” cancels the pending action. The original **60 seconds** start when the first prompt finishes and include transcription and validation. A repeated prompt does not restart the clock. Check **Debug log → Confirmations** for the remaining time. Without a pending request, an ordinary “yes” is part of your conversation.
 
 If you are away from the host and the spoken preview is incomplete, cancel. Avoid approving actions based only on a model’s description of what a tool might do. Files and external tool results can contain misleading instructions.
 
 ## What happens after approval
 
-Franki keeps one proposal in memory and uses it only once. Before running the action, Franki checks the session, permissions and tool definition and uses the stored arguments. Franki rechecks the working directory, identified file targets and memory entries for changes. She cannot check every file a script might use. For [supported external edits](tools.md), Franki binds the proposed edit to a fixed target and checks that the verification tool is still available. A server that supports an expected-content condition can reject a stale replacement. Other operations can still overwrite concurrent changes. Only grant **Allow** to read tools you trust, since Franki may repeat a tool marked read-only to verify a change.
+franki keeps one proposal in memory and uses it only once. Before running the action, franki checks the session, permissions and tool definition and uses the stored arguments. franki rechecks the working directory, identified file targets and memory entries for changes. She cannot check every file a script might use. For [supported external edits](tools.md), franki binds the proposed edit to a fixed target and checks that the verification tool is still available. A server that supports an expected-content condition can reject a stale replacement. Other operations can still overwrite concurrent changes. Only grant **Allow** to read tools you trust, since franki may repeat a tool marked read-only to verify a change.
 
-Only task progress can move between connections. Franki requires fresh target evidence on the new connection. A restart cannot restore an approval or replay a pending write.
+Only task progress can move between connections. franki requires fresh target evidence on the new connection. A restart cannot restore an approval or replay a pending write.
 
-Approval applies to one action. After an approved settings change, Franki checks the saved values, replies locally and ends the request. For other actions with result sharing enabled, Franki returns the successful tool result to the original conversation so she can finish the request, check the result and report what happened. For a verified external edit, Franki reports the readback result locally and ends that turn. A later destructive action needs a new decision. If command results must stay local, the request ends with a local response.
+Approval applies to one action. After an approved settings change, franki checks the saved values, replies locally and ends the request. For other actions with result sharing enabled, franki returns the successful tool result to the original conversation so she can finish the request, check the result and report what happened. For a verified external edit, franki reports the readback result locally and ends that turn. A later destructive action needs a new decision. If command results must stay local, the request ends with a local response.
 
-Franki interprets your decision locally. Franki can save chat decisions, recordings, transcripts and replies. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
+franki interprets your decision locally. franki can save chat decisions, recordings, transcripts and replies. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
 
 A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool or retention settings also clears it. Adjusting **Working sounds** leaves unrelated approvals intact. Recording retries and startup recovery have no tool session.
 
@@ -83,4 +83,4 @@ A disconnect, interrupted prompt or restart can clear a pending action. Saving p
 
 Disconnect or power down a misplaced Echo. Disable computer tools and revoke unneeded external grants. For immediate isolation, stop the receiver and [restart on loopback](install.md). Rotate the pairing key before returning to the LAN. Turning off a permission cannot undo a completed operation or reliably stop work already dispatched.
 
-Under **Debug log → Security**, review up to 50 recent events, including authentication, confirmation and tool activity. The audit database omits command lines, paths, credentials, file contents and replies. Session IDs identify connections. Target identifiers change on restart. If Franki cannot log the start of an action it blocks execution. The local audit database can be altered by the Linux account. The separate recording log may contain sensitive text. Host process monitoring and operating system logs can include the full shell command.
+Under **Debug log → Security**, review up to 50 recent events, including authentication, confirmation and tool activity. The audit database omits command lines, paths, credentials, file contents and replies. Session IDs identify connections. Target identifiers change on restart. If franki cannot log the start of an action it blocks execution. The local audit database can be altered by the Linux account. The separate recording log may contain sensitive text. Host process monitoring and operating system logs can include the full shell command.

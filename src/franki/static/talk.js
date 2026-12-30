@@ -111,7 +111,7 @@ function setupTalk(field, policyRequest) {
     cancel.hidden = !capture;
     level.hidden = timer.hidden = !listening;
     status.textContent = capture ? listening ? 'Listening…' : 'Starting microphone…'
-      : playback && !playback.working ? 'Franki is speaking' : message;
+      : playback && !playback.working ? 'franki is speaking' : message;
   }
 
   function send(event) {
@@ -178,7 +178,7 @@ function setupTalk(field, policyRequest) {
       const states = {
         completed:'Preparing audio…',
         no_speech:'No speech detected. Try again.',
-        not_configured:'Choose a reply model in Franki configuration.',
+        not_configured:'Choose a reply model in franki configuration.',
         paused:'Task paused.',
         partial:'Task incomplete. Check the debug log.',
         superseded:'Superseded by a new recording.',
@@ -225,14 +225,14 @@ function setupTalk(field, policyRequest) {
     await new Promise((resolve, reject) => {
       ws.onopen = resolve;
       ws.onclose = () => {
-        reject(new Error('Voice connection failed. Close other Franki tabs and try again.'));
+        reject(new Error('Voice connection failed. Close other franki tabs and try again.'));
         if (socket !== ws) return;
         socket = null;
         const wasConnecting = capture && !capture.requested;
         releaseMic();
         waiting = null;
         speaker.stop();
-        message = wasConnecting ? 'Voice connection failed. Close other Franki tabs and try again.'
+        message = wasConnecting ? 'Voice connection failed. Close other franki tabs and try again.'
           : 'Voice disconnected. Tap Talk to reconnect.';
         render();
       };

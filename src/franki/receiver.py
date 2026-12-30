@@ -1,4 +1,4 @@
-"""Run Franki, a voice assistant for the local browser and ATOM Echo."""
+"""Run franki, a voice assistant for the local browser and ATOM Echo."""
 
 import argparse
 import asyncio
@@ -643,11 +643,11 @@ class Receiver:
                         return web.Response(
                             body=wav_bytes(pcm, rate),
                             content_type="audio/wav",
-                            headers={"X-Franki-Clip": clip.stem},
+                            headers={"X-franki-Clip": clip.stem},
                         )
                     if request.path.endswith("/preview"):
                         if self.speech and (self.speech.busy or not self.speech.queue.empty()):
-                            raise ValueError("Wait for Franki to finish speaking.")
+                            raise ValueError("Wait for franki to finish speaking.")
                         return web.json_response(
                             {"clip": await self.sounds.preview(body["volume"])}
                         )
@@ -850,7 +850,7 @@ class Receiver:
                             return web.json_response({"models": await index.client.models(c)})
                         if not c.model:
                             raise ValueError
-                        vector = await index.client.embed(c, "Franki connection test")
+                        vector = await index.client.embed(c, "franki connection test")
                         return web.json_response({"dimensions": len(vector)})
                     else:
                         raise ValueError
@@ -1096,7 +1096,7 @@ async def serve(args):
         await speech.start()
         await responses.start()
         await transcriptions.start()
-        print(f"Franki web interface: http://127.0.0.1:{args.setup_port}", flush=True)
+        print(f"franki web interface: http://127.0.0.1:{args.setup_port}", flush=True)
         print(
             f"Audio receiver: wss://{listen}:{args.port}/audio, allowed Echo: {echo_ip}. "
             f"Recordings: {receiver.recordings.resolve()}",
@@ -1141,5 +1141,5 @@ def main():
     except KeyboardInterrupt:
         pass
     except (OSError, ValueError) as error:
-        print(f"Could not start Franki: {error}", file=sys.stderr)
+        print(f"Could not start franki: {error}", file=sys.stderr)
         raise SystemExit(1) from None

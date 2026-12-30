@@ -238,7 +238,7 @@ async def test_security_api_is_authenticated_and_redacts_failures(tmp_path):
         login = await (
             await client.post("/login", json={"key": (tmp_path / "admin.key").read_text().strip()})
         ).json()
-        headers = {"X-Franki-Session": login["session"], "X-Franki-CSRF": login["csrf"]}
+        headers = {"X-franki-Session": login["session"], "X-franki-CSRF": login["csrf"]}
         security = await (await client.get("/security", headers=headers)).json()
         assert "test-secret" not in json.dumps(security)
         assert any(e["status"] == "failed" for e in security["events"])

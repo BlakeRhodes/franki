@@ -1,4 +1,4 @@
-"""Franki's local long-term memory exposed as an MCP stdio server."""
+"""franki's local long-term memory exposed as an MCP stdio server."""
 
 import argparse
 import asyncio
@@ -16,7 +16,7 @@ from franki.retrieval import QUERY_CHARS
 
 def create_server(database: Path, *, allow_sources=False):
     store = MemoryStore(database)
-    server = Server("Franki memory")
+    server = Server("franki memory")
 
     @server.list_tools()
     async def list_tools():

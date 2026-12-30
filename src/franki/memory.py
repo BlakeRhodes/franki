@@ -298,7 +298,7 @@ class MemoryStore:
                 ),
             )
             content = (
-                "User: " + user_text + ("\nFranki: " + assistant_text if assistant_text else "")
+                "User: " + user_text + ("\nfranki: " + assistant_text if assistant_text else "")
             )
             title = topic["title"] if topic else "Transcript"
             if old and old["assistant_text"]:

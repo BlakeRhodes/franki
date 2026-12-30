@@ -1,1 +1,1 @@
-"""Franki's standalone ATOM Echo audio receiver."""
+"""franki's standalone ATOM Echo audio receiver."""

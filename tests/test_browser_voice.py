@@ -24,7 +24,7 @@ from franki.transcription import TranscriptionWorker
 async def login(client, receiver):
     body = {"key": (receiver.settings.directory / "admin.key").read_text().strip()}
     session = await (await client.post("/login", json=body)).json()
-    return {"X-Franki-Session": session["session"], "X-Franki-CSRF": session["csrf"]}
+    return {"X-franki-Session": session["session"], "X-franki-CSRF": session["csrf"]}
 
 
 async def ticket(client, headers):
@@ -44,7 +44,7 @@ async def test_talk_requires_admin_csrf_origin_and_single_use_ticket(tmp_path):
     async with TestClient(TestServer(receiver.setup_app())) as client:
         assert (await client.post("/talk-ticket", json={})).status == 401
         headers = await login(client, receiver)
-        bad = {**headers, "X-Franki-CSRF": "wrong"}
+        bad = {**headers, "X-franki-CSRF": "wrong"}
         assert (await client.post("/talk-ticket", json={}, headers=bad)).status == 403
         key = await ticket(client, headers)
         with pytest.raises(aiohttp.WSServerHandshakeError) as exc:
@@ -289,7 +289,7 @@ async def test_recording_setting_is_private_and_applies_at_next_start(host):
     assert (await client.get(url)).status == 401
     assert (
         await client.post(
-            url, headers={"X-Franki-Session": headers["X-Franki-Session"]}, json={"max_seconds": 1}
+            url, headers={"X-franki-Session": headers["X-franki-Session"]}, json={"max_seconds": 1}
         )
     ).status == 403
     assert await (await client.get(url, headers=headers)).json() == {"max_seconds": 180}

@@ -106,7 +106,7 @@ async def test_confirmed_overwrite_runs_once_with_frozen_arguments(flow, tmp_pat
         "Nope, thanks.",
         "Wait",
         "Never mind.",
-        "Franki, stop.",
+        "franki, stop.",
         "Yep, but hold on.",
         "Yes, not confirmed.",
         "Yes confirmed but wait",
@@ -132,7 +132,7 @@ async def test_decline_consumes_pending_action(flow, tmp_path, reply):
         "Yeah",
         "yep",
         "Yes, please",
-        "Okay, Franki",
+        "Okay, franki",
         "I confirm.",
         "Please do",
         "Yeah, sure. Go ahead.",
@@ -140,7 +140,7 @@ async def test_decline_consumes_pending_action(flow, tmp_path, reply):
         "go ahead",
         "Sure! Go ahead and do it.",
         "I approve that.",
-        "Frankie, please proceed",
+        "frankie, please proceed",
         "OK, go-ahead!",
         "Um, yes. Thank you.",
         "Confirm",
@@ -189,9 +189,9 @@ async def test_unclear_reply_repeats_same_target_without_resetting_deadline(flow
     voice, registry, record, propose = flow
     now = 10
     voice.clock = lambda: now
-    target = tmp_path / "Frankie.md"
+    target = tmp_path / "frankie.md"
     target.write_text("letters")
-    original = await propose("computer__run_command", {"command": "rm -- Frankie.md"})
+    original = await propose("computer__run_command", {"command": "rm -- frankie.md"})
     action, timer = voice.action, voice.timer
     now += 15
     result = {}
@@ -200,7 +200,7 @@ async def test_unclear_reply_repeats_same_target_without_resetting_deadline(flow
     assert result == {"confirmation": "clarify"} and target.exists()
     assert voice.public()["seconds_left"] is None
     prompt = voice.prompt_for(timing)
-    assert "Frankie.md" in prompt and "60 seconds" not in prompt
+    assert "frankie.md" in prompt and "60 seconds" not in prompt
     assert voice.public()["prompt"] == prompt
     voice.playback(original, action.prompt, True)  # stale acknowledgement
     assert voice.public()["seconds_left"] is None
@@ -211,7 +211,7 @@ async def test_unclear_reply_repeats_same_target_without_resetting_deadline(flow
     assert voice.original is original
     events = voice.settings.audit.recent()
     assert [e["confirmation"] for e in events[:2]] == ["resumed", "unclear"]
-    assert "Frankie.md" not in str(events)
+    assert "frankie.md" not in str(events)
     text = "Yes, please delete it."
     assert "deleted" in await voice.execute(registry, record(text), text, {})
     assert not target.exists() and voice.action is None

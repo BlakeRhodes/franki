@@ -1,6 +1,6 @@
 # Pair and connect
 
-To pair your Echo, provision the pairing key over USB or enter it manually. Join **Franki-Echo** and open [the setup portal](http://192.168.4.1/) to configure Wi-Fi and the host address. Reserve both addresses, restrict incoming traffic and then enable LAN audio on the host.
+To pair your Echo, provision the pairing key over USB or enter it manually. Join **franki-Echo** and open [the setup portal](http://192.168.4.1/) to configure Wi-Fi and the host address. Reserve both addresses, restrict incoming traffic and then enable LAN audio on the host.
 
 You need the [locally running receiver](install.md), the [Echo serial monitor](firmware.md) and access to your router. Keep the receiver on loopback while finding the Echo’s address. You can finish device setup even if the first connection fails.
 
@@ -14,8 +14,8 @@ If you already provisioned the key over USB, leave the portal’s key field blan
 
 ## 2. Join the setup network
 
-1. On a phone or laptop, join **Franki-Echo** with the password printed over USB. Stay connected even if the device reports no internet. Using a second device keeps the host on its usual network.
-2. Open [the setup portal](http://192.168.4.1/) while connected to **Franki-Echo**. Choose **Configure WiFi**.
+1. On a phone or laptop, join **franki-Echo** with the password printed over USB. Stay connected even if the device reports no internet. Using a second device keeps the host on its usual network.
+2. Open [the setup portal](http://192.168.4.1/) while connected to **franki-Echo**. Choose **Configure WiFi**.
 3. Select the trusted 2.4 GHz Wi-Fi network. Enter its password and the following values.
 
 | Portal field | What to enter |
@@ -57,9 +57,9 @@ chmod 600 .local/network.json
 uv run --no-sync franki
 ```
 
-Check the terminal’s **Audio receiver** and **allowed Echo** addresses. After clock synchronization the Echo connects to `wss://HOST:8765/audio`. Sign in again at [Franki](http://127.0.0.1:8766/). Check for **TLSv1.3** under **ATOM Echo setup**. If the board has made many connection attempts, allow a minute for the rate limit to clear.
+Check the terminal’s **Audio receiver** and **allowed Echo** addresses. After clock synchronization the Echo connects to `wss://HOST:8765/audio`. Sign in again at [franki](http://127.0.0.1:8766/). Check for **TLSv1.3** under **ATOM Echo setup**. If the board has made many connection attempts, allow a minute for the rate limit to clear.
 
-Without this file both addresses default to loopback. A complete pair of `--listen` and `--echo-ip` overrides the file. Franki rejects incomplete pairs, wildcard and public addresses. LAN addresses must be different. Use `--port` for Echo audio and `--setup-port` for both the local browser and optional WireGuard browser. Update the device and firewall to match any audio port change.
+Without this file both addresses default to loopback. A complete pair of `--listen` and `--echo-ip` overrides the file. franki rejects incomplete pairs, wildcard and public addresses. LAN addresses must be different. Use `--port` for Echo audio and `--setup-port` for both the local browser and optional WireGuard browser. Update the device and firewall to match any audio port change.
 
 ## 5. Make a test recording
 

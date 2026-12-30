@@ -1,4 +1,4 @@
-"""In-process MCP access to Franki's documentation."""
+"""In-process MCP access to franki's documentation."""
 
 import re
 from collections import Counter
@@ -51,7 +51,7 @@ def lookup(guide=None, query=""):
 
 
 def create_server():
-    server = Server("Franki documentation")
+    server = Server("franki documentation")
 
     @server.list_tools()
     async def list_tools():
@@ -59,7 +59,7 @@ def create_server():
             Tool(
                 name="lookup",
                 description=(
-                    "Look up Franki's bundled documentation. Supply a few keywords in query "
+                    "Look up franki's bundled documentation. Supply a few keywords in query "
                     "for the three best matching sections, optionally within one page. "
                     "Supply only guide to read it in full, or no arguments to list documentation pages."
                 ),

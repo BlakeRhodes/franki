@@ -1,4 +1,4 @@
-"""Run a command directly under Franki's account with its normal environment."""
+"""Run a command directly under franki's account with its normal environment."""
 
 import asyncio
 import os

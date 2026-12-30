@@ -77,7 +77,7 @@ class BrowserChat:
             raise ValueError
 
         if not host.turns or not host.settings.response.ready:
-            return "Choose a reply model in Franki configuration and save settings first."
+            return "Choose a reply model in franki configuration and save settings first."
         topic_id = "" if event.get("new_chat") else event.get("conversation_id", self.topic_id)
         config = host.settings.response
         if not decision and topic_id:
@@ -92,7 +92,7 @@ class BrowserChat:
             or any(s.playing or s.feedback.active for s in (host.speaker, host.browser))
             or any(w.busy or not w.queue.empty() for w in host.workers.values())
         ):
-            return "Franki is busy. Wait for the current request to finish."
+            return "franki is busy. Wait for the current request to finish."
         if host.cleaning or host.capacity():
             return "Check available recording storage and try again."
         if not host.captures.take():

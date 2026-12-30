@@ -18,16 +18,16 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from franki import settings_mcp
+from franki import ide_projects, settings_mcp
 from franki.computer_mcp import create_server as create_computer_server
 from franki.confirmation import CannotConfirm, PromptRequired
 from franki.destinations import mcp_client, mcp_headers, validate_url
 from franki.docs_mcp import create_server as create_docs_server
-from franki.mcp_edits import EDIT, MUTATION, failure, reader, words
+from franki.mcp_edits import failure, reader, words
 from franki.memory_mcp import create_server
 from franki.orchestration import TaskState
 from franki.policy import BUILTIN_SERVERS, Decision, ToolPolicy
-from franki.resources import Usage
+from franki.resources import Usage, action_signature
 from franki.settings import ProviderModelError
 from franki.shell import MAX_TIMEOUT
 from franki.timing import CallTrace, actor, current, stage
@@ -53,7 +53,7 @@ class LocalReply(Exception):
 
 
 class MCPTool(BaseTool):
-    """A turn-local LangChain tool. Franki remains the only authority for dispatch."""
+    """A turn-local LangChain tool. franki remains the only authority for dispatch."""
 
     dispatch: Callable[[str, dict], Awaitable[str]]
 
@@ -132,6 +132,8 @@ class Toolbox:
         self.is_current = is_current
         self.schemas = {}
         self.readers = set()
+        self.projects = ide_projects.Resolver()
+        self.failures: list[str | None] = []
         turn = getattr(timing, "turn", None)
         self.edits = getattr(turn, "edits", None)
         self.task = getattr(turn, "task", None) or TaskState("")
@@ -157,9 +159,15 @@ class Toolbox:
                 self.readers.add(alias)
             routes[alias] = (name, tool.name, session)
             decision = self.policy.classify(name, tool.name)
-            schemas[alias] = json.dumps(
-                [tool.description, tool.inputSchema, alias in self.readers], sort_keys=True
-            )
+            descriptor = [tool.description, tool.inputSchema, alias in self.readers]
+            if (
+                name not in BUILTIN_SERVERS
+                and getattr(session, "server_name", None) == "PyCharm MCP Server"
+                and "projectPath" in tool.inputSchema.get("properties", {})
+            ):
+                descriptor.append("PyCharm")
+                self.projects.tools.add(alias)
+            schemas[alias] = json.dumps(descriptor, sort_keys=True)
             if decision is Decision.DENY or (decision is Decision.CONFIRM and not self.propose):
                 continue
             description = tool.description or tool.name
@@ -185,9 +193,12 @@ class Toolbox:
             if self.assignment and self.assignment.operation != "command":
                 operation = words(original)
                 if self.assignment.operation == "lookup" and (
-                    decision != Decision.ALLOW
-                    or EDIT.match(operation)
-                    or MUTATION.search(operation)
+                    name not in self.readers
+                    or decision != Decision.ALLOW
+                    or re.match(
+                        r"^(build|rename|configure|run|refactor|reformat|optimize|apply)\b",
+                        operation,
+                    )
                 ):
                     continue
                 # A combined read/create call can modify a different resource
@@ -362,7 +373,46 @@ class Toolbox:
                 trace.finish("completed")
             return result
 
+    def stop_failures(self, reason):
+        self.halt = f"I stopped because {reason}. Check for partial changes before retrying."
+        self.task.last_problem = self.halt
+        if timing := current.get():
+            timing.event("agent", "External tool retry limit reached", "WARN")
+
     async def _invoke(self, name, arguments, call_id):
+        # Count failures across the whole turn, including direct and delegated work.
+        # Local discovery and the delegation wrapper aren't new external attempts.
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                arguments = None
+        mapped = self.capabilities and self.capabilities.bindings.get(name)
+        route = self.routes.get(mapped[0] if mapped else name)
+        if not route or route[0] in BUILTIN_SERVERS:
+            return await self._invoke_once(name, arguments, call_id)
+        signature = action_signature(*route[:2], arguments)
+        if self.failures and signature == self.failures[-1]:
+            self.stop_failures("the same failed operation was requested again")
+            return ToolMessage(
+                content=json.dumps({"ok": False, "error": self.halt}),
+                name=name,
+                tool_call_id=call_id or f"call_{self.calls}",
+                status="error",
+            )
+        start = len(self.trace)
+        result = await self._invoke_once(name, arguments, call_id)
+        if result.status == "success":
+            self.failures.clear()
+        elif not self.halt:
+            # Unavailable calls still count, but must not poison an authorized retry.
+            ran = len(self.trace) > start and not self.trace[-1].get("decision")
+            self.failures.append(signature if ran else None)
+            if len(self.failures) >= 3:
+                self.stop_failures("three integration calls failed in a row")
+        return result
+
+    async def _invoke_once(self, name, arguments, call_id):
         if call_id:
             if call_id in self._provider_calls:
                 if timing := current.get():
@@ -382,11 +432,6 @@ class Toolbox:
             self._provider_calls.add(call_id)
         else:
             call_id = f"call_{self.calls}"
-        if isinstance(arguments, str):
-            try:
-                arguments = json.loads(arguments)
-            except ValueError:
-                arguments = None
         if self._visible and name == SEARCH["name"] and name in self._visible:
             result = self._search(arguments)
             self.task.record(
@@ -546,6 +591,26 @@ class Toolbox:
                 log("deny", "blocked")
                 self.trace.append({**trace, "ok": False, "decision": "deny"})
                 return json.dumps({"ok": False, "error": self.edits.answer})
+            if (
+                external
+                and self.assignment
+                and self.assignment.operation == "lookup"
+                and name not in self._eligible()
+            ):
+                decision = Decision.DENY
+            if decision != Decision.DENY and name in self.projects.tools:
+                problem = await self.projects.bind(self, server, arguments, action, reading)
+                if problem:
+                    if action:
+                        raise CannotConfirm
+                    self.halt = problem
+                    self.task.last_problem = problem
+                    log("deny", "unverified")
+                    self.trace.append({**trace, "ok": False, "decision": "deny"})
+                    return json.dumps(
+                        {"ok": False, "error": problem, "reason": ide_projects.reason(problem)}
+                    )
+                decision = self.policy.authorize(server, original, arguments, request=self.request)
             turn = timing.turn if timing else None
             if (
                 turn
@@ -691,7 +756,13 @@ class Toolbox:
                 ):
                     ok = False
                 if external and not ok:
-                    output = failure(payload)
+                    if name in self.projects.tools and ide_projects.project_error(payload):
+                        self.halt = ide_projects.CHANGED
+                        self.task.last_problem = self.halt
+                        ide_projects.diagnostic("project no longer available")
+                        output = {"ok": False, "error": self.halt, "reason": "project_changed"}
+                    else:
+                        output = failure(payload)
         except CannotConfirm:
             log("deny", "unverified")
             raise
@@ -825,7 +896,8 @@ class HTTPMCPConnection:
                     read_timeout_seconds=timedelta(seconds=30),
                 ) as session,
             ):
-                await session.initialize()
+                info = await session.initialize()
+                self.server_name = info.serverInfo.name if info else None
                 if not self.ready.done():
                     self.ready.set_result(None)
                 while True:

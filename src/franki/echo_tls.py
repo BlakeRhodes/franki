@@ -66,7 +66,7 @@ def authority(directory: Path):
     try:
         info = os.fstat(fd)
         if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-            raise ValueError("Franki's tls directory must be owner-only (0700).")
+            raise ValueError("franki's tls directory must be owner-only (0700).")
         fcntl.flock(fd, fcntl.LOCK_EX)
         return load_authority(folder, datetime.now(UTC))
     finally:
@@ -93,7 +93,7 @@ def load_authority(folder: Path, now):
     if not present:
         key = ec.generate_private_key(ec.SECP256R1())
         root = certificate(
-            "Franki Echo private CA", key, None, now, now + timedelta(days=3650), ca=True
+            "franki Echo private CA", key, None, now, now + timedelta(days=3650), ca=True
         ).sign(key, hashes.SHA256())
         write_private(secret, private_pem(key))
         write_private(public, root.public_bytes(PEM).decode("ascii"))
