@@ -337,6 +337,13 @@ def tool_overhead(config, toolbox, tokens=None):
     )
 
 
+FALLBACK_WINDOW = 8192
+
+
+def input_budget(window):
+    return window - min(4096, window // 4)
+
+
 async def fit_provider_history(context, text, config, toolbox):
     toolbox.select_tools(text)
     if config.provider == "ollama":
@@ -344,11 +351,11 @@ async def fit_provider_history(context, text, config, toolbox):
         toolbox.ollama_window = window
     else:
         window = 1_050_000 if config.model in OPENAI_MODELS else None
-    window = window or 8192
+    window = window or FALLBACK_WINDOW
     # Leave room for instructions, schemas, the current question and the answer.
     # Keep a recent conversation in preference to retrieved knowledge.
     overhead = tool_overhead(config, toolbox)
-    remaining = window - min(4096, window // 4) - overhead
+    remaining = input_budget(window) - overhead
     while True:
         available = remaining - count_tokens_approximately(
             [{"role": "user", "content": context.prompt(text)}]
@@ -424,7 +431,20 @@ class ResponseClient:
                 timing.event("mcp", f"{size} tools selected · ~{tokens} schema tokens")
 
         async def request(messages, extra):
-            return await provider(messages, config, toolbox, extra)
+            step = await provider(messages, config, toolbox, extra)
+            # A cold Ollama model only appears in /api/ps after its first request.
+            # Account for the actual window before fitting large MCP results.
+            if (
+                config.provider == "ollama"
+                and step.calls
+                and agent.context_capacity is not None
+                and getattr(toolbox, "ollama_window", None) is None
+                and not agent.exchanges
+                and (window := await ollama_context_length(config))
+            ):
+                toolbox.ollama_window = window
+                agent.context_capacity += input_budget(window) - input_budget(FALLBACK_WINDOW)
+            return step
 
         try:
             answer = await agent.drive(request, toolbox, config.provider, approved, prepare=prepare)
@@ -960,8 +980,8 @@ class ResponseWorker:
         def is_current():
             return voice.fresh(timing, text)
 
-        async def propose(box, alias, args):
-            await voice.propose(box, alias, args, timing, text)
+        async def propose(box, alias, args, *, form=None):
+            await voice.propose(box, alias, args, timing, text, form=form)
 
         session = registry.open(propose=propose, is_current=is_current) if live else registry.open()
         async with session as toolbox:

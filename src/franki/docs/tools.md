@@ -116,6 +116,8 @@ franki retains up to 32 KiB each of standard output and standard error. [Provide
 
 franki includes the `memory`, `computer`, `utilities`, `settings` and `docs` servers. To add another service, get its Streamable HTTP endpoint.
 
+For Gmail and other services that require OAuth, follow [Connect an OAuth MCP server](settings.md#connect-an-oauth-mcp-server). For a static token or API key, use the steps below.
+
 1. In **Memory & MCP tools → Add MCP server**, enter a unique name and final Streamable HTTP URL. Built-in names are reserved. Omit credentials and query strings. Redirects are unsupported.
 2. For authentication, enter a **Bearer token** or choose **Add header** for each custom HTTP header. For Exa, use `https://mcp.exa.ai/mcp`, enter `x-api-key` and paste the API key as its value. Both methods require HTTPS outside loopback.
 3. Choose **Save MCP servers → Review tools**. Check each description. **Deny** is the default. **Confirm** requires approval in Chat or by voice. **Allow** permits immediate calls. Choose **Save permissions** and check **Enabled external tools**.

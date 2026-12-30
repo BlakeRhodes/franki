@@ -1082,7 +1082,9 @@ function addMcpServer(server = {}) {
   const url = row.querySelector('[data-field="url"]');
   name.value = server.name || '';
   url.value = server.url || '';
-  row.querySelector('[data-field="token-status"]').textContent = server.token_set ? 'Token saved. Re-enter the token if the name or URL changes.' : 'No token saved.';
+  row.querySelector('[data-field="token-status"]').textContent = server.oauth_set
+    ? 'OAuth connected. Removing the token or changing the name or URL disconnects this account.'
+    : server.token_set ? 'Token saved. Re-enter the token if the name or URL changes.' : 'No token saved.';
   row.querySelector('[data-field="remove"]').onclick = () => { drafts.add('mcp-settings'); row.remove(); };
   const review = row.querySelector('[data-field="review"]');
   review.onclick = () => reviewTools(row);

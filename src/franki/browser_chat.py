@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import sqlite3
+from dataclasses import replace
 from uuid import uuid4
 
 from aiohttp import WSMsgType
@@ -48,7 +49,10 @@ class BrowserChat:
         prompts = self.confirmations
         if not isinstance(event, dict):
             raise TypeError
-        decision = set(event) == {"confirmation", "approve"} and type(event["approve"]) is bool
+        decision = (
+            set(event) in ({"confirmation", "approve"}, {"confirmation", "approve", "choice"})
+            and type(event["approve"]) is bool
+        )
         if decision:
             if not (
                 prompts.valid()
@@ -57,6 +61,16 @@ class BrowserChat:
                 and prompts.original.recording.name == event["confirmation"]
             ):
                 return "This approval is no longer available."
+            if "choice" in event:
+                choice = event["choice"]
+                if (
+                    not event["approve"]
+                    or not prompts.action.form
+                    or not isinstance(choice, str)
+                    or choice not in prompts.action.form.choices
+                    or choice == "DENY_ONCE"
+                ):
+                    return "This option is unavailable."
             text = "Yes" if event["approve"] else "Cancel"
         elif (
             not event.keys() - {"text", "new_chat", "conversation_id"}
@@ -112,6 +126,8 @@ class BrowserChat:
         if decision and not prompts.reply:
             prompts.reset()
             return "This approval has expired."
+        if decision and "choice" in event:
+            prompts.action = replace(prompts.action, choice=event["choice"])
         prompts.captured(timing)
         prompts.transcribed(timing, message)
         self.topic_id = topic_id

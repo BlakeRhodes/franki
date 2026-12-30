@@ -92,6 +92,7 @@ class ToolPolicy:
                 not current
                 or current["url"] != spec["url"]
                 or current.get("token") != spec.get("token")
+                or current.get("oauth") != spec.get("oauth")
                 or current.get("headers", {}) != spec.get("headers", {})
             ):
                 return Decision.DENY

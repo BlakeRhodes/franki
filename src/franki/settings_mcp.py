@@ -174,7 +174,9 @@ def values(settings, group, server=None):
         return settings.feature_flags.public()
     if group == "mcp_servers":
         return {
-            s["name"]: {k: s[k] for k in ("url", "token_set", "header_names")}
+            s["name"]: {
+                k: s[k] for k in ("url", "token_set", "oauth_set", "header_names") if k in s
+            }
             for s in settings.public_mcp_servers()
             if not server or s["name"] == server
         }

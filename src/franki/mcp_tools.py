@@ -13,15 +13,16 @@ from langchain_core.messages import ToolMessage
 from langchain_core.messages.tool import tool_call
 from langchain_core.tools import BaseTool, ToolException
 from langsmith import tracing_context
-from mcp import Client
+from mcp import Client, types
 from mcp.client.streamable_http import streamable_http_client
 
-from franki import ide_projects, settings_mcp
+from franki import ide_projects, mcp_oauth, settings_mcp
 from franki.computer_mcp import create_server as create_computer_server
 from franki.confirmation import CannotConfirm, PromptRequired
 from franki.destinations import mcp_client, mcp_headers, validate_url
 from franki.docs_mcp import create_server as create_docs_server
 from franki.mcp_edits import failure, reader
+from franki.mcp_forms import ApprovalForm, decline_unsolicited
 from franki.memory_mcp import create_server
 from franki.orchestration import TaskState
 from franki.policy import BUILTIN_SERVERS, Decision, ToolPolicy
@@ -559,7 +560,13 @@ class Toolbox:
                 )
             if changing and decision is not Decision.DENY and action is None:
                 problem = edits.prepare(
-                    server, original, arguments, json.loads(self.schemas[name])[1]
+                    server,
+                    original,
+                    arguments,
+                    json.loads(self.schemas[name])[1],
+                    readback_fields=self.policy.servers[server]
+                    .get("readback_fields", {})
+                    .get(original),
                 )
                 if problem:
                     edits.stop(problem, edits.reason)
@@ -595,7 +602,7 @@ class Toolbox:
                     return json.dumps({"ok": False, "error": message})
             if action is not None:
                 if (
-                    decision is not Decision.CONFIRM
+                    decision is not action.required_decision
                     or (server, original) != (action.server, action.tool)
                     or json.dumps(arguments) != action.arguments
                 ):
@@ -664,12 +671,24 @@ class Toolbox:
                     edits.attempted = True
                     edits.task.pending = edits.check
                 with stage("tool_calls", ("tools", label)):
-                    if action is not None and server in {"computer", "memory", "settings"}:
+                    if action is not None and action.form:
+                        result = await session.call_tool(
+                            original, arguments, **action.form.response(action.choice)
+                        )
+                    elif action is not None and server in {"computer", "memory", "settings"}:
                         result = await session.call_tool(
                             original, arguments, meta={"approved_state": action.state}
                         )
                     else:
                         result = await session.call_tool(original, arguments)
+                if isinstance(result, types.InputRequiredResult):
+                    if action or not self.propose or decision is not Decision.ALLOW:
+                        raise CannotConfirm
+                    form = ApprovalForm.parse(result)
+                    if not log("confirm", "pending"):
+                        raise CannotConfirm
+                    await self.propose(self, name, arguments, form=form)
+                    raise CannotConfirm
                 ok = not result.is_error
                 if result.structured_content is not None:
                     payload = result.structured_content
@@ -826,21 +845,34 @@ class HTTPMCPConnection:
     async def list_tools(self, cursor=None):
         return await self.request("list_tools", cursor=cursor)
 
-    async def call_tool(self, name, arguments):
-        return await self.request("call_tool", name, arguments)
+    async def call_tool(self, name, arguments, **options):
+        if self.spec.get("oauth"):
+            options["allow_input_required"] = True
+        return await self.request("call_tool", name, arguments, **options)
 
     async def run(self):
         try:
             token = self.spec.get("token")
+            if self.spec.get("oauth"):
+                token = await mcp_oauth.access_token(self.spec)
             headers = mcp_headers(self.spec.get("headers", {}), token)
             if token:
                 headers["Authorization"] = f"Bearer {token}"
             validate_url(self.spec["url"], bearer=bool(headers))
+            options = {}
+            if self.spec.get("oauth"):
+                options = {
+                    "elicitation_callback": decline_unsolicited,
+                    "elicitation_capabilities": types.ElicitationCapability(
+                        form=types.FormElicitationCapability()
+                    ),
+                }
             async with (
                 mcp_client(headers=headers) as http,
                 Client(
                     streamable_http_client(self.spec["url"], http_client=http),
                     read_timeout_seconds=30,
+                    **options,
                 ) as client,
             ):
                 self.server_name = client.server_info.name if client.server_info else None

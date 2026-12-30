@@ -37,7 +37,7 @@ The admin page checks the allowed peer, host and browser origin. The sign-in pag
 | `.local/admin.key` | Signs into the desktop or enabled WireGuard browser. See [admin recovery](operations.md) if lost or exposed. |
 | Device pairing key | [Rotate it over USB](firmware.md). To revoke a lost device immediately, use **ATOM Echo setup → Generate new key → Save pairing key**. Saving disconnects the old session. |
 | Setup Wi-Fi password | Generated and stored on the Echo. Read it over USB. Protect physical access and serial output. |
-| Provider key, MCP tokens and custom header values | Stored in `.local/settings.json` alongside the device key. Replace or revoke exposed credentials with the issuing service as well as updating franki. |
+| Provider key, MCP tokens, OAuth client secrets and custom header values | Stored in `.local/settings.json` alongside the device key. Replace or revoke exposed credentials with the issuing service as well as updating franki. |
 
 franki uses owner-only files for sensitive settings. Anyone controlling that account can still read or alter them. The files are not encrypted by franki.
 
@@ -78,6 +78,8 @@ Only task progress can move between connections. franki requires fresh target ev
 Approval applies to one action. After an approved settings change, franki checks the saved values, replies locally and ends the request. For other actions with result sharing enabled, franki returns the successful tool result to the original conversation so she can finish the request, check the result and report what happened. For a verified external edit, franki reports the readback result locally and ends that turn. A later destructive action needs a new decision. If command results must stay local, the request ends with a local response.
 
 franki interprets your decision locally. franki can save chat decisions, recordings, transcripts and replies. Eligible exchanges can appear later in [conversation history](memory.md) according to [provider sharing](providers.md).
+
+[OAuth MCP servers](settings.md#connect-an-oauth-mcp-server) can request separate approval for a tool set to **Allow**. In Chat, a persistent choice such as **Always allow this tool** grants the provider permission to remember that choice. Voice approvals apply once.
 
 A disconnect, interrupted prompt or restart can clear a pending action. Saving provider, pairing, tool or retention settings also clears it. Adjusting **Working sounds** leaves unrelated approvals intact. Recording retries and startup recovery have no tool session.
 

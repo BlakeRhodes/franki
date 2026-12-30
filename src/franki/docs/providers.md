@@ -16,7 +16,7 @@ You can also [ask franki to change settings](settings.md). For example, “Switc
 2. Select **OpenAI** and a model your API project can access. The dropdown is a list built into franki. Its default is `gpt-6.3-astra`. Selecting a name does not confirm account access.
 3. Enter the key in **OpenAI API key**. On later saves, leaving this blank preserves it. To clear it, select **Remove saved API key** and save.
 
-franki uses the Responses API. franki chooses the conversation locally. Tool results, verification and background memory maintenance can involve additional requests. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
+franki uses the Responses API and chooses the conversation locally. The [OpenAI model endpoint](https://developers.openai.com/api/reference/resources/models/methods/retrieve) omits context length, so franki estimates the available window for the built-in models. Tool results, verification and background memory maintenance can involve additional requests. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
 
 ## Ollama
 
@@ -29,7 +29,7 @@ ollama ls
 
 Select **Ollama**, enter the server base URL (normally `http://127.0.0.1:11434`), select **Load installed models** and choose the installed model. franki does not install models for you. Local Ollama needs no OpenAI key.
 
-franki checks the [loaded model’s context length](https://docs.ollama.com/api/ps) when preparing a tool session. When available, this lets franki reserve room for the current request, instructions, tools and answer. If the server omits its allocation, franki assumes a conservative 8,192-token window and the server may truncate a long request. Check [Ollama context length](https://docs.ollama.com/context-length) if earlier exchanges disappear.
+Set context length in Ollama. franki reads the [loaded model’s allocation](https://docs.ollama.com/api/ps) when preparing a tool session. If the model has yet to load, franki checks again after the first model response that requests tools. While the allocation is unknown, franki assumes an 8,192-token window and may omit older history. Check [Ollama context length](https://docs.ollama.com/context-length) if earlier exchanges disappear.
 
 For local inference use a locally installed model on the host. A remote server or [cloud model](https://docs.ollama.com/quickstart) can send data off this computer. Use a trusted HTTPS endpoint for a remote service. Enter the final base URL without credentials, query parameters or `/api/chat`. franki does not follow redirects.
 

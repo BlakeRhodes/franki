@@ -169,3 +169,26 @@ async def test_small_provider_window_keeps_only_observed_changes_from_trimmed_pa
                 assert box.context_available >= history.tokens
     finally:
         store.close()
+
+
+async def test_cold_ollama_rechecks_window_before_fitting_mcp_results(tmp_path, monkeypatch):
+    from test_turns import tool
+
+    from franki import responses
+    from franki.settings import ResponseSettings
+
+    config = ResponseSettings(provider="ollama", model="cold")
+    lookup = AsyncMock(return_value=300_000)
+    monkeypatch.setattr(responses, "ollama_context_length", lookup)
+    client = responses.ResponseClient()
+    client.ollama = AsyncMock(
+        side_effect=[tool("utilities__calculate", {"expression": "2+2"}), reply("Four.")]
+    )
+    async with MCPRegistry(tmp_path / "memory.sqlite3").open() as box:
+        # A large tool catalog already consumed the fallback budget.
+        box.ollama_window = None
+        box.context_capacity = 1000
+        answer = await client.generate("Calculate two plus two", config, toolbox=box)
+        assert answer == "Four." and box.ollama_window == 300_000
+        lookup.assert_awaited_once_with(config)
+        assert client.ollama.await_args_list[-1].args[0][-1]["role"] == "tool"

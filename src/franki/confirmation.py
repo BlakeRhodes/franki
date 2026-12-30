@@ -11,6 +11,7 @@ from pathlib import Path
 from time import monotonic
 
 from franki import settings_mcp
+from franki.mcp_forms import ApprovalForm
 from franki.memory import MemoryStore
 from franki.orchestration import Phase
 from franki.policy import Decision
@@ -211,6 +212,12 @@ class Action:
     schema: str
     state: object
     summary: str
+    form: ApprovalForm | None = None
+    choice: str = "ALLOW_ONCE"
+
+    @property
+    def required_decision(self):
+        return Decision.ALLOW if self.form else Decision.CONFIRM
 
     @property
     def prompt(self):
@@ -306,10 +313,14 @@ class VoiceConfirmations:
         )
         if self.action.server == "settings":
             detail = settings_mcp.summary(self.action.state)
+        form = self.action.form
+        if form:
+            detail = f"{form.message}\n{detail}"
         prompt = self.prompt_for(self.prompt_timing) or f"{self.action.summary}. {REPLY_GUIDANCE}"
         if getattr(self.original, "chat", False):
-            prompt = self.action.summary
+            prompt = form.question if form else self.action.summary
         return {
+            **({"choices": form.choices} if form and self.original.chat else {}),
             "recording": self.original.recording.name,
             "timestamp": self.phase_started,
             "tool": f"{self.action.server}.{self.action.tool}",
@@ -348,7 +359,7 @@ class VoiceConfirmations:
             self.action, "waiting" if timing is self.original else "resumed", "awaiting_reply"
         )
 
-    async def propose(self, box, alias, args, timing, text):
+    async def propose(self, box, alias, args, timing, text, *, form=None):
         if not self.fresh(timing, text) or self.action or self.reply:
             raise CannotConfirm
         server, tool, _ = box.routes[alias]
@@ -361,6 +372,8 @@ class VoiceConfirmations:
         ):
             raise CannotConfirm
         state, summary = await details(box, server, tool, args)
+        if form:
+            summary = f"{server}, {tool.replace('_', ' ')}. {form.message}. {form.question}"
         if not self.fresh(timing, text):
             raise CannotConfirm
         if len(summary) > 360:
@@ -368,7 +381,7 @@ class VoiceConfirmations:
         self.original = self.prompt_timing = timing
         self.phase_started = datetime.now(UTC).isoformat()
         self.action = Action(
-            alias, server, tool, json.dumps(args), box.schemas[alias], state, summary
+            alias, server, tool, json.dumps(args), box.schemas[alias], state, summary, form
         )
         self.audit(
             self.action,
@@ -427,7 +440,10 @@ class VoiceConfirmations:
                 ):
                     return CHANGED
                 args = json.loads(action.arguments)
-                if box.policy.authorize(action.server, action.tool, args) is not Decision.CONFIRM:
+                if (
+                    box.policy.authorize(action.server, action.tool, args)
+                    is not action.required_decision
+                ):
                     return CHANGED
                 state, _ = await details(box, action.server, action.tool, args)
                 if (

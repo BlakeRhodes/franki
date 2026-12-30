@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from franki.confirmation import CannotConfirm
+from franki.confirmation import CannotConfirm, PromptRequired
 from franki.conversation import FRESH
 from franki.policy import BUILTIN_SERVERS
 from franki.resources import action_signature
@@ -57,7 +57,7 @@ class LiveTurn:
                 self.in_flight = digest
             try:
                 yield
-            except CannotConfirm:
+            except (CannotConfirm, PromptRequired):
                 effect = False
                 raise
             finally:

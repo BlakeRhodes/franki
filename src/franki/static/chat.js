@@ -63,6 +63,19 @@ function setupChat(field, policyRequest) {
 
   function present(action) {
     proposal = action;
+    const choice = field('chat-choice');
+    choice.replaceChildren();
+    choice.hidden = !action.choices;
+    if (action.choices) {
+      for (const [value, label] of Object.entries(action.choices)) {
+        if (value === 'DENY_ONCE') continue;
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = label;
+        choice.append(option);
+      }
+      choice.value = 'ALLOW_ONCE';
+    }
     field('chat-prompt').textContent = action.prompt;
     field('chat-detail').textContent = action.tool + '\n' + action.detail;
     const deadline = Date.now() + action.seconds_left * 1000;
@@ -144,7 +157,10 @@ function setupChat(field, policyRequest) {
   }
 
   function decide(approve) {
-    if (proposal) send({confirmation:proposal.recording, approve});
+    if (!proposal) return;
+    const event = {confirmation:proposal.recording, approve};
+    if (approve && proposal.choices) event.choice = field('chat-choice').value;
+    send(event);
   }
   field('chat-approve').onclick = () => decide(true);
   field('chat-decline').onclick = () => decide(false);

@@ -739,6 +739,15 @@ test('chat renders plain text, prevents duplicate sends and binds decisions to t
   assert.equal(field('chat-messages').children[1].children[1].textContent, 'Which section?');
   form.requestSubmit();
   assert.deepEqual(sent.at(-1), {text:'draft', conversation_id:topic.id});
+  const choices = {ALLOW_TOOL_ALWAYS:'Always allow this tool', ALLOW_ONCE:'Allow once', DENY_ONCE:'Deny'};
+  receive({status:'completed', text:'Review', confirmation:{...prompt, choices}});
+  const choice = field('chat-choice');
+  assert.equal(choice.hidden, false);
+  assert.equal(choice.value, 'ALLOW_ONCE');
+  assert.equal(choice.childElementCount, 2);
+  choice.value = 'ALLOW_TOOL_ALWAYS';
+  field('chat-approve').onclick();
+  assert.deepEqual(sent.at(-1), {confirmation:prompt.recording, approve:true, choice:'ALLOW_TOOL_ALWAYS'});
   receive({status:'completed', text:'Done', conversation_id:topic.id});
   input.value = 'draft';
   field('chat-new').onclick();

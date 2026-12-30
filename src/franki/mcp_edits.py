@@ -445,7 +445,7 @@ class Edits:
         found = self.matches.get((server, PurePosixPath(path).name.casefold()))
         return found == {path}
 
-    def prepare(self, server, tool, args, schema):
+    def prepare(self, server, tool, args, schema, *, readback_fields=None):
         """Bind the proposed change to an actual read before presenting it."""
         t = self.task
         name = words(tool)
@@ -538,11 +538,18 @@ class Edits:
                         return "The proposed original text differs from the text I read. I can't confirm this replacement."
                     args[key] = body
         else:
-            fields = tuple(k for k in args if k not in IDENTITY and not k.endswith(("_id", "Id")))
-            if not fields or not isinstance(old, dict) or not set(fields) <= old.keys():
+            keys = tuple(k for k in args if k not in IDENTITY and not k.endswith(("_id", "Id")))
+            names = readback_fields or {}
+            fields = tuple(names.get(k, k) for k in keys)
+            if (
+                not fields
+                or len(set(fields)) != len(fields)
+                or not isinstance(old, dict)
+                or not set(fields) <= old.keys()
+            ):
                 self.reason = "unknown_fields"
                 return "I couldn't determine which fields to verify."
-            expected = {k: args[k] for k in fields}
+            expected = {field: args[k] for field, k in zip(fields, keys, strict=True)}
             if all(old[k] == expected[k] for k in fields):
                 return "Those fields already match. No edit is needed."
         self.check = Check(alias, params, read_schema, digest(expected), fields, heading)

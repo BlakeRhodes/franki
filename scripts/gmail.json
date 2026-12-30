@@ -1,0 +1,19 @@
+{
+  "name": "gmail",
+  "url": "https://gmailmcp.googleapis.com/mcp/v1",
+  "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+  "authorization_params": {"access_type": "offline", "prompt": "consent"},
+  "token_endpoint": "https://oauth2.googleapis.com/token",
+  "readback_fields": {
+    "update_draft": {
+      "body": "plaintextBody",
+      "to": "toRecipients",
+      "cc": "ccRecipients",
+      "bcc": "bccRecipients"
+    }
+  },
+  "scopes": [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose"
+  ]
+}

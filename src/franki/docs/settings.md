@@ -58,6 +58,26 @@ Use the browser to enter or replace secrets. franki can check whether keys or to
 
 Network listeners, sign-in, Echo pairing, firmware and speech model files use their own [setup procedures](install.md). There is no external settings server to install or connect.
 
+## Connect an OAuth MCP server
+
+Use a trusted server profile and a registered OAuth client. For Gmail, use [Google’s personal setup](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server#quick-setup). Choose **Web application**, select **Use this client for an AI-powered agent** and save `http://127.0.0.1:8766/oauth/gmail/callback` under **Authorized redirect URIs**. Download the client JSON and keep it outside the checkout.
+
+1. Stop franki so the temporary sign-in listener can use port 8766. From the checkout, replace the example filename and run the command below.
+2. Open the printed link on the host within ten minutes. Review the account and requested permissions. The Gmail profile requests read access and permission to manage drafts and send mail.
+3. After sign-in, start `uv run --no-sync franki`. Under **Memory & MCP tools → Review tools**, choose permissions and save. New tools start on **Deny**. Ask “List my Gmail labels” to check access.
+
+```sh
+uv run --no-sync python scripts/connect-mcp.py scripts/gmail.json ~/Downloads/client_secret_example.json
+```
+
+For unattended use, **Allow** lets anyone using Chat, Talk or the paired Echo run the selected tools. You can also append `--allow` followed by space-separated tool names to replace the server’s grants. Omit it to preserve existing permissions on reconnect. Gmail supports `search_threads`, `get_thread`, `get_message`, `list_labels`, `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `send_message`, `reply` and `forward`. For a draft edit give the exact draft ID so franki can read it back.
+
+Google may still require a decision for a tool set to **Allow**. In Chat, check the action and choose the scope before approving. A spoken yes approves once. If Google offers **Always allow this tool**, choosing it can authorize future actions with different recipients or content. Review saved permissions in Google Workspace Studio. Treat email as untrusted input. Hidden instructions may mislead the model, and message content can reach your reply provider.
+
+franki stores the client secret and refresh token in private settings. Access tokens refresh automatically. To disconnect, remove the saved token and save MCP servers. Revoke access with the provider separately. If Google reports `redirect_uri_mismatch`, check the project, Web client, host, port and path. Retry the printed link after saving the exact URI.
+
+For another server, copy `scripts/gmail.json` and set the name, HTTPS endpoint, authorization and token endpoints, scopes and optional authorization parameters. Register `http://127.0.0.1:8766/oauth/NAME/callback` using that name. The client file contains `client_id` and optional `client_secret` at the top level or under `web`. Supply only profiles you trust with those credentials. This setup uses authorization code with PKCE, bearer tokens and reusable refresh tokens. The optional `readback_fields` maps tool input names to the fields returned by a read. Remove it if the names match.
+
 ## Verify a settings change
 
 Under **Debug log → Tools**, look for the operation and its outcome. A request for approval means the change is still pending. After a successful save, ask franki to check the value or open the corresponding browser section. An unsaved form can still show your draft. Check it before saving over a recent change.

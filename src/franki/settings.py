@@ -201,6 +201,7 @@ class SettingsDraft:
                 "name": s["name"],
                 "url": s["url"],
                 "token_set": bool(s.get("token")),
+                **({"oauth_set": True} if s.get("oauth") else {}),
                 "header_names": list(s.get("headers", {})),
                 "enabled": {
                     name: external_decision(name, s["permissions"])
@@ -306,12 +307,21 @@ class SettingsDraft:
             headers = mcp_headers(
                 server.get("headers", previous_headers), credential, previous=previous_headers
             )
+            oauth = None if clear else prior.get("oauth")
+            if oauth and (credential or headers):
+                raise ValueError("Remove the saved OAuth connection before adding credentials.")
             validate_url(url, bearer=bool(credential or headers))
             saved.append(
                 {
                     "name": name,
                     "url": url,
                     "token": credential,
+                    **({"oauth": oauth} if oauth else {}),
+                    **(
+                        {"readback_fields": prior["readback_fields"]}
+                        if oauth and prior.get("readback_fields")
+                        else {}
+                    ),
                     **({"headers": headers} if headers else {}),
                     "permissions": prior.get("permissions", {}),
                 }
