@@ -6,6 +6,7 @@ from pathlib import Path
 from weakref import WeakValueDictionary
 
 from franki.confirmation import CannotConfirm
+from franki.conversation import FRESH
 from franki.policy import BUILTIN_SERVERS
 from franki.resources import action_signature
 from franki.shell import plan_command
@@ -105,9 +106,17 @@ class VoiceTurns:
             await asyncio.gather(*self.running, return_exceptions=True)
 
     async def run(self, worker, path, config, timing, queued):
-        text = TranscriptionWorker.result(path).get("text", "")
+        transcript = TranscriptionWorker.result(path)
+        text = transcript.get("text", "")
         if not text or not config.ready or not self.voice.fresh(timing, text):
             return await worker.process(path, config, timing, queued)
+        if self.voice.reply and not timing.chat and FRESH.match(text):
+            # A reset starts a separate turn and cannot inherit the proposed action.
+            session = self.voice.session
+            self.voice.reset()
+            self.voice.begin(session)
+            self.voice.captured(timing)
+            self.voice.transcribed(timing, transcript)
         turn = self.voice.original.turn if self.voice.reply else None
         if turn:
             timing.usage = turn.timing.usage

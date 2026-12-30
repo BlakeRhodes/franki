@@ -153,14 +153,15 @@ function setupTalk(field, policyRequest) {
     active.samples += samples.length;
     if (firstFrame) {
       clearTimeout(active.timeout);
-      active.timeout = setTimeout(() => end(false), 29000);
+      active.timeout = setTimeout(() => end(false), active.maxSeconds * 1000);
       render();
     }
     let peak = 0;
     for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
     level.value = Math.min(1, peak / 10000);
-    timer.textContent = '0:' + String(Math.floor(active.samples / 16000)).padStart(2, '0');
-    if (active.samples >= 29 * 16000) end(false);
+    const seconds = Math.floor(active.samples / 16000);
+    timer.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    if (active.samples >= active.maxSeconds * 16000) end(false);
   }
 
   function captured(recording) {
@@ -196,6 +197,8 @@ function setupTalk(field, policyRequest) {
       if (active.receiverReady) return;
       clearTimeout(active.timeout);
       active.receiverReady = true;
+      // Older receivers accept only 30 seconds of PCM.
+      active.maxSeconds = event.max_seconds ?? 29;
       // The receiver can be ready before the phone starts delivering audio.
       active.timeout = setTimeout(() => end(true, 'Microphone did not start. Tap Talk to retry.'), 5000);
       active.source.connect(active.node).connect(context.destination);

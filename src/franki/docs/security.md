@@ -57,7 +57,7 @@ Review the action and its arguments, including the full command and working dire
 2. Wait for the prompt to finish. Use the same browser tab or Echo that requested the action. Tap and release the button, wait for **Listening…** or the red light, say **“Yes”**, then pause or tap again to send. “Yes, please”, “Yep”, “Go ahead”, “Yes, confirm” and “Yes, confirmed” also work.
 3. Say **“No”** or **“Cancel”** to decline. Words like “stop” and “wait” cancel the action even if you also said “yes”. To change the target, cancel and make a fresh request.
 
-Franki checks the whole reply locally. If you ask a question or the reply is unclear, she repeats the proposed action and asks again. A silent tap leaves the request waiting. The original **60 seconds** start when the first prompt finishes and include transcription and validation. A repeated prompt does not restart the clock. Check **Debug log → Confirmations** for the remaining time. Without a pending request, an ordinary “yes” is part of your conversation.
+Franki checks the whole reply locally. If you ask a question or the reply is unclear, she repeats the proposed action and asks again. A silent tap leaves the request waiting. Saying “Start a new conversation” cancels the pending action. The original **60 seconds** start when the first prompt finishes and include transcription and validation. A repeated prompt does not restart the clock. Check **Debug log → Confirmations** for the remaining time. Without a pending request, an ordinary “yes” is part of your conversation.
 
 If you are away from the host and the spoken preview is incomplete, cancel. Avoid approving actions based only on a model’s description of what a tool might do. Files and external tool results can contain misleading instructions.
 

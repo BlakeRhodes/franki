@@ -14,7 +14,7 @@ Franki stores private state in `.local/` under its working directory by default.
 | `recordings/chat-*` | Typed messages (transcript retention), replies and timings (response retention). Chat creates no audio files. |
 | `recordings/*.events.jsonl` | Timestamped events for chat and voice requests. These follow response retention and count toward recording storage. |
 | `speech/` | Synthesized reply WAVs |
-| `memory.sqlite3` | Conversations, exchanges, summaries, knowledge with supporting sources, maintenance jobs, local indexes and forgotten-recording markers |
+| `memory.sqlite3` | Current voice conversation and last voice input time, conversations, exchanges, summaries, knowledge with supporting sources, maintenance jobs, local indexes and forgotten-recording markers |
 | `security.sqlite3` | Security events |
 | `models/`, `voices/` | Downloaded Whisper and Piper files |
 | `platformio8/` | Firmware toolchain under the checkout’s `.local/` when using the documented build commands |
@@ -48,7 +48,9 @@ Check that the copy succeeded before changing anything. Keep a protected off-dev
 
 ## Update a checkout
 
-The conversation redesign starts a fresh beta archive. Before the first start on an older installation, stop the host and set aside the old memory database, its journals, recordings and speech directory together. Keep the settings, security database, credentials and installed models. Franki does not migrate the old database or bulk-import transcripts.
+When upgrading from subject-based voice selection, keep your current database in place. On startup, Franki adds a voice session table to the archive and preserves existing conversations. The first voice message starts a new conversation. Later restarts keep the voice session if it is still eligible.
+
+Only for older betas that predate the conversations and knowledge schema, stop the host and set aside the old memory database, its journals, recordings and speech directory together. Keep the settings, security database, credentials and installed models. Franki cannot import those legacy archives or bulk-import transcripts.
 
 With the host stopped and backed up, run `git status --short --branch` from the project root. For a clean `main` tracking `origin/main`, use `git pull --ff-only`. If you have local edits, a different branch or divergent commits, reconcile them before continuing.
 

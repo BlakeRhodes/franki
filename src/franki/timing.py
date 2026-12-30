@@ -199,14 +199,14 @@ class CallTrace:
             self.timing.event(component, label + " · started", call=True)
 
     @classmethod
-    def model(cls, usage, purpose, *, measure=True):
+    def model(cls, usage, purpose):
         usage.models += 1
         label = f"Model request {usage.models} · {purpose}"
         if timing := current.get():
             meta = timing.data["metadata"]
             if meta.get("provider") and meta.get("model"):
                 label += f" · {meta['provider']} / {meta['model']}"
-        return cls("agent", label, measure=measure)
+        return cls("agent", label, measure=True)
 
     @staticmethod
     def blocked_tools(usage, count, reason):

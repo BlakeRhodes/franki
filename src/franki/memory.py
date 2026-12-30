@@ -18,6 +18,7 @@ from franki.retrieval import (
     retrieve,
 )
 
+VOICE_TIMEOUT = 30 * 60
 TOPIC_TIMEOUT = 6 * 3600
 MAX_CONTEXT = 3
 
@@ -101,7 +102,34 @@ class MemoryStore:
             mask,
         )
 
-    def select_topic(self, topic_id, title, *, exposure=0):
+    def select_voice(self, mask, *, fresh=False):
+        """Reuse only the last voice thread, even when Chat has made it dormant."""
+        selected = None
+        if not fresh:
+            previous = self.one(
+                "SELECT conversation_id FROM voice_session WHERE last_user_at>?",
+                self.clock() - VOICE_TIMEOUT,
+            )
+            if previous:
+                eligible = self.active_topics(mask, topic_id=previous["conversation_id"])
+                selected = eligible[0] if eligible else None
+        topic = self.select_topic(
+            selected["id"] if selected else None,
+            selected["title"] if selected else "New conversation",
+            exposure=mask,
+            voice=True,
+        )
+        return topic, selected is not None and selected["id"] == topic["id"]
+
+    def voice_reply(self, topic_id):
+        """A spoken approval reply counts as input on its original thread only."""
+        with self.connection:
+            self.connection.execute(
+                "UPDATE voice_session SET last_user_at=? WHERE conversation_id=?",
+                (self.clock(), topic_id),
+            )
+
+    def select_topic(self, topic_id, title, *, exposure=0, voice=False):
         self.expire()
         now = self.clock()
         with self.connection:
@@ -116,6 +144,10 @@ class MemoryStore:
                 self.connection.execute(
                     "INSERT INTO conversations VALUES(?,?,?,?,'active',?)",
                     (topic_id, title, now, now, exposure),
+                )
+            if voice:
+                self.connection.execute(
+                    "INSERT OR REPLACE INTO voice_session VALUES(1,?,?)", (topic_id, now)
                 )
         return {"id": topic_id, "title": title, "last_active": now}
 
@@ -144,7 +176,7 @@ class MemoryStore:
             or {}
         )
 
-    async def recall(self, text, recording, *, mask, history_ids, embedding=None):
+    async def recall(self, text, recording, *, mask, embedding=None):
         query = recall_query(text)
         if not query:
             return []
@@ -154,12 +186,12 @@ class MemoryStore:
             query,
             mask=mask,
             recording=recording,
-            exclude=history_ids,
+            kind="note",
             limit=RECALL_LIMIT,
             mode="hybrid",
             embedding=embedding,
         )
-        return sorted(page["matches"], key=lambda m: m["kind"] != "note")
+        return page["matches"]
 
     def document(
         self,

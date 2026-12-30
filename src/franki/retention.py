@@ -81,10 +81,10 @@ def usage(directory):
     return total
 
 
-def has_capacity(settings, outstanding=0):
+def has_capacity(settings, outstanding=0, recording_bytes=0):
     # Reserve room for input, bounded synthesized audio and metadata for
     # each accepted recording before acknowledging another capture.
-    needed = (outstanding + 1) * (SPEECH_LIMIT + 2 * MIB)
+    needed = recording_bytes + (outstanding + 1) * (SPEECH_LIMIT + 2 * MIB)
     try:
         return (
             usage(settings.directory) + needed <= settings.retention["storage_mib"] * MIB

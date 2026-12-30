@@ -2,7 +2,7 @@
 
 Franki is a Linux assistant with browser chat and voice. Type in the browser on the host, or talk through the browser or a paired **M5Stack ATOM Echo**. OpenAI or Ollama generates replies. For voice, Whisper transcribes English speech on the host and Piper speaks the reply on the device you used.
 
-Franki can remember conversations, run shell commands and use external Model Context Protocol (MCP) tools. Conversations expire independently after six hours by default. [Memory settings](src/franki/docs/memory.md) control the timeout and optional semantic search. Upgrading an older beta requires a [fresh archive](src/franki/docs/operations.md).
+Franki can remember conversations, run shell commands and use external Model Context Protocol (MCP) tools. With memory sharing enabled, Talk and Echo share a conversation until you say “Start a new conversation” or go 30 minutes without speaking. Saved chats expire independently after six hours by default. A shorter archive timeout takes precedence. [Memory settings](src/franki/docs/memory.md) control the timeout and optional semantic search. The [voice session update](src/franki/docs/operations.md) keeps existing conversations.
 
 [Documentation](src/franki/docs/index.md) · [Privacy and permissions](src/franki/docs/security.md) · [Troubleshooting](src/franki/docs/troubleshooting.md) · [Development](src/franki/docs/development.md)
 
@@ -28,7 +28,7 @@ For chat alone, you can skip the `franki.assets` command. It downloads and verif
 1. In another private terminal in the same directory, run `cat .local/admin.key`. Sign in at [Franki](http://127.0.0.1:8766/) with that key. Keep the key and the entire `.local/` directory private.
 2. Review the permissions above. Under **Model & character**, configure [OpenAI or Ollama](src/franki/docs/providers.md) and choose **Save settings**. OpenAI API usage can incur charges. For local inference, use an installed, tool-capable model on a local Ollama server.
 3. In **Chat**, type “What is two plus two?” and press **Enter** or **Send**. Try “And double that?” for a follow-up. **Shift+Enter** adds a line. Chat stays in the same conversation until you choose **New chat** or open a conversation from **[Saved chats](src/franki/docs/memory.md)**. For actions that need confirmation, review the details in Chat and choose **Approve** or **Cancel** within 60 seconds.
-4. To try voice, tap **Talk** in the header, allow microphone access and wait for **Listening…**. Ask “What is two plus two?” Pause for about 2½ seconds or tap **Send**. Hold and release for longer pauses.
+4. To try voice, tap **Talk** in the header, allow microphone access and wait for **Listening…**. Ask “What is two plus two?” Pause for about 2½ seconds or tap **Send**. Hold and release for longer pauses. Adjust the three-minute limit under **Franki configuration → Voice recording**.
 5. For voice diagnostics, open **Debug log → Latest request**. Look for the transcript, reply and playback in order. Without a configured model, you can still test transcription. Expect `not_configured` and no spoken answer.
 
 For phone access, see [Use a phone over WireGuard](src/franki/docs/install.md#use-a-phone-over-wireguard). This optional HTTPS listener accepts one configured tunnel peer.

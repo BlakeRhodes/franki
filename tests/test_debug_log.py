@@ -32,7 +32,7 @@ async def test_debug_log_reads_recording_history_errors_and_timings_without_sett
         ),
     )
     measured = TurnTiming(newer, "capture_end_received")
-    measured.duration("topic_selection", 0.2)
+    measured.duration("conversation_context", 0.2)
     measured.save("played")
     response = await route(receiver.setup_app(), "GET", "/debug-log")(request())
     assert response.status == 200
@@ -40,7 +40,7 @@ async def test_debug_log_reads_recording_history_errors_and_timings_without_sett
     assert [record["recording"] for record in records] == ["newer.wav", "older.wav"]
     assert records[0]["transcription"]["text"] == "Latest request"
     assert records[0]["response"]["tools_used"][0]["ok"]
-    assert records[0]["timing"]["stages"]["topic_selection"]["seconds"] == 0.2
+    assert records[0]["timing"]["stages"]["conversation_context"]["seconds"] == 0.2
     assert records[1]["response"]["error"] == "The model did not complete a reply."
     assert "sk-test-placeholder" not in response.text
     assert settings.token not in response.text

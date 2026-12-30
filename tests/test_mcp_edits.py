@@ -130,10 +130,6 @@ async def test_section_interview(host, monkeypatch, server, delegated, provider)
     client.openai = client.ollama = AsyncMock(side_effect=script)
     host.model.generate.side_effect = client.generate
 
-    async def choose(text, config, candidates, active):
-        return {"action": "continue", "topic_id": active["id"], "title": "Inventory"}
-
-    host.model.choose_topic.side_effect = choose
     async with await chat(host) as ws:
         first = await send(
             ws, text=f"Update Inventory in {server} section by section", new_chat=True

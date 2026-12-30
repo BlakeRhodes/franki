@@ -18,10 +18,6 @@ def use_model(fixture, script):
     client.openai = client.ollama = AsyncMock(side_effect=script)
     fixture.model.generate.side_effect = client.generate
 
-    async def choose(text, config, candidates, active):
-        return {"action": "continue", "topic_id": active["id"], "title": "Supplies"}
-
-    fixture.model.choose_topic.side_effect = choose
     return client.openai
 
 
@@ -215,7 +211,6 @@ async def test_missing_evidence_stops_both_agents(host, monkeypatch, delegate): 
         assert model.await_count == 2 + int(delegate)
         session.call_tool.assert_awaited_once()
         assert not host.receiver.confirmations.valid()
-        assert host.model.choose_topic.await_count == 0
 
 
 async def test_no_fallback_after_active_write(tmp_path, monkeypatch):
@@ -265,7 +260,7 @@ async def test_restart_inspects_fresh_values_without_replaying_history(host, mon
     )
 
 
-async def test_chat_to_browser_voice_rereads_and_approves_on_voice(host, monkeypatch):  # noqa: F811
+async def test_browser_voice_rereads_and_approves_only_on_voice(host, monkeypatch):  # noqa: F811
     session = configure(host.receiver.settings, monkeypatch, "journal")
     session.call_tool.side_effect = [
         outline(),
@@ -285,8 +280,10 @@ async def test_chat_to_browser_voice_rereads_and_approves_on_voice(host, monkeyp
         ],
     )
     async with await chat(host) as ws:
-        first = await send(ws, text=f"Update {PATH} in journal section by section", new_chat=True)
-        assert "Devices" in first["text"]
+        await say(host, f"Update {PATH} in journal section by section")
+        await play(host.ws)
+        assert "Devices" in host.speech.synthesizer.calls[-1]
+        await host.speech.queue.join()
         await say(host, "Tester is used at the bench")
         await play(host.ws)
         assert "Devices" in str(model.await_args_list[1].args[0][-1])
@@ -324,7 +321,7 @@ async def test_discard_ineligible_tasks(host, monkeypatch, remove):  # noqa: F81
             assert "stopped" in (await send(ws, text="cancel"))["text"]
         else:
             settings.data["response"]["share_memory"] = False
-        assert book.eligible(host.store, settings, settings.response, "yes") is None
+        book.prune(host.store, settings, settings.response)
         assert not book.tasks
 
 
@@ -407,3 +404,43 @@ async def test_navigation_does_not_supply_edit_details(host, monkeypatch):  # no
         assert "current section is Devices" in (await send(ws, text="okay, section two"))["text"]
         assert model.await_count == 3
         session.call_tool.assert_awaited_once()
+
+
+async def test_voice_recall_keeps_unfinished_edit_in_original_conversation(host, monkeypatch):  # noqa: F811
+    from test_memory import Clock
+
+    clock = Clock()
+    host.store.clock = clock
+    session = configure(host.receiver.settings, monkeypatch, "journal")
+    session.call_tool.side_effect = [outline()]
+    model = use_model(
+        host,
+        [tool("journal__get_note_outline", {"path": PATH}), reply("What details for Devices?")],
+    )
+    path = await say(host, f"Update {PATH} in journal section by section")
+    await play(host.ws)
+    await host.speech.queue.join()
+    book = host.receiver.responses.tasks
+    old = host.store.current_topic()["id"]
+    task = book.tasks[old]
+    assert task.phase == Phase.INFORMATION
+    entry = host.store.one("SELECT id FROM exchanges WHERE recording=?", path.name)
+    clock.now += 1800
+    model.side_effect = [
+        reply("Hello."),
+        tool("memory__search_memory", {"query": "journal", "kind": "conversation"}),
+        tool("memory__read_memory", {"memory_id": entry["id"]}),
+        reply("I asked for details about Devices."),
+    ]
+    await say(host, "Hello")
+    await play(host.ws)
+    await host.speech.queue.join()
+    new = host.store.current_topic()["id"]
+    assert new != old and not model.await_args.args[2].task.target.server
+    await say(host, "What was the unfinished journal task?")
+    await play(host.ws)
+    assert host.store.current_topic()["id"] == new
+    assert "Devices" in model.await_args.args[0][-1]["output"]
+    assert book.tasks == {old: task} and task.phase == Phase.INFORMATION
+    assert not host.receiver.confirmations.valid()
+    session.call_tool.assert_awaited_once()

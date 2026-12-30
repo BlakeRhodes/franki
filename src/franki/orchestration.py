@@ -134,14 +134,13 @@ class TaskBook:
         self.tasks = {}
         self.config = None
 
-    def eligible(self, store, settings, config, text):
+    def prune(self, store, settings, config):
         if settings.data is not self.config or not config.share_memory or not config.share_files:
             self.tasks.clear()
             self.config = settings.data
         if not self.tasks:
-            return None
-        topics = {row["id"]: row for row in store.active_topics(config.sharing_mask)}
-        followup = None
+            return
+        topics = {row["id"] for row in store.active_topics(config.sharing_mask)}
         for cid, state in list(self.tasks.items()):
             if cid not in topics or state.phase in {Phase.COMPLETED, Phase.CANCELLED}:
                 del self.tasks[cid]
@@ -154,10 +153,6 @@ class TaskBook:
             )
             if not state.sources.issubset(row["recording"] for row in sources):
                 del self.tasks[cid]
-                continue
-            if topics[cid]["state"] == "active" and FOLLOWUP.fullmatch(phrase(text)):
-                followup = cid
-        return followup
 
     def start(self, store, context, text, timing, config, servers):
         cid = context.topic["id"]
@@ -207,7 +202,7 @@ class TaskBook:
                 shared
                 and servers
                 and RESUME.search(text)
-                and context.route in {"resume", "continue"}
+                and context.session in {"resume", "continue"}
             ):
                 # User messages can identify an objective. They can't prove a past operation.
                 rows = store.rows(

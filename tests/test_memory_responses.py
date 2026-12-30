@@ -91,7 +91,6 @@ async def test_no_provider_archives_transcripts_immediately_without_inventing_a_
         await worker.queue.join()
         assert worker.result(first)["status"] == "not_configured"
         client.generate.assert_not_called()
-        client.choose_topic.assert_not_called()
         assert not store.active_topics()
         assert len(store.search("")["matches"]) == 2
         (match,) = store.search("north")["matches"]
@@ -169,47 +168,6 @@ async def test_openai_tool_roundtrip_executes_real_mcp_and_preserves_only_final_
     store = MemoryStore(tmp_path / "memory.sqlite3")
     assert store.search("green tea")["matches"]
     store.close()
-
-
-async def test_topic_router_receives_metadata_without_other_topics_messages(tmp_path, monkeypatch):
-    seen = []
-
-    def handle(req):
-        seen.append(json.loads(req.content))
-        return httpx.Response(
-            200,
-            json=response_output(
-                [
-                    final_message(
-                        json.dumps(
-                            {"action": "continue", "topic_id": "A", "title": "Office cables"}
-                        )
-                    )
-                ]
-            ),
-        )
-
-    mock_openai(monkeypatch, handle)
-    decision = await ResponseClient().choose_topic(
-        "Where did I leave it?",
-        ResponseSettings(api_key="test", character_prompt="Custom persona"),
-        [
-            {
-                "id": "office",
-                "title": "Office cables",
-                "last_active": 100,
-                "messages": "must-never-be-sent",
-            }
-        ],
-        {"id": "office"},
-    )
-    assert decision["topic_id"] == "office"
-    body = seen[0]
-    assert json.loads(body["input"])["topics"] == [{"id": "A", "title": "Office cables"}]
-    assert "must-never-be-sent" not in json.dumps(body)
-    assert "Custom persona" not in body["instructions"]
-    assert body["text"]["format"]["strict"]
-    assert body["store"] is False
 
 
 async def test_ollama_tool_roundtrip_uses_real_mcp_and_returns_final_only(tmp_path, monkeypatch):
@@ -302,17 +260,8 @@ async def test_voice_response_worker_topic_context_expiry_and_long_term_tool(tmp
     settings.save_response(config_body())
 
     class Model:
-        selected = None
-
         def __init__(self):
             self.histories = []
-
-        async def choose_topic(self, text, config, candidates, active):
-            return {
-                "action": "continue" if self.selected else "new",
-                "topic_id": self.selected,
-                "title": "Tea preferences",
-            }
 
         async def generate(self, text, config, history, toolbox):
             self.histories.append(history)
@@ -344,14 +293,12 @@ async def test_voice_response_worker_topic_context_expiry_and_long_term_tool(tmp
     await worker.start()
     await worker.queue.join()
     assert worker.result(first)["status"] == "completed"
-    model.selected = worker.result(first)["topic"]["id"]
     second = transcript(tmp_path, "second.wav", "Which tea?")
     worker.enqueue(second)
     await worker.queue.join()
     assert len(model.histories[1]) == 2
     assert TurnTiming.read(second)["metadata"]["history_turns"] == 1
     clock.now += TOPIC_TIMEOUT
-    model.selected = None
     third = transcript(tmp_path, "third.wav", "What tea do I prefer?")
     worker.enqueue(third)
     await worker.queue.join()
@@ -471,9 +418,6 @@ async def test_automatic_private_result_is_spoken_locally_and_excluded_from_hist
 
     store = MemoryStore(data / "memory.sqlite3")
     model = ResponseClient()
-    model.choose_topic = AsyncMock(
-        return_value={"action": "new", "topic_id": None, "title": "Reading"}
-    )
     worker = ResponseWorker(data, settings, model, conversations=Conversations(store))
     voice = worker.confirmations = VoiceConfirmations(settings)
     voice.begin(object())
@@ -521,7 +465,6 @@ async def test_retry_updates_archive_once_without_reopening_topic_or_getting_too
         result = await worker.answer("Earlier question", settings.response, path, {})
         assert result == "Revised answer"
         client.generate.assert_awaited_once_with("Earlier question", settings.response)
-        client.choose_topic.assert_not_called()
         (updated,) = store.search("")["matches"]
         assert updated["id"] == saved["id"] and updated["created_at"] == saved["created_at"]
         assert "Revised" in updated["excerpt"]
@@ -553,74 +496,59 @@ async def test_file_followup_uses_selected_conversation_target(tmp_path, monkeyp
     original = "| A | 1 |\n| B | 2 |"
     updated = original.replace("A", "🌭").replace("B", "🌭")
     requests = []
-    routes = []
     create = "Create a Markdown table of alphabet letters in my home directory."
     edit = "Now replace the letters with hot dog emojis."
 
     def handle(req):
         body = json.loads(req.content)
-        if "text" in body:
-            routes.append(json.loads(body["input"]))
-            title = "Home directory" if len(routes) == 1 else "Hot dog emojis"
-            output = [
-                final_message(
-                    json.dumps(
-                        {
-                            "topic_id": routes[-1]["active_topic_id"],
-                            "action": "continue" if len(routes) > 1 else "new",
-                            "title": title,
-                        }
-                    )
-                )
+        assert "text" not in body
+        messages = body["input"]
+        requests.append(messages)
+
+        def call(command):
+            return [
+                {
+                    "type": "function_call",
+                    "id": "fc_test",
+                    "call_id": f"call_{len(requests)}",
+                    "name": "computer__run_command",
+                    "arguments": json.dumps({"command": command}),
+                    "status": "completed",
+                }
             ]
-        else:
-            messages = body["input"]
-            requests.append(messages)
 
-            def call(command):
-                return [
-                    {
-                        "type": "function_call",
-                        "id": "fc_test",
-                        "call_id": f"call_{len(requests)}",
-                        "name": "computer__run_command",
-                        "arguments": json.dumps({"command": command}),
-                        "status": "completed",
-                    }
-                ]
-
-            match len(requests):
-                case 1:
-                    output = call(f"printf %s {shlex.quote(original)} > Frankie.md")
-                case 2:
-                    assert json.loads(messages[-1]["output"])["ok"]
-                    output = call("cat -- Frankie.md")
-                case 3:
-                    assert json.loads(messages[-1]["output"])["result"]["stdout"] == original
-                    output = [final_message("I created the alphabet table.")]
-                case 4:
-                    assert messages[0] == {"role": "user", "content": create}
-                    assert messages[-1] == {"role": "user", "content": edit}
-                    summary = messages[1]["content"]
-                    assert "I created the alphabet table." in summary
-                    assert "computer__run_command" in summary and "created" in summary
-                    assert original not in summary and "printf" not in summary
-                    activity = json.loads(summary.split("historical data): ")[1])
-                    (created,) = activity[0]["created"]
-                    assert created == str(target)
-                    output = call(f"cat -- {shlex.quote(created)}")
-                case 5:
-                    assert json.loads(messages[-1]["output"])["result"]["stdout"] == original
-                    output = call(f"printf %s {shlex.quote(updated)} > {shlex.quote(str(target))}")
-                case 6:
-                    assert json.loads(messages[-1]["output"])["result"]["modified"] == [str(target)]
-                    assert messages[2]["content"] == edit
-                    output = call("cat -- Frankie.md")
-                case 7:
-                    assert json.loads(messages[-1]["output"])["result"]["stdout"] == updated
-                    output = [final_message("I replaced the letters and checked the table.")]
-                case _:
-                    pytest.fail("Unexpected model request")
+        match len(requests):
+            case 1:
+                output = call(f"printf %s {shlex.quote(original)} > Frankie.md")
+            case 2:
+                assert json.loads(messages[-1]["output"])["ok"]
+                output = call("cat -- Frankie.md")
+            case 3:
+                assert json.loads(messages[-1]["output"])["result"]["stdout"] == original
+                output = [final_message("I created the alphabet table.")]
+            case 4:
+                assert messages[0] == {"role": "user", "content": create}
+                assert messages[-1] == {"role": "user", "content": edit}
+                summary = messages[1]["content"]
+                assert "I created the alphabet table." in summary
+                assert "computer__run_command" in summary and "created" in summary
+                assert original not in summary and "printf" not in summary
+                activity = json.loads(summary.split("historical data): ")[1])
+                (created,) = activity[0]["created"]
+                assert created == str(target)
+                output = call(f"cat -- {shlex.quote(created)}")
+            case 5:
+                assert json.loads(messages[-1]["output"])["result"]["stdout"] == original
+                output = call(f"printf %s {shlex.quote(updated)} > {shlex.quote(str(target))}")
+            case 6:
+                assert json.loads(messages[-1]["output"])["result"]["modified"] == [str(target)]
+                assert messages[2]["content"] == edit
+                output = call("cat -- Frankie.md")
+            case 7:
+                assert json.loads(messages[-1]["output"])["result"]["stdout"] == updated
+                output = [final_message("I replaced the letters and checked the table.")]
+            case _:
+                pytest.fail("Unexpected model request")
         return httpx.Response(200, json=response_output(output))
 
     mock_openai(monkeypatch, handle)
@@ -651,8 +579,6 @@ async def test_file_followup_uses_selected_conversation_target(tmp_path, monkeyp
         worker.conversations = Conversations(store)
         timing, second, _ = await record(edit, "atom-bbbb0000.wav")
         assert first["topic"]["id"] == second["topic"]["id"]
-        assert routes[1]["active_topic_id"] == routes[1]["topics"][0]["id"]
-        assert str(target) in routes[1]["topics"][0]["recent"][1]["content"]
         assert second["confirmation"] == "requested"
         assert target.read_text() == original
         assert voice.action.tool == "run_command" and voice.action.server == "computer"
@@ -673,7 +599,7 @@ async def test_file_followup_uses_selected_conversation_target(tmp_path, monkeyp
         assert "computer__run_command" in history
         assert "printf" not in history and "🌭" not in history
         assert not store.history(first["topic"]["id"], None, mask=0).messages
-        assert len(requests) == (7 if approved else 5) and len(routes) == 2
+        assert len(requests) == (7 if approved else 5)
     finally:
         voice.reset()
         store.close()
@@ -694,8 +620,10 @@ async def test_automatic_recall_reaches_only_current_user_input_and_respects_rev
     )
     store = MemoryStore(tmp_path / "memory.sqlite3")
     saved = store.remember("Plants", "Juniper grows on the balcony.")
-    topic = store.select_topic(None, "Herbs")
+    topic, _ = store.select_voice(3)
     store.archive_turn(topic, "atom-0123abcd.wav", "Basil", "Use the sunny shelf.")
+    other = store.select_topic(None, "Unrelated garden")
+    store.archive_turn(other, "chat-other.json", "Juniper", "On the roof.")
     calls = []
     if provider == "openai":
 
@@ -733,15 +661,14 @@ async def test_automatic_recall_reaches_only_current_user_input_and_respects_rev
         monkeypatch.setattr(responses, "ClientSession", session)
 
     agent = ResponseClient()
-    agent.choose_topic = AsyncMock(
-        return_value={"action": "continue", "topic_id": topic["id"], "title": "Plants"}
-    )
     worker = ResponseWorker(tmp_path, settings, agent, conversations=Conversations(store))
     text = "Where is Juniper?"
     turn = TurnTiming(tmp_path / "atom-abcd1234.wav", "capture_end_received")
     token = current.set(turn)
     try:
         await worker.answer(text, settings.response, turn.recording, {})
+        assert len(calls) == 1
+        assert "Unrelated garden" not in str(calls) and "On the roof" not in str(calls)
         instructions, messages = calls[0]
         assert "balcony" not in instructions and "balcony" in messages[-1]["content"]
         assert messages[-1]["role"] == "user" and messages[-1]["content"].endswith(text)
@@ -757,8 +684,8 @@ async def test_automatic_recall_reaches_only_current_user_input_and_respects_rev
         settings.save_response(config_body(provider=provider, share_memory=False))
         await worker.answer(text, settings.response, tmp_path / "new.wav", {})
         assert calls[1][1] == [{"role": "user", "content": text}]
-        assert turn.data["metadata"]["context"]["route"] == "disabled"
-        agent.choose_topic.assert_awaited_once()
+        assert turn.data["metadata"]["context"]["session"] == "private"
+        assert len(calls) == 2
     finally:
         current.reset(token)
         store.close()

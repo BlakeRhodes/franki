@@ -173,6 +173,7 @@
           <button type="button" aria-controls="config-conversation">Conversation &amp; memory</button>
           <button type="button" aria-controls="config-semantic">Semantic search</button>
           <button type="button" aria-controls="config-privacy">Provider privacy</button>
+          <button type="button" aria-controls="recording-settings">Voice recording</button>
           <button type="button" aria-controls="working-sounds">Working sounds</button>
           <button type="button" aria-controls="retention">Storage and retention</button>
           <button type="button" aria-controls="feature-flags">Feature flags</button>
@@ -222,7 +223,7 @@
             <label class="checkbox"><input type="checkbox" id="share-files"> Share file contents and external tool results</label>
             <label class="checkbox"><input type="checkbox" id="share-commands"> Share command output with the reply provider</label>
             <label class="checkbox"><input type="checkbox" id="share-memory"> Share saved memories, topic titles and earlier conversation history</label>
-            <p class="hint">While memory sharing is on, Franki can use the selected conversation, learned knowledge and relevant archive excerpts. The reply provider also routes requests and maintains memory in the background. Larger requests can increase model charges. See <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">how memory works</a>.</p>
+            <p class="hint">With sharing on, Franki uses the current conversation and relevant learned knowledge. Ask about past discussions to search earlier exchanges. Larger requests can increase model charges. See <a href="/docs/memory.md" target="_blank" rel="noopener noreferrer">how memory works</a>.</p>
             <p class="hint">Disabling a category also hides older entries that may contain it. External tools require file sharing. Unless both file and command sharing are on, a shell call ends the request with a local reply.</p>
           </fieldset>
           <div class="config-save">
@@ -238,7 +239,8 @@
             <input type="number" id="timeout-duration" min="1" max="100000" required value="6">
             <select id="timeout-unit" aria-label="Time unit"><option>minutes</option><option selected>hours</option><option>days</option></select>
           </div>
-          <p class="hint">Each conversation has its own timer. Shortening this period can archive conversations immediately. Archived conversations stay searchable and cannot be resumed.</p>
+          <p class="hint">Talk and Echo share a voice thread. After 30 minutes without a voice message, the next one starts a new thread. Say “Start a new conversation” to reset sooner.</p>
+          <p class="hint">This setting controls Saved chats (default 6 hours). A shorter timeout also ends voice threads sooner. Shortening it can archive conversations immediately. Archived conversations stay searchable through memory and cannot be resumed.</p>
           <p class="hint">With memory sharing enabled, the reply provider summarizes conversations and extracts supported facts in the background. These calls may incur charges.</p>
           <button type="submit">Save duration</button>
           <p id="timeout-status" role="status"></p>
@@ -283,6 +285,21 @@
             </div>
           </fieldset>
           <p id="flag-status" role="status"></p>
+        </form>
+        <form id="recording-settings" hidden>
+          <h3>Voice recording</h3>
+          <label for="recording-duration">Maximum audio prompt length</label>
+          <div class="model-fields">
+            <input id="recording-duration" type="number" min="1" max="10" required value="3">
+            <select id="recording-unit" aria-label="Recording time unit">
+              <option value="60">minutes</option>
+              <option value="1">seconds</option>
+            </select>
+          </div>
+          <p class="hint">Choose 1 second to 10 minutes. The default is 3 minutes. Talk and Echo send the recording automatically at the limit.</p>
+          <p class="hint">Tap to send after a pause, or hold to keep recording through pauses. If your Echo stops at 29 seconds, <a href="/docs/firmware.md" target="_blank" rel="noopener noreferrer">update its firmware</a>.</p>
+          <button id="save-recording" type="submit" disabled>Save recording limit</button>
+          <p id="recording-status" role="status"></p>
         </form>
         <form id="working-sounds" hidden>
           <fieldset id="sound-controls" disabled>
@@ -386,8 +403,8 @@
   </section>
   </div>
 </main>
-<script src="/static/talk.js?v=memory3"></script>
+<script src="/static/talk.js?v=recording1"></script>
 <script src="/static/chat.js?v=2"></script>
-<script src="/static/app.js?v=chat1"></script>
+<script src="/static/app.js?v=recording1"></script>
 </body>
 </html>

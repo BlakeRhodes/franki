@@ -44,7 +44,7 @@ function timingView(timing) {
   const labels = {
     transcription_queue:'Transcription queue wait', transcription:'Transcription',
     whisper_load:'Whisper loading (within transcription)', response_queue:'Response queue wait',
-    topic_selection:'Topic selection', mcp_connect:'Tool connections and discovery',
+    conversation_context:'Conversation history and knowledge', mcp_connect:'Tool connections and discovery',
     answer_generation:'Answer generation, including tools',
     model_requests:'Model requests (within answer)', tool_calls:'Tool calls (within answer)',
     speech_queue:'Speech queue wait', speech_synthesis:'Speech synthesis',
@@ -198,32 +198,35 @@ function logEntries(records, events, pending = null, notices = []) {
     const usage = meta.resources;
     if (usage && usage.reason !== 'running') log(answered, 'INFO', 'agent', usageSummary(usage));
     const selection = meta.context;
-    if (reply?.topic_routing_error) log(ready, 'WARN', 'topic', selection ?
-      'Routing failed. Started a fresh conversation.' : 'Routing failed, started fresh context');
     if (selection) {
-      if (selection.route === 'disabled') {
+      if (selection.session === 'private') {
         log(ready, 'INFO', 'context', 'Memory sharing off · no prior context sent');
       } else {
         const count = n => n.toLocaleString('en-US');
-        const route = {continue:'continued', resume:'resumed', new:'new conversation', retry:'retry', clarify:'clarification', fallback:'routing fallback'}[selection.route];
+        const duration = seconds => seconds % 3600 === 0
+          ? count(seconds / 3600) + ' h' : count(seconds / 60) + ' min';
+        const action = {continue:'Continued', resume:'Resumed', new:'New', retry:'Retried'}[selection.session];
+        const channel = selection.voice_seconds ? 'voice conversation' : 'chat';
         const parts = [
-          route, selection.recent + ' recent',
+          action ? action + ' ' + channel + ' ' + selection.conversation : 'Conversation history',
+          selection.recent + ' recent',
           selection.actions + (selection.actions === 1 ? ' completed tool' : ' completed tools'),
-          selection.memories.length + (selection.memories.length === 1 ? ' memory match' : ' memory matches'),
+          selection.memories.length + (selection.memories.length === 1 ? ' knowledge match' : ' knowledge matches'),
           '≈' + count(selection.tokens) + ' / ' + count(selection.budget) + ' history tokens',
         ];
         if (selection.summary) parts.push('summary included');
-        if (selection.semantic) parts.push(selection.semantic + ' · retrieval ' + selection.retrieval_ms + ' ms');
-        if (selection.candidates?.length) log(ready, 'DEBUG', 'context', 'Ranked candidates  ' + selection.candidates.join(' '));
+        if (selection.semantic) parts.push('semantic search ' + selection.semantic + ' · retrieval ' + selection.retrieval_ms + ' ms');
         if (selection.trimmed) parts.push('oldest exchanges omitted');
         if (selection.summarized_changes) parts.push(selection.summarized_changes + ' earlier file changes summarized');
+        if (selection.voice_seconds) parts.push('new voice thread after ' + duration(selection.voice_seconds) + ' idle');
+        if (selection.archive_seconds) parts.push('archive after ' + duration(selection.archive_seconds) + ' idle');
         log(ready, 'INFO', 'context', parts.join(' · '));
         if (selection.recordings.length) log(ready, 'DEBUG', 'context',
           'Latest included recording IDs, newest first  ' + selection.recordings.join(' '));
         if (selection.memories.length) log(ready, 'DEBUG', 'context',
-          'Retrieved memory IDs  ' + selection.memories.join(' '));
+          'Retrieved knowledge IDs  ' + selection.memories.join(' '));
         if (selection.recall_error) log(ready, 'WARN', 'context',
-          'Archive search unavailable. Used conversation history only.');
+          'Knowledge lookup unavailable. Used conversation history only.');
       }
     }
     // Older attempts stored only the final trace. Never date those calls as
@@ -683,7 +686,7 @@ async function refresh() {
     talk.update(data);
     if (proposal === chat.proposal) chat.update(data.confirmation);
     field('active-conversation').textContent = data.conversation ?
-      'Active · ' + data.conversation.title + ' · expires ' + new Date(data.conversation.expires_at*1000).toLocaleString() :
+      'Active · ' + data.conversation.title + ' · archives ' + new Date(data.conversation.expires_at*1000).toLocaleString() :
       'No active conversation';
     if (!field('panel-franki').hidden && !field('config-semantic').hidden) {
       try { renderIndex((await readJson(await api('/memory/settings'))).index); }
@@ -796,6 +799,30 @@ function showProvider() {
     ? 'Ollama receives the transcript and permitted context. Ollama cloud models may send these off-device.'
     : 'OpenAI receives the transcript and permitted context. Audio transcription stays local. API use is billed separately from ChatGPT.';
 }
+
+const recordingDuration = field('recording-duration');
+const recordingUnit = field('recording-unit');
+const recordingStatus = field('recording-status');
+recordingUnit.onchange = () => { recordingDuration.max = 600 / Number(recordingUnit.value); };
+
+async function loadRecordingSettings() {
+  try {
+    const {max_seconds} = await readJson(await api('/recording-settings'));
+    recordingUnit.value = max_seconds % 60 === 0 ? '60' : '1';
+    recordingUnit.onchange();
+    recordingDuration.value = max_seconds / Number(recordingUnit.value);
+    field('save-recording').disabled = false;
+  } catch (error) { recordingStatus.textContent = error.message; }
+}
+
+field('recording-settings').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const seconds = Number(recordingDuration.value) * Number(recordingUnit.value);
+    await policyRequest('/recording-settings', {max_seconds:seconds});
+    recordingStatus.textContent = 'Limit saved. It applies to the next recording.';
+  } catch (error) { recordingStatus.textContent = error.message; }
+};
 
 const soundStatus = field('sound-status');
 const soundForm = field('working-sounds');
@@ -1347,6 +1374,7 @@ field('login').onsubmit = async event => {
     poll();
     loadResponseSettings();
     loadMemorySettings();
+    loadRecordingSettings();
     loadMcpSettings();
     manageFlags();
   } catch (error) { field('login-status').textContent = error.message; }

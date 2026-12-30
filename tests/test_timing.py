@@ -118,9 +118,8 @@ async def test_complete_voice_pipeline_measures_real_mcp_and_mocked_provider_req
     def handle(req):
         body = json.loads(req.content)
         requests.append(body)
-        if "text" in body:
-            output = [final_message(json.dumps({"topic_id": None, "title": "Office cables"}))]
-        elif len(requests) == 2:
+        assert "text" not in body
+        if len(requests) == 1:
             output = [
                 {
                     "type": "function_call",
@@ -206,22 +205,21 @@ async def test_complete_voice_pipeline_measures_real_mcp_and_mocked_provider_req
         stages = result["stages"]
         assert stages["model_requests"]["calls"] == 2
         resources = result["metadata"]["resources"]
-        assert resources["model_requests"] == len(requests) == 3
+        assert resources["model_requests"] == len(requests) == 2
         calls = [e["message"] for e in result["events"] if e.get("call")]
         starts = [m for m in calls if m.startswith("Model request") and m.endswith("started")]
-        assert len(starts) == 3
-        assert "topic selection" in starts[0]
+        assert len(starts) == 2
         assert all("openai" in m for m in starts)
         assert any("Whisper transcription · returned" in m for m in calls)
         assert any("Piper speech synthesis · returned" in m for m in calls)
         assert resources["tool_attempts"] == 1
-        assert resources["input_tokens"] == 60 and resources["output_tokens"] == 9
+        assert resources["input_tokens"] == 40 and resources["output_tokens"] == 6
         assert stages["tool_calls"]["calls"] == 1
         assert {
             "transcription_queue",
             "transcription",
             "response_queue",
-            "topic_selection",
+            "conversation_context",
             "mcp_connect",
             "answer_generation",
             "speech_queue",

@@ -14,6 +14,9 @@ from franki.retention import DEFAULTS, validate
 from franki.security import Audit
 from franki.storage import write_private
 
+DEFAULT_RECORDING_SECONDS = 3 * 60
+MAX_RECORDING_SECONDS = 10 * 60
+
 OPENAI_MODELS = (
     "gpt-6.3-astra",
     "gpt-6.2-sol",
@@ -29,6 +32,12 @@ DEFAULT_CHARACTER = (
     "you need one. Your replies are spoken aloud through the ATOM Echo. Use plain spoken "
     "language without Markdown or other visual formatting."
 )
+
+
+def validate_recording_seconds(seconds: int) -> int:
+    if type(seconds) is not int or not 1 <= seconds <= MAX_RECORDING_SECONDS:
+        raise ValueError(f"Choose a whole number of seconds from 1 to {MAX_RECORDING_SECONDS}.")
+    return seconds
 
 
 def validate_ollama_url(url: str) -> str:
@@ -117,6 +126,15 @@ class Settings:
         self.data = json.loads(self.path.read_text()) if self.path.exists() else {}
         if "device_token" not in self.data:
             self.save(secrets.token_urlsafe(32))
+
+    @property
+    def recording_seconds(self):
+        return validate_recording_seconds(
+            self.data.get("recording_seconds", DEFAULT_RECORDING_SECONDS)
+        )
+
+    def save_recording_limit(self, seconds):
+        self._save_live_setting("recording_seconds", validate_recording_seconds(seconds))
 
     @property
     def working_sounds(self):
@@ -363,14 +381,14 @@ class Settings:
     def semantic(self):
         return SemanticSettings(**self.data.get("semantic", {}))
 
-    def _save_memory_setting(self, name, value):
-        # A timeout or embedding change does not alter the pending tool approval.
+    def _save_live_setting(self, name, value):
+        # These settings apply to future requests without invalidating pending approval.
         write_private(self.path, json.dumps({**self.data, name: value}, ensure_ascii=False))
         self.data[name] = value
 
     def save_semantic(self, values):
         config = self.semantic.updated(values)
-        self._save_memory_setting("semantic", asdict(config))
+        self._save_live_setting("semantic", asdict(config))
 
     @property
     def conversation(self):
@@ -391,4 +409,4 @@ class Settings:
             or values["unit"] not in ("minutes", "hours", "days")
         ):
             raise ValueError("Choose a positive whole duration and a unit.")
-        self._save_memory_setting("conversation", dict(values))
+        self._save_live_setting("conversation", dict(values))

@@ -224,12 +224,10 @@ async def test_privacy_controls_cover_routes_context_search_and_lookup(tmp_path,
                 json.loads(await box.call("memory__search_memory", {"query": ""}))["error"]
                 == "denied"
             )
-        router = AsyncMock()
         context = await Conversations(store).prepare(
-            router, "current request", settings.response, "new.wav"
+            "current request", settings.response, "new.wav"
         )
         assert not context.history
-        router.choose_topic.assert_not_called()
         assert "hidden command" in store.read(hidden_id)["content"]
     finally:
         store.close()
@@ -283,7 +281,6 @@ async def test_local_archive_requires_sign_in_and_searches_without_provider(tmp_
                 bad = await ui.post("/memory/read", json=body, headers=headers)
                 assert bad.status == 400
             client.generate.assert_not_awaited()
-            client.choose_topic.assert_not_awaited()
         async with TestClient(TestServer(receiver.device_app())) as device:
             assert (await device.post("/memory/search", json={})).status == 404
     finally:

@@ -110,7 +110,7 @@ async def test_tap_roundtrip_accepts_release_before_first_frame_and_finishes_onc
         receiver, monkeypatch, [hello(), start(), tap(), *blocks(data), finish()]
     )
     await receiver.audio(request)
-    assert socket.sent[0] == {"type": "ready", "tap_to_talk": True}
+    assert socket.sent[0] == {"type": "ready", "tap_to_talk": True, "max_seconds": 180}
     assert [m["type"] for m in socket.sent] == ["ready", "finish", "captured"]
     path = receiver.recordings / receiver.last_recording
     with wave.open(str(path)) as stream:
@@ -208,3 +208,46 @@ async def test_old_firmware_still_uses_the_original_handshake(tmp_path, monkeypa
     await receiver.audio(request)
     assert socket.sent[0] == {"type": "ready"}
     assert socket.sent[-1]["type"] == "captured"
+
+
+@pytest.mark.parametrize("limit", [None, 2, 240])
+async def test_hold_saves_full_configured_length(tmp_path, monkeypatch, limit):
+    receiver = Receiver(tmp_path)
+    if limit is not None:
+        receiver.settings.save_recording_limit(limit)
+    seconds = limit or 180
+    socket, request = connect(
+        receiver, monkeypatch, [hello(), start(), *blocks(bytes(seconds * RATE * 2)), finish()]
+    )
+    await receiver.audio(request)
+    ready, receipt = socket.sent
+    assert ready["max_seconds"] == seconds
+    assert receipt["seconds"] == seconds
+    with wave.open(str(receiver.recordings / receipt["recording"])) as stream:
+        assert stream.getnframes() == seconds * RATE
+
+
+async def test_recording_limit_enforced_on_host(tmp_path, monkeypatch):
+    receiver = Receiver(tmp_path)
+    receiver.settings.save_recording_limit(1)
+    socket, request = connect(
+        receiver, monkeypatch, [hello(), start(), *blocks(bytes(RATE * 2 + 2)), finish()]
+    )
+    await receiver.audio(request)
+    assert socket.closed and not receiver.last_recording
+
+
+async def test_long_recording_reserves_storage_before_start(tmp_path, monkeypatch):
+    from franki import retention
+
+    receiver = Receiver(tmp_path)
+    receiver.settings.save_retention({**retention.DEFAULTS, "storage_mib": 64})
+    with (receiver.recordings / "earlier.wav").open("wb") as stream:
+        stream.truncate(52 * retention.MIB)
+    socket, request = connect(receiver, monkeypatch, [hello(), start()])
+    await receiver.audio(request)
+    assert "storage full" in socket.sent[0]["message"]
+    receiver.settings.save_recording_limit(30)
+    socket, request = connect(receiver, monkeypatch, [hello(), start()])
+    await receiver.audio(request)
+    assert socket.sent[0]["max_seconds"] == 30

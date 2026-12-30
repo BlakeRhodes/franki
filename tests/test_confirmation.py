@@ -314,9 +314,6 @@ async def test_stale_turn_cannot_start_automatic_actions(flow, tmp_path, interru
         return "The request was interrupted."
 
     client = SimpleNamespace(
-        choose_topic=AsyncMock(
-            return_value={"action": "new", "topic_id": None, "title": "Folders"}
-        ),
         generate=generate,
     )
     worker = ResponseWorker(
@@ -369,7 +366,6 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
         pytest.fail("The model continued after proposing the overwrite")
 
     client = SimpleNamespace(
-        choose_topic=AsyncMock(return_value={"action": "new", "topic_id": None, "title": "Notes"}),
         generate=AsyncMock(side_effect=generate),
     )
     responses = ResponseWorker(
@@ -440,7 +436,6 @@ async def test_live_echo_capture_playback_and_approval_no_model_reinterpretation
             )
         )
         client.generate.assert_awaited_once()
-        client.choose_topic.assert_awaited_once()
     finally:
         for worker in workers:
             await worker.close()
@@ -452,9 +447,6 @@ async def test_ordinary_answers_without_a_pending_prompt_go_to_the_conversation(
     voice, registry, record, _ = flow
     store = MemoryStore(registry.database)
     client = SimpleNamespace(
-        choose_topic=AsyncMock(
-            return_value={"action": "new", "topic_id": None, "title": "Conversation"}
-        ),
         generate=AsyncMock(return_value="Continuing the conversation."),
     )
     worker = ResponseWorker(

@@ -63,7 +63,6 @@ async def test_text_turn_uses_history_and_retention_without_audio(host):
         third = await send(ws, text="5+5?", new_chat=True)
         assert third["text"] == "10" and third["conversation_id"] != first["conversation_id"]
         assert not host.model.generate.await_args.kwargs["history"]
-        host.model.choose_topic.assert_not_awaited()
 
     assert not host.speech.synthesizer.calls
     assert host.receiver.last_recording is None
@@ -101,7 +100,6 @@ async def test_tabs_stay_in_their_own_chat_until_explicit_selection(host):
             "Which device?",
         ]
         assert (await send(second, text="Hi"))["conversation_id"] == saved["id"]
-        host.model.choose_topic.assert_not_awaited()
 
 
 async def test_saved_chat_picker_and_sends_respect_expiry_and_sharing(host):
@@ -127,7 +125,6 @@ async def test_saved_chat_picker_and_sends_respect_expiry_and_sharing(host):
             assert "unavailable" in (await send(ws, text="Try", conversation_id=cid))["error"]
         assert "error" in await send(ws, text="Try", conversation_id=saved["id"], new_chat=True)
         host.model.generate.assert_not_awaited()
-        host.model.choose_topic.assert_not_awaited()
 
 
 async def test_chat_reconnect_and_disabled_memory(host):
@@ -148,7 +145,6 @@ async def test_chat_reconnect_and_disabled_memory(host):
             assert "conversation_id" not in private
             assert private["status"] == "completed"
             assert not host.model.generate.await_args.kwargs["history"]
-        host.model.choose_topic.assert_not_awaited()
 
 
 async def test_chat_uses_written_prompt_and_omits_echoed_tool_history(host):

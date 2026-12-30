@@ -83,7 +83,6 @@ async def host(tmp_path, monkeypatch):
     speaker = EchoSpeaker()
     speech = SpeechWorker(directory, speaker, SilentSynthesizer())
     model = SimpleNamespace(
-        choose_topic=AsyncMock(return_value={"topic_id": None, "title": "Browser test"}),
         generate=AsyncMock(return_value="I hear you."),
     )
     replies = ResponseWorker(directory, settings, model, speech.enqueue, Conversations(store))
@@ -252,3 +251,65 @@ async def test_browser_turn_does_not_leak_to_echo_on_retry(host):
     assert host.speech.enqueue(path, "Recovered reply") is False
     assert host.speech.result(path)["status"] == "offline"
     assert host.speech.queue.empty()
+
+
+async def test_browser_and_echo_share_voice_thread_across_typed_chat(host):
+    from test_browser_chat import chat, send
+
+    browser = await say(host, "Which city is in Italy?")
+    await play(host.ws)
+    await host.speech.queue.join()
+    async with await chat(host) as tab:
+        typed = await send(tab, text="What is a glacier?")
+    app = aiohttp.web.Application()
+    app.router.add_get("/audio", host.receiver.audio)
+    async with TestClient(TestServer(app)) as device:
+        headers = {"Authorization": "Bearer " + host.receiver.settings.token}
+        async with device.ws_connect("/audio", headers=headers) as echo:
+            await echo.send_json({"type": "hello", "protocol": 2, "playback": True})
+            host.texts.append("What color is a banana?")
+            await start(echo)
+            await echo.send_bytes(bytes(3200))
+            await echo.send_json({"type": "end"})
+            captured = await echo.receive_json(timeout=3)
+            assert captured["recording"].startswith("atom-")
+            await play(echo)
+    first = host.store.topic_for_recording(browser.name)
+    last = host.store.topic_for_recording(captured["recording"])
+    assert first["id"] == last["id"] != typed["conversation_id"]
+    assert [m["content"] for m in host.model.generate.await_args.kwargs["history"]] == [
+        "Which city is in Italy?",
+        "I hear you.",
+    ]
+
+
+async def test_recording_setting_is_private_and_applies_at_next_start(host):
+    client, headers = host.client, host.headers
+    url = "/recording-settings"
+    assert (await client.get(url)).status == 401
+    assert (
+        await client.post(
+            url, headers={"X-Franki-Session": headers["X-Franki-Session"]}, json={"max_seconds": 1}
+        )
+    ).status == 403
+    assert await (await client.get(url, headers=headers)).json() == {"max_seconds": 180}
+    for invalid in [True, 0, 601, 2.5, "60", None]:
+        response = await client.post(url, headers=headers, json={"max_seconds": invalid})
+        assert response.status == 400
+    await host.ws.send_json({"type": "start", "sample_rate": RATE})
+    assert (await host.ws.receive_json(timeout=3))["max_seconds"] == 180
+    settings = host.receiver.settings
+    epoch = settings.data
+    for seconds in (600, 1):
+        body = {"max_seconds": seconds}
+        result = await client.post(url, headers=headers, json=body)
+        assert result.status == 200 and await result.json() == body
+        assert Settings(settings.directory).recording_seconds == seconds
+        assert settings.data is epoch
+    # A shorter setting must not interrupt a recording already in progress.
+    for _ in range(11):
+        await host.ws.send_bytes(bytes(3200))
+    await host.ws.send_json({"type": "cancel"})
+    await host.ws.send_json({"type": "start", "sample_rate": RATE})
+    assert (await host.ws.receive_json(timeout=3))["max_seconds"] == 1
+    await host.ws.send_json({"type": "cancel"})

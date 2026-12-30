@@ -6,31 +6,35 @@ Chat, browser voice and the Echo share one local archive. With [memory sharing](
 - Choose **Saved chats** to open an eligible chat or voice conversation. Review the messages, then type your follow-up. A voice request or another tab can change which conversation is active on the host without changing your selection.
 - Signing in or reloading opens an empty view. If a conversation expires or sharing settings prevent access, choose a different chat or start a new one. You can still browse archived conversations in **Memory**.
 
-For Talk and the Echo, Franki chooses a conversation from what you say. Try “Help me plan a trip to Venice,” followed by “How about in May?” Switch subjects, then say “Let’s go back to the Venice trip.” Say “Start a new conversation” for a fresh start.
+## Talk and Echo
+
+With memory sharing on, Talk and the Echo share one voice conversation. Ask about a trip to Venice, switch to a recipe, then ask about train tickets. All three messages stay together, even if you change devices or restart the host.
+
+- Every voice message starts a new 30-minute countdown. At 30 minutes of silence, the next message starts a fresh conversation.
+- Say “Start a new conversation” to start fresh immediately. This also cancels a pending spoken approval.
+- Typing in Chat leaves the voice countdown alone, even if you open the voice conversation in **Saved chats**.
 
 ## Conversation & memory
 
-Open **Franki configuration → Conversation & memory**. Enter a whole number, select minutes, hours or days, then save the duration. The default is six hours.
+Open **Franki configuration → Conversation & memory** to change when inactive conversations leave **Saved chats**. Enter a whole number, select minutes, hours or days, then save. The default is six hours. A shorter archive period can end a voice conversation before its 30 minutes are up.
 
-- **Active** is the current conversation. Its title and expiration appear in **Memory**.
-- **Dormant** conversations can resume before their individual timers expire. Activity in a different conversation leaves their timers alone.
-- **Archived** conversations can supply relevant historical excerpts to a fresh conversation. Expiration is permanent. Lengthening the timeout later does not reopen them.
+- **Active** identifies the most recently used conversation on the host. Its title and archive deadline appear in **Memory**. Franki starts with a neutral title and updates it when a background summary is available.
+- **Dormant** conversations remain available in **Saved chats** until their own archive deadlines. For example, after an hour away you can still open the Venice conversation and type a follow-up with the default settings.
+- **Archived** conversations remain searchable. Shortening the timeout can archive conversations immediately. Lengthening it later cannot reopen them.
 
-For voice routing, the reply model sees short previews of the active conversation and up to five alternatives. It can ask for clarification. The answer receives only the selected conversation’s working history, including available summaries, pending tasks and recent complete exchanges. A fresh conversation has no earlier dialogue. Relevant knowledge and archived excerpts can still inform the answer. Provider capacity, tool schemas, the request and space for a reply determine how much fits.
+## Ask about a past discussion
+
+Try “What did we decide about the greenhouse yesterday?” Franki can search earlier exchanges by subject or date, then read a match and the messages around it. The answer stays in your current conversation. A search cannot resume an unfinished task or restore approval for an action.
+
+Franki automatically includes relevant learned knowledge. Only the current conversation supplies working history, including summaries, pending tasks and recent complete exchanges. The provider’s context window, available tools, request and space for the reply determine how much fits.
 
 ## Resuming unfinished work
 
-With memory and file sharing enabled, an unfinished edit follows its conversation across Chat, Talk and Echo. You can switch subjects and return to an eligible conversation. Short replies such as “check again” can continue its active task directly. A new conversation starts without the previous task. Complete an approval on the connection where it appeared.
+With memory and file sharing enabled, unfinished edits stay with their original conversation. Use “check again” in that conversation or open it in **Saved chats** and type a follow-up. A new conversation starts without the previous task. Approve actions on the original connection within 60 seconds.
 
 If Franki needs more information before changing something, answer her question in the same conversation. For example, if she asks where a new field belongs, you can say “A column in the Devices table. Leave the cells blank.” A simple “try again” repeats an outstanding question. For other blocked tasks you can say “Okay, try again.” Franki keeps the original assignment and includes the previous failure and your clarification on the retry. The specialist still needs fresh evidence and any required approval. If a change may have already run, use “check again” to verify it first.
 
-Franki keeps task progress in memory. Expiration, forgetting a supporting exchange, changes to sharing or connection settings, and restarting the host can discard it. After a restart, select the conversation in **Saved chats** or ask to resume by subject over voice. Franki can use a recent request in the selected conversation to identify the integration and inspect the current resource. Give the exact name or ID again if needed. Previous replies cannot establish whether a change succeeded.
-
-## Why does Franki ask for a topic on voice?
-
-If several conversations seem relevant or the selected one conflicts with the words in your question, Franki may ask “Which conversation did you mean?” This stops the request before Franki answers or uses tools. A common word shared with an older conversation can trigger the question unnecessarily.
-
-Name the subject and repeat the voice request, or select the conversation in **Saved chats** and type your question.
+Franki keeps task progress in memory. Expiration, forgetting a supporting exchange, changes to sharing or connection settings, and restarting the host can discard it. After a restart, continue an eligible voice thread or select the conversation in **Saved chats**. Franki can use a recent request in the selected conversation to identify the integration and inspect the current resource. Give the exact name or ID again if needed. Previous replies cannot establish whether a change succeeded.
 
 ## What Franki learns
 
@@ -38,7 +42,7 @@ Say “I prefer green tea in the morning.” After Franki finishes speaking, giv
 
 The reply provider can receive completed exchanges and related knowledge for summarization and extraction. These extra requests can incur charges. Franki looks for facts, preferences, relationships, decisions, project information and commitments. Each automatic entry links to supporting exchanges. Repetition can add evidence, a clear correction can replace an older entry, and conflicting information can be marked uncertain. Review sources before relying on a memory. Models can miss details or misinterpret a statement. Avoid sharing secrets.
 
-Turning off memory sharing disables automatic history, routing, learning and indexing. Franki still keeps a local archive. A private exchange remains unavailable to automatic recall. Pending eligible work can resume after restart. Completed tool names and observed file changes can accompany eligible history. Messages, transcripts and replies may contain private data.
+Turning off memory sharing disables conversation continuity, memory lookups, automatic learning and indexing. Franki still keeps a local archive. A private exchange remains unavailable to automatic recall. Eligible background jobs can resume after restart. Completed tool names and observed file changes can accompany eligible history. Messages, transcripts and replies may contain private data.
 
 ## Semantic search
 
@@ -59,7 +63,7 @@ Sign in to the host and open **Memory**. The local browser can read entries hidd
 - **Knowledge** shows learned information. Expand a record and follow a source link to inspect the original exchange.
 - **Search** offers local keyword, semantic or hybrid search. The last two send the query to the configured embedding provider when available. Hybrid combines keyword and vector rankings. Franki falls back to keywords when the provider is unavailable. Leave the query blank to browse by recency. Filter by type or the creation date on the host.
 
-Expand an exchange to inspect up to two neighboring turns on each side. Choose **Open exchange** to see a full entry. Use **Previous** and **Next** to page through results. **Debug log → Context** shows routing, history size, retrieval time, fallback and matches. Select **DEBUG+** to inspect ranked candidate IDs and matches.
+Expand an exchange to inspect up to two neighboring turns on each side. Choose **Open exchange** to see a full entry. Use **Previous** and **Next** to page through results. **Debug log → Context** shows the conversation ID prefix, inactivity periods, history size and knowledge matches. Select **DEBUG+** for included recording and knowledge IDs. Look under **Tools** for explicit memory searches and reads.
 
 ## Forget something
 

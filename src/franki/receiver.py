@@ -31,7 +31,7 @@ from franki.mcp_tools import HTTPMCPConnection, discover
 from franki.memory import MemoryStore
 from franki.policy import BLOCKED, RESTRICTED, external_decision
 from franki.responses import ResponseClient, ResponseError, ResponseWorker
-from franki.settings import ResponseSettings, Settings, validate_ollama_url
+from franki.settings import MAX_RECORDING_SECONDS, ResponseSettings, Settings, validate_ollama_url
 from franki.speech import EchoSpeaker, SpeechWorker
 from franki.timing import TurnTiming, current
 from franki.transcription import TranscriptionWorker
@@ -39,8 +39,7 @@ from franki.turns import VoiceTurns
 from franki.web_search import OPERATIONS, binding
 from franki.wireguard import Phone
 
-MAX_SECONDS = 30
-MAX_BYTES = RATE * 2 * MAX_SECONDS
+MAX_BYTES = RATE * 2 * MAX_RECORDING_SECONDS
 ROOT = Path(__file__).parent
 LOOPBACK = "127.0.0.1"
 LAN_RANGES = tuple(IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -91,7 +90,7 @@ class MinuteLimit:
 
 def wav_bytes(pcm: bytes, rate: int = RATE) -> bytes:
     if not pcm or len(pcm) % 2 or len(pcm) > MAX_BYTES:
-        raise ValueError("Recording must contain complete 16-bit samples, up to 30 seconds.")
+        raise ValueError("Invalid recording length or incomplete 16-bit samples.")
     output = io.BytesIO()
     with wave.open(output, "wb") as audio:
         audio.setnchannels(1)
@@ -171,13 +170,13 @@ class Receiver:
             self.turns.disconnect()
         self.confirmations.reset()
 
-    def capacity(self):
+    def capacity(self, recording_bytes=0):
         outstanding = sum(w.queue.qsize() + int(w.busy) for w in self.workers.values())
         if self.turns:
             outstanding += len(self.turns.running)
         if any(w.queue.full() for w in self.workers.values()):
             return "queue"
-        if not retention.has_capacity(self.settings, outstanding):
+        if not retention.has_capacity(self.settings, outstanding, recording_bytes):
             return "storage"
         return None
 
@@ -357,7 +356,10 @@ class Receiver:
                                     {"type": "error", "message": "Recording rate limit reached"}
                                 )
                                 continue
-                            if reason := self.capacity():
+                            # Freeze the limit for this capture, even if another tab saves a change.
+                            max_seconds = self.settings.recording_seconds
+                            max_bytes = max_seconds * RATE * 2
+                            if reason := self.capacity(max_bytes):
                                 self.audit.record(
                                     "capacity",
                                     reason,
@@ -384,6 +386,8 @@ class Receiver:
                             speaker.begin_capture()
                             started = asyncio.get_running_loop().time()
                             ready = {"type": "ready"}
+                            if browser or tap_to_talk:
+                                ready["max_seconds"] = max_seconds
                             if tap_to_talk:
                                 ready["tap_to_talk"] = True
                             await ws.send_json(ready)
@@ -395,7 +399,7 @@ class Receiver:
                             end_received = perf_counter()
                             if browser_client:
                                 browser_client.stop()
-                            if reason := self.capacity():
+                            if reason := self.capacity(len(pcm)):
                                 pcm = None
                                 reset_capture()
                                 self.audit.record(
@@ -471,8 +475,8 @@ class Receiver:
                     if (
                         pcm is None
                         or len(message.data) % 2
-                        or len(pcm) + len(message.data) > MAX_BYTES
-                        or asyncio.get_running_loop().time() - started > MAX_SECONDS + 5
+                        or len(pcm) + len(message.data) > max_bytes
+                        or asyncio.get_running_loop().time() - started > max_seconds + 5
                     ):
                         pcm = None
                         await ws.close(code=1008, message=b"Invalid audio or recording too long")
@@ -598,6 +602,17 @@ class Receiver:
                     ),
                 }
             )
+
+        async def recording_settings(request):
+            if request.method == "POST":
+                try:
+                    body = await request.json()
+                    if not isinstance(body, dict) or set(body) != {"max_seconds"}:
+                        raise ValueError("Supply the maximum recording length in seconds.")
+                    self.settings.save_recording_limit(body["max_seconds"])
+                except ValueError as error:
+                    return web.json_response({"error": str(error)}, status=400)
+            return web.json_response({"max_seconds": self.settings.recording_seconds})
 
         async def working_sounds(request):
             try:
@@ -983,6 +998,8 @@ class Receiver:
         app.router.add_static("/static/", ROOT / "static")
         app.router.add_get("/settings", settings)
         app.router.add_post("/settings", settings)
+        app.router.add_get("/recording-settings", recording_settings)
+        app.router.add_post("/recording-settings", recording_settings)
         app.router.add_get("/working-sounds", working_sounds)
         app.router.add_post("/working-sounds", working_sounds)
         app.router.add_post("/working-sounds/preview", working_sounds)

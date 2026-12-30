@@ -39,7 +39,9 @@ class BrowserVoice:
         if count < self.next_sample or self.task and not self.task.done():
             return
         self.next_sample = count + 3 * RATE
-        self.task = asyncio.create_task(self.preview(bytes(pcm), self.timing))
+        # Bound draft work on long prompts. The final transcript uses the full recording.
+        recent = bytes(memoryview(pcm)[-30 * RATE * 2 :])
+        self.task = asyncio.create_task(self.preview(recent, self.timing))
 
     def stop(self):
         if self.task:

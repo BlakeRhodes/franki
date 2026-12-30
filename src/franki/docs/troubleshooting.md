@@ -8,12 +8,12 @@ The newest lines are at the bottom. **Live** checks about once a second while th
 
 - **INFO+** shows the normal flow, warnings and errors. Choose **WARN+** or **ERROR** to narrow it down. **DEBUG+** adds stage times.
 - **Older** and **Newer** page through 20 requests at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
-- Choose **Model and tool calls** to follow numbered requests, including topic selection, specialist work and reply repairs. A start line appears before a result is available. Match the request ID and call number to the outcome and duration. Voice detection, transcription and speech synthesis also appear here. The model usage total counts language model calls.
+- Choose **Model and tool calls** to follow numbered requests, including replies, specialist work and reply repairs. A start line appears before a result is available. Match the request ID and call number to the outcome and duration. Voice detection, transcription and speech synthesis also appear here. The model usage total counts language model calls.
 - Choose **Tools** to see available tools, numbered calls and outcomes. Match a start and completion by request ID and call number. A denied call never ran. For a confirmation, use the buttons in the originating chat or reply by voice on the original device. Retries and startup recovery have no tools.
 - For an external lookup, check the entire request for a successful call to that server. Tool discovery lists available actions. The final model reply can have zero tool calls even when an earlier step used a tool.
 - Choose **Agent and working sounds** for request starts, checks and interruptions. **DEBUG+** includes working sound clips. If working sounds are missing during a voice request, open **Franki configuration → Working sounds** and try **Preview in browser** or **Preview on Echo** while idle. Check the volume, initial delay and [firmware](firmware.md). Quick replies skip grumbling.
 - Choose **Confirmations** to follow requests, playback, unclear replies, approvals, cancellations, expiries and outcomes. The highlighted `franki.confirm` line shows details while a decision is pending. When the action ends, the history keeps its status without the private arguments.
-- Choose **Context** to inspect the history selected for a conversation. The `franki.context` line shows recent exchanges, older topic history, tool summaries, archive matches and estimated history tokens. At **DEBUG+** the latest 12 included request IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
+- Choose **Context** to inspect the history selected for a conversation. The `franki.context` line shows the conversation ID prefix, voice and archive timeouts, recent exchanges, tool summaries, knowledge matches and estimated history tokens. Explicit searches for previous discussions appear under **Tools**. At **DEBUG+** the latest 12 included request IDs are listed newest first, along with any retrieved memory IDs. Compare them with the bracketed IDs and the [Memory tab](memory.md).
 - Times use the browser’s time zone. Older recordings may lack precise timings. A **Reply summary** at the response time means the call time is unknown. A retry replaces the previous attempt’s timing. New attempts have no event count limit. The log flags older histories that were truncated. [Response retention](operations.md) still applies.
 - **Security** and **Confirmations** show recent activity across requests. Their IDs identify connections, which can span multiple requests.
 
@@ -67,8 +67,10 @@ If recording ends as soon as you let go, check **ATOM Echo setup** for [tap to t
 | --- | --- |
 | Pause after speech | Franki heard about 2½ seconds of quiet. Hold the button to speak through longer pauses. |
 | No speech detected | The first six seconds passed without detected speech. Wait for red, then speak clearly near the Echo. |
-| Stopped on Echo | The Echo ended the recording, for example after a second tap or at the 29-second limit. |
+| Stopped on Echo | The Echo ended the recording, for example after a second tap or at the configured recording limit. |
 | automatic stop unavailable | Speech detection failed. Tap again while red to send, or use hold-to-talk for the next recording. |
+
+Check **Franki configuration → Voice recording** if a long question gets cut off. The default is three minutes. If only the Echo stops at 29 seconds, [update its firmware](firmware.md).
 
 If background voices keep the light red, tap again to send. The separate `franki.stt` status `no_speech` means transcription produced no usable text. A silent tap cannot approve or decline an action.
 
@@ -102,7 +104,7 @@ Franki checks pinned sizes and SHA-256 digests. If a named asset fails verificat
 
 For Chat, **DEBUG+** shows the time from message receipt to reply. For voice, **firstAudio** in `franki.speech` is the time in milliseconds from the host receiving the end of a fresh recording until the first playback acknowledgement. It approximates playback start. Retries measure from the new attempt. **playback** includes speaking time.
 
-At **DEBUG+**, compare queue waits, transcription, topic selection, MCP discovery, generation, synthesis and audio delivery. Model and tool calls are included in generation. First-use model loading is included in transcription or synthesis. Avoid adding substeps to their parents. Compare a cold start with a few similar follow-up requests.
+At **DEBUG+**, compare queue waits, transcription, context loading, MCP discovery, generation, synthesis and audio delivery. Model and tool calls are included in generation. First-use model loading is included in transcription or synthesis. Avoid adding substeps to their parents. Compare a cold start with a few similar follow-up requests.
 
 The latest attempt’s `.timing.json` stores elapsed seconds, stage counts, milestones and model metadata. The matching `.events.jsonl` records events as they happen. Missing acknowledgements are not successful playback. An unanswered or interrupted provider call can already have incurred charges.
 

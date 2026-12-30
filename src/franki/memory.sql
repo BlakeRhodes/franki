@@ -9,6 +9,12 @@ CREATE TABLE IF NOT EXISTS conversations (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS single_active ON conversations(state) WHERE state='active';
 CREATE INDEX IF NOT EXISTS expiry ON conversations(state,last_active);
+-- Typed tabs can activate any eligible conversation without moving the voice timer.
+CREATE TABLE IF NOT EXISTS voice_session (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    last_user_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS exchanges (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
     conversation_id TEXT REFERENCES conversations(id), recording TEXT UNIQUE NOT NULL,

@@ -89,7 +89,7 @@ Keep a trusted existing key unless it was exposed. Replace any key previously se
 
 If you pause while talking, Franki stops listening after about 2½ seconds of quiet. To stop recording and send early, tap again while the light is red. If Franki detects no speech in the first six seconds, she ends the recording. Background voices can delay automatic stopping.
 
-**Hold to talk.** For longer pauses, keep the button down while you speak. Hold for at least 0.8 seconds and release to send. Both modes have a **29-second recording limit**. Either works for [spoken confirmations](security.md). Only the words you say can approve an action.
+**Hold to talk.** For longer pauses, keep the button down while you speak. Hold for at least 0.8 seconds and release to send. Both modes send automatically at the limit under **Franki configuration → Voice recording** (three minutes by default). If your Echo still stops at 29 seconds, build and upload the current firmware once. Later adjustments apply at the start of the next recording. Both modes work for [spoken confirmations](security.md). Only the words you say can approve an action.
 
 The microphone starts after a button press and the receiver’s ready signal. The Linux host detects speech locally. Both the receiver and firmware must support tap to talk. With the Echo connected, check **ATOM Echo setup** for the available controls. If either side is older, use hold-to-talk until you upgrade.
 

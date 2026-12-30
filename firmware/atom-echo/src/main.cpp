@@ -13,7 +13,10 @@
 
 constexpr int BUTTON_PIN = 39;
 constexpr uint32_t SAMPLE_RATE = 16000;
-constexpr uint32_t MAX_RECORD_MS = 29000;
+constexpr uint32_t LEGACY_RECORD_SECONDS = 29;  // Older hosts reject audio beyond 30 s.
+constexpr uint32_t MAX_RECORD_SECONDS = 600;
+uint32_t recordSeconds = LEGACY_RECORD_SECONDS;
+uint32_t bytesRemaining = 0;
 Adafruit_NeoPixel led(1, 27, NEO_GRB + NEO_KHZ800);
 Preferences prefs;
 SecureEcho socketClient;
@@ -238,6 +241,9 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         } else if (kind == "ready" && state == State::Waiting) {
             sentAudio = false;
             tapSupported = event["tap_to_talk"] | false;
+            recordSeconds = event["max_seconds"] | LEGACY_RECORD_SECONDS;
+            if (!recordSeconds || recordSeconds > MAX_RECORD_SECONDS) recordSeconds = LEGACY_RECORD_SECONDS;
+            bytesRemaining = recordSeconds * SAMPLE_RATE * sizeof(int16_t);
             if (captureButton.recordingAllowed(tapSupported) && startMic()) {
                 setState(State::Recording);
                 if (captureButton.tapped()) listenUntilQuiet();
@@ -398,13 +404,16 @@ void loop() {
         uint8_t samples[1024];
         size_t count = 0;
         esp_err_t error = i2s_channel_read(mic, samples, sizeof(samples), &count, 60);
+        // The last DMA block can straddle the receiver's sample limit.
+        if (count > bytesRemaining) count = bytesRemaining;
         if (error != ESP_OK || (count > 0 && !socketClient.sendBIN(samples, count))) {
             stopMic();
             socketClient.disconnect();
             setState(State::Offline);
         } else {
             sentAudio |= count > 0;
-            if (millis() - stateSince >= MAX_RECORD_MS) finishRecording();
+            bytesRemaining -= count;
+            if (!bytesRemaining || millis() - stateSince >= recordSeconds * 1000) finishRecording();
         }
     } else if ((state == State::Waiting || state == State::Saving) && millis() - stateSince > 10000) {
         // Do not resend a possibly completed recording after an ambiguous timeout.

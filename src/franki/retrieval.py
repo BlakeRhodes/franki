@@ -156,7 +156,6 @@ def fused(*rankings):
     return sorted(scores, key=scores.get, reverse=True)
 
 
-DISCOVERY_MIN = 0.34
 RECALL_MIN = 0.52
 
 
@@ -172,25 +171,17 @@ def retrieve(
     offset=0,
     embedding=None,
     mode="keyword",
-    discovery=False,
-    exclude=None,
     vectors=None,
 ):
     """Filter both rankings in SQLite before fusion. Never export archive text to score it."""
     if mode not in ("keyword", "semantic", "hybrid"):
         raise ValueError("Unknown search mode.")
-    params = {"mask": mask, "recording": recording, "kind": kind, "skip": json.dumps(exclude or [])}
+    params = {"mask": mask, "recording": recording, "kind": kind}
     where = """(d.exposure & ~:mask)=0 AND (:recording IS NULL OR d.recording IS NOT :recording)
-        AND (:kind IS NULL OR d.kind=:kind) AND d.status!='superseded'
-        AND d.id NOT IN (SELECT value FROM json_each(:skip))"""
+        AND (:kind IS NULL OR d.kind=:kind) AND d.status!='superseded'"""
     if bounds:
         params["start"], params["end"] = bounds
         where += " AND d.created_at>=:start AND d.created_at<:end"
-    if discovery:
-        where += " AND d.conversation_id IN (SELECT id FROM conversations WHERE state!='archived' AND (exposure & ~:mask)=0)"
-    elif exclude is not None:
-        where += """ AND d.complete AND (d.kind='note' OR d.conversation_id IS NULL OR
-                  d.conversation_id IN (SELECT id FROM conversations WHERE state='archived'))"""
     if embedding is None or not query.strip():
         mode = "keyword"
     uri = path.absolute().as_uri() + "?mode=ro"
@@ -227,15 +218,10 @@ def retrieve(
                 WHERE {where} AND v.index_id=:idx AND d.origin>=:cutoff""",
                 params,
             )
-            ranks.append(
-                (vectors or CosineSearch()).rank(
-                    rows, vector, DISCOVERY_MIN if discovery else RECALL_MIN
-                )
-            )
+            ranks.append((vectors or CosineSearch()).rank(rows, vector, RECALL_MIN))
         ordered = fused(*ranks)
         matches = []
-        seen = set()
-        for identifier in ordered:
+        for identifier in ordered[offset:]:
             row = db.execute(
                 f"""SELECT d.id,d.kind,d.topic,d.created_at,d.updated_at,
                 d.conversation_id,d.status,substr(d.content,1,480) excerpt,d.origin
@@ -253,17 +239,6 @@ def retrieve(
                 ).fetchone()
                 if snippet:
                     entry["excerpt"] = snippet[0][:480]
-            if discovery:
-                key = row["conversation_id"]
-            elif exclude is not None:
-                key = row["excerpt"].casefold()
-            else:
-                key = identifier
-            if key in seen:
-                continue
-            seen.add(key)
-            if len(seen) <= offset:
-                continue
             matches.append(entry)
             if len(matches) > limit:
                 break

@@ -1,6 +1,6 @@
 # Models and privacy
 
-Open **Franki configuration → Model & character**. Choose one provider. Chat sends typed messages and displays written replies. For voice, Whisper transcribes English speech on the host and Piper reads the reply aloud. The selected model handles conversation routing, answers, summarization and knowledge extraction. Configure optional embeddings separately in [Semantic search](memory.md).
+Open **Franki configuration → Model & character**. Choose one provider. Chat sends typed messages and displays written replies. For voice, Whisper transcribes English speech on the host and Piper reads the reply aloud. The selected model handles answers, summarization and knowledge extraction. Configure optional embeddings separately in [Semantic search](memory.md).
 
 Use the sidebar or the menu at the top on smaller screens to switch to **Provider privacy**. You can move between sections without losing edits. **Save settings** applies model, character and privacy together.
 
@@ -10,7 +10,7 @@ Use the sidebar or the menu at the top on smaller screens to switch to **Provide
 2. Select **OpenAI** and a model your API project can access. The dropdown is a list built into Franki. Its default is `gpt-6.3-astra`. Selecting a name does not confirm account access.
 3. Enter the key in **OpenAI API key**. On later saves, leaving this blank preserves it. To clear it, select **Remove saved API key** and save.
 
-Franki uses the Responses API. Conversation routing and answering can make separate requests, with additional requests for tool results and verification. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
+Franki uses the Responses API. Franki chooses the conversation locally. Tool results, verification and background memory maintenance can involve additional requests. The [history budget](memory.md) is a ceiling. Long inputs can cost more. Check the context window and pricing for the model you select before extended sessions.
 
 ## Ollama
 
@@ -43,7 +43,7 @@ Both providers can make multiple model requests and tool calls in one conversati
 | --- | --- |
 | Share file contents and external tool results | Pauses external MCP tools. File reads and command results stay local for display or speech. |
 | Share command output with the reply provider | Keeps command results out of the model request, later history and retrieval. Command output can reach the model only when both file and command sharing are enabled. |
-| Share saved memories, topic titles and earlier conversation history | Omits the router preview, earlier exchanges, past tool summaries and automatic archive matches. Disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
+| Share saved memories, topic titles and earlier conversation history | Omits earlier exchanges, past tool summaries and learned knowledge. Disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
 
 Franki can send [documentation and local utility results](tools.md) to the reply model even when all three options are off. The utilities run locally. A remote reply model still receives the message or transcript and the tool results. She handles approvals locally. Those exchanges can still be archived and later shared as eligible conversation history.
 

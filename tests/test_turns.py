@@ -55,7 +55,6 @@ async def echo(tmp_path, monkeypatch, script, **options):
     speech = SpeechWorker(tmp_path, speaker, synth)
     store = MemoryStore(tmp_path / "memory.sqlite3")
     client = ResponseClient()
-    client.choose_topic = AsyncMock(return_value={"topic_id": None, "title": "A task"})
     client.openai = client.ollama = AsyncMock(side_effect=script)
     worker = ResponseWorker(tmp_path, settings, client, speech.enqueue, Conversations(store))
     receiver = Receiver(

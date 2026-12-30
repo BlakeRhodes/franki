@@ -219,26 +219,26 @@ test('memory navigation reads neighboring IDs and discards a late reply on close
   assert.equal(body.children.length, 0);
 });
 
-test('context lines show the route, selected history, exact local references and retrieval failures', () => {
+test('context lines show the voice session, history, exact local references and retrieval failures', () => {
   const start = '2026-12-25T12:22:31Z';
   const record = {
     recording:'atom-abcdef12.wav', captured_at:start,
     response:{status:'completed',topic:{title:'Editing a table'},text:'Ready.'},
     timing:{started_at:start,milestones:{context_ready:1,response_ready:2},
       metadata:{history_turns:4,context:{
-        route:'new',recent:3,actions:2,tokens:9000,budget:16000,trimmed:true,
+        session:'continue',conversation:'abcd',voice_seconds:1800,archive_seconds:21600,recent:3,actions:2,tokens:9000,budget:16000,trimmed:true,
         recordings:['c3d4','a1b2'],memories:['f00b4a'],recall_error:false,
       }}},
   };
   const lines = () => context.filterEntries(context.logEntries([record], []), 'context','DEBUG','');
   assert.equal(lines().length, 4);
   assert.equal(lines()[1].time, Date.parse(start)+1000);
-  assert.match(lines()[1].line,/franki\.context.+new conversation · 3 recent · 2 completed tools · 1 memory match · ≈9,000 \/ 16,000 history tokens · oldest exchanges omitted/);
+  assert.match(lines()[1].line,/franki\.context.+Continued voice conversation abcd · 3 recent · 2 completed tools · 1 knowledge match · ≈9,000 \/ 16,000 history tokens · oldest exchanges omitted · new voice thread after 30 min idle · archive after 6 h idle/);
   assert.match(lines()[2].line,/c3d4 a1b2/);
   assert.match(lines()[3].line,/f00b4a/);
   record.timing.metadata.context.recall_error = true;
-  assert.match(lines().at(-1).line,/WARN.*Archive search unavailable/);
-  record.timing.metadata.context = {route:'disabled'};
+  assert.match(lines().at(-1).line,/WARN.*Knowledge lookup unavailable/);
+  record.timing.metadata.context = {session:'private'};
   assert.equal(lines().length,2);
   assert.match(lines()[1].line,/Memory sharing off/);
   delete record.timing.metadata.context;
@@ -416,7 +416,7 @@ test('a quick Talk tap waits for microphone frames and recovers from a stalled s
   const fields = {};
   const field = id => fields[id] ??= {setAttribute(){}, setPointerCapture(){}};
   const sent = [];
-  let socket, port, timeout;
+  let socket, port, timeout, delay;
   class AudioWorkletNode {
     constructor() { this.port = port = {postMessage(){}, close(){}}; }
     connect() {}
@@ -425,7 +425,7 @@ test('a quick Talk tap waits for microphone frames and recovers from a stalled s
   const page = vm.createContext({
     window:{AudioWorkletNode, addEventListener(){}}, document:{addEventListener(){}},
     location:{protocol:'https:', host:'10.0.0.1:8766'}, performance:{now:() => 0},
-    setTimeout(fn) { timeout = fn; }, clearTimeout() { timeout = null; },
+    setTimeout(fn, ms) { timeout = fn; delay = ms; }, clearTimeout() { timeout = null; },
     navigator:{mediaDevices:{getUserMedia:async () => ({getAudioTracks:() => [{}], getTracks:() => []})}},
     AudioWorkletNode, AudioContext:class {
       audioWorklet = {addModule(){}};
@@ -441,12 +441,12 @@ test('a quick Talk tap waits for microphone frames and recovers from a stalled s
   });
   vm.runInContext(script, page);
   page.setupTalk(field, async () => ({ticket:'test'}));
-  async function tap() {
+  async function tap(max_seconds) {
     const event = {pointerId:1, button:0, isPrimary:true};
     field('talk-button').onpointerdown(event);
     field('talk-button').onpointerup(event);
     await new Promise(resolve => setImmediate(resolve));
-    socket.onmessage({data:'{"type":"ready"}'});
+    socket.onmessage({data:JSON.stringify({type:'ready', max_seconds})});
     assert.equal(field('talk-status').textContent, 'Starting microphone…');
     assert.equal(field('talk-level').hidden, true);
   }
@@ -461,8 +461,22 @@ test('a quick Talk tap waits for microphone frames and recovers from a stalled s
   assert.equal(field('talk-level').hidden, false);
   assert.equal(field('talk-level').value, 0.5);
   assert.equal(field('talk-timer').textContent, '0:01');
+  assert.equal(delay, 29000); // Compatibility with an older receiver.
   field('talk-cancel').onclick();
   assert.equal(sent.at(-1), 'cancel');
+  await tap(180);
+  for (let i = 0; i < 3050; i++) port.onmessage({data});
+  assert.equal(delay, 180000);
+  assert.equal(field('talk-timer').textContent, '1:01');
+  assert.equal(sent.at(-1), 'audio');
+  for (let i = 3050; i < 9000; i++) port.onmessage({data});
+  assert.equal(sent.at(-1), 'end');
+  assert.equal(field('talk-timer').textContent, '3:00');
+  await tap(7);
+  port.onmessage({data});
+  assert.equal(delay, 7000);
+  timeout();
+  assert.equal(sent.at(-1), 'end');
 });
 
 test('browser acknowledges only finished playback and drops cancelled audio', () => {

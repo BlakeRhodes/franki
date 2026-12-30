@@ -89,18 +89,7 @@ async def test_ollama_failures_reach_ui_without_exception_groups_or_private_fiel
         def post(self, url, **kwargs):
             value = kwargs["json"]
             requests.append(value)
-            if "format" in value:
-                return Result(
-                    {
-                        "done": True,
-                        "done_reason": "stop",
-                        "message": {
-                            "content": json.dumps(
-                                {"action": "new", "topic_id": None, "title": "Greetings"}
-                            )
-                        },
-                    }
-                )
+            assert "format" not in value
             return Result(body)
 
     monkeypatch.setattr(responses, "ClientSession", Session)
@@ -116,12 +105,13 @@ async def test_ollama_failures_reach_ui_without_exception_groups_or_private_fiel
         result = worker.result(path)
         assert result["status"] == "error"
         assert expected in result["error"]
-        assert not result["topic_routing_error"]
-        assert len(requests) == 2
+        assert len(requests) == 1
         assert all(request["think"] is False for request in requests)
         assert not memory.search("truncated")["matches"]
         diagnostic = TurnTiming.read(path)
-        assert len(diagnostic["metadata"]["ollama_responses"]) >= 1
+        assert len(diagnostic["metadata"].get("ollama_responses", [])) == int(
+            isinstance(body, dict)
+        )
         assert "private-model-field" not in json.dumps(diagnostic)
         assert "private-model-field" not in worker.sidecar(path).read_text()
         logged = capsys.readouterr().err
@@ -176,9 +166,7 @@ async def test_ollama_http_failure_diagnostics(tmp_path, error, expected):
             assert result["status"] == "error"
             assert "HTTP 400" in result["error"] and expected in result["error"]
             diagnostic = TurnTiming.read(path)
-            assert any(
-                "topic selection returned HTTP 400" in e["message"] for e in diagnostic["events"]
-            )
+            assert diagnostic["metadata"]["resources"]["model_requests"] == 1
             assert "private-marker" not in json.dumps([result, diagnostic])
         finally:
             await worker.close()

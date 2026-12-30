@@ -317,48 +317,6 @@ async def test_memory_configuration_auth_and_independence(tmp_path):
     s.close()
 
 
-async def test_relevant_five_plus_active_and_explicit_reset(tmp_path):
-    s = MemoryStore(tmp_path / "memory.sqlite3")
-    for i in range(12):
-        topic = s.select_topic(None, str(i))
-        s.archive_turn(topic, str(i), "blueberries" if i == 0 else "other", "ok")
-    manager = Conversations(s)
-    candidates, active = await manager.discover("blueberries", "new", 3, None)
-    assert len(candidates) == 6 and candidates[0]["title"] == "0" and active in candidates
-    client = AsyncMock()
-    reset = await manager.prepare(
-        client, "Start a new conversation", Settings(tmp_path).response, "new"
-    )
-    assert not reset.history and reset.route == "new"
-    client.choose_topic.assert_not_called()
-    s.close()
-
-
-async def test_router_uses_lifecycle_for_valid_candidate_and_never_opens_a_clarification(tmp_path):
-    s = MemoryStore(tmp_path / "memory.sqlite3")
-    earlier = s.select_topic(None, "Garden")
-    s.archive_turn(earlier, "a", "Mint", "Parsley")
-    s.archive_turn(s.select_topic(None, "Train"), "b", "Paris", "Venice")
-    manager = Conversations(s)
-    client = AsyncMock()
-    config = Settings(tmp_path).response
-    client.choose_topic.return_value = {
-        "action": "continue",
-        "topic_id": earlier["id"],
-        "title": "Herbs",
-    }
-    resumed = await manager.prepare(client, "Back to mint", config, "c")
-    assert resumed.route == "resume" and resumed.window.recordings == ["a"]
-    client.choose_topic.return_value = {
-        "action": "clarify",
-        "topic_id": None,
-        "title": "Clarification",
-    }
-    question = await manager.prepare(client, "Which one?", config, "d")
-    assert question.route == "clarify" and not question.history and not question.memories
-    s.close()
-
-
 async def test_secret_and_question_are_excluded_from_automatic_learning(tmp_path):
     settings = Settings(tmp_path)
     settings.save_response(config_body())
@@ -425,44 +383,3 @@ async def test_delayed_tool_lookup_inherits_history_cutoff(tmp_path):
     encoder = Encoder()
     assert await VectorIndex(s, settings, encoder).batch() == 0 and not encoder.sent
     s.close()
-
-
-async def test_conflicting_subject_evidence_does_not_pass_unrelated_history(tmp_path):
-    s = MemoryStore(tmp_path / "memory.sqlite3")
-    garden = s.select_topic(None, "Greenhouse")
-    s.archive_turn(garden, "a", "Plant tulips", "Use sandy soil")
-    trip = s.select_topic(None, "Paris")
-    s.archive_turn(trip, "b", "Book a train", "Where to?")
-    client = AsyncMock()
-    client.choose_topic.return_value = {
-        "action": "continue",
-        "topic_id": trip["id"],
-        "title": "Paris",
-    }
-    ctx = await Conversations(s).prepare(
-        client, "Water the greenhouse tulips", Settings(tmp_path).response, "c"
-    )
-    assert ctx.route == "clarify" and ctx.history == [] and not ctx.memories
-    s.close()
-
-
-async def test_single_distinctive_subject_after_pause_protects_against_wrong_selection(tmp_path):
-    clock = Clock()
-    store = MemoryStore(tmp_path / "memory.sqlite3", clock)
-    store.archive_turn(
-        store.select_topic(None, "Treehouse"), "one", "Design a treehouse.", "Try pine."
-    )
-    other = store.select_topic(None, "Moon")
-    store.archive_turn(other, "two", "How far away is the moon?", "Very far.")
-    clock.now += 900
-    client = AsyncMock()
-    client.choose_topic.return_value = {
-        "action": "continue",
-        "topic_id": other["id"],
-        "title": "Moon",
-    }
-    ctx = await Conversations(store).prepare(
-        client, "Can the treehouse have windows?", Settings(tmp_path).response, "three"
-    )
-    assert ctx.route == "clarify" and not ctx.history
-    store.close()

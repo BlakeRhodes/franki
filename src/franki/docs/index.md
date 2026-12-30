@@ -10,7 +10,7 @@
 
 Each tab starts with an empty Chat. With [memory sharing](providers.md) on, messages stay in the same conversation even when you change subjects. To return to earlier work, choose **Saved chats**, select a conversation and type your follow-up.
 
-**New chat** clears the visible messages and starts a fresh conversation on your next send. [Memory](memory.md) can still supply relevant knowledge and archive excerpts. Reloading or signing out clears the view. Find saved exchanges under **Memory → Conversations**.
+**New chat** clears the visible messages and starts a fresh conversation on your next send. [Memory](memory.md) can still supply learned knowledge and search past discussions when asked. Reloading or signing out clears the view. Find saved exchanges under **Memory → Conversations**.
 
 Finish one request before switching between chat and voice. **Stop** interrupts a chat request. A command already running may finish. For [actions that need approval](security.md), review the details and choose **Approve** or **Cancel** in the same chat within 60 seconds.
 
@@ -23,7 +23,11 @@ Choose one input and ask “What is two plus two?” You can check the microphon
 | Browser on the host | Sign in and tap **Talk** in the header. Allow microphone access. | Wait for **Listening…** and check the level meter as you speak. |
 | ATOM Echo | [Flash the firmware](firmware.md), then [pair and connect](network.md). | When the light is green, tap the front button. Wait for red. |
 
-Pause for about 2½ seconds to send. To finish sooner, tap **Send** in the browser or press the Echo button again. For longer pauses, hold the control down for at least 0.8 seconds and release when you finish speaking. Recording stops at 29 seconds.
+Pause for about 2½ seconds to send. To finish sooner, tap **Send** in the browser or press the Echo button again. For longer pauses, hold the control down for at least 0.8 seconds and release when you finish speaking. Franki sends the recording automatically after three minutes by default.
+
+To change the maximum prompt length, open **Franki configuration → Voice recording**. Choose a whole number of seconds or minutes from one second to ten minutes, then select **Save recording limit**. The next recording uses the new limit. Both Talk and the Echo use it. An Echo with the old 29-second timer needs a [firmware update](firmware.md). The pause detection and 60-second approval deadline stay the same.
+
+With memory sharing on, Talk and Echo share a [voice conversation](memory.md) across subjects. Say “Start a new conversation” to reset it. After 30 minutes without voice input, the next message starts fresh.
 
 Open **Debug log**, select **Latest request** and follow the same recording ID from top to bottom.
 
@@ -51,6 +55,7 @@ Open **Franki configuration** on the signed-in host.
 | [Conversation & memory](memory.md) | Set the inactivity timeout for each conversation. |
 | [Semantic search](memory.md) | Configure an embedding server, authorize historical indexing and rebuild the index. |
 | [Provider privacy](providers.md) | Control sharing of memory, file contents and command results. All three start enabled. Use **Save settings** for this section and the model. |
+| Voice recording | Set the maximum length of a spoken prompt for Talk and the Echo. |
 | [Working sounds](tools.md) | Adjust the delay, frequency and volume of grumbles. These changes save automatically. **Preview in browser** works without a microphone or Echo. |
 | [Storage and retention](operations.md) | Set the recording storage limit and choose when data expires. Zero days keeps a category indefinitely. |
 | [Feature flags](development.md) | Choose how Franki delegates work and selects tools. |

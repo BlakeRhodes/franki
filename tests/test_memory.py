@@ -101,76 +101,113 @@ def test_keyword_search_pagination_and_literal_query_handling(memory):
     assert store.read("missing") == {"found": False}
 
 
-class Router:
-    def __init__(self):
-        self.selected = None
-        self.calls = []
-
-    async def choose_topic(self, text, config, candidates, active):
-        self.calls.append((text, candidates, active))
-        return {
-            "action": ("continue" if active and active["id"] == self.selected else "resume")
-            if self.selected
-            else "new",
-            "topic_id": self.selected,
-            "title": text,
-        }
-
-
-async def test_history_is_isolated_on_switch_and_resume(memory):
-    store, _ = memory
-    conversations = Conversations(store)
-    router = Router()
-    config = ResponseSettings()
-    office = await conversations.prepare(router, "Office cables", config, "a.wav")
-    assert office.history == []
-    conversations.complete(office, "a.wav", "Office cables", "The cable is in the drawer.")
-    tea = await conversations.prepare(router, "Tea preference", config, "b.wav")
-    assert tea.history == []
-    conversations.complete(tea, "b.wav", "Tea preference", "You prefer green tea.")
-    router.selected = office.topic["id"]
-    followup = await conversations.prepare(router, "Where was the cable?", config, "c.wav")
-    assert followup.topic["id"] == office.topic["id"]
-    assert [m["content"] for m in followup.history] == [
-        "Office cables",
-        "The cable is in the drawer.",
-    ]
-    assert router.calls[-1][2]["recent"] != followup.history
-    assert not followup.memories
-    assert all("recent" in t and "elapsed_seconds" in t for t in router.calls[-1][1])
-
-
-async def test_invalid_routing_starts_fresh_and_cannot_load_expired_context(memory):
+async def test_voice_session_survives_subject_device_and_chat_changes(memory):
     store, clock = memory
-    old = store.select_topic(None, "Expired")
-    store.archive_turn(old, "a.wav", "Old private detail", "Old reply")
-    clock.now += TOPIC_TIMEOUT
-    router = Router()
-    router.selected = old["id"]
-    context = await Conversations(store).prepare(
-        router, "New utterance", ResponseSettings(), "b.wav"
+    manager = Conversations(store)
+    config = ResponseSettings()
+    first = await manager.prepare("Office cables", config, "browser-a.wav")
+    assert not first.history and first.topic["title"] == "New conversation"
+    manager.complete(first, "browser-a.wav", "Office cables", "In the drawer.")
+    chat = await manager.prepare("Typed question", config, "chat-b.json", chat_topic="")
+    manager.complete(chat, "chat-b.json", "Typed question", "Typed answer")
+    clock.now += 1799
+    tea = await manager.prepare("Which tea is green?", config, "atom-c.wav")
+    assert tea.topic["id"] == first.topic["id"] != chat.topic["id"]
+    assert tea.window.recordings == ["browser-a.wav"]
+    manager.complete(tea, "atom-c.wav", "Which tea is green?", "Sencha.")
+    for n, text in enumerate(("New topic. How far is Mars?", "Back to cables", "And the moon?")):
+        clock.now += 1200
+        followup = await manager.prepare(text, config, str(n))
+        assert followup.topic["id"] == first.topic["id"]
+        manager.complete(followup, str(n), text, "Answer")
+    typed = await manager.prepare(
+        "Start a new conversation", config, "chat-d.json", chat_topic=chat.topic["id"]
     )
-    assert context.history == []
-    assert context.routing_error
-    assert context.topic["id"] != old["id"]
+    assert typed.window.recordings == ["chat-b.json"]
+    reset = await manager.prepare("Franki, start a new conversation.", config, "atom-e.wav")
+    assert reset.topic["id"] not in {first.topic["id"], chat.topic["id"]}
+    assert not reset.history and not reset.state and not reset.memories
+
+
+async def test_voice_timer_counts_from_input_even_when_chat_resumes_voice(memory):
+    store, clock = memory
+    manager = Conversations(store)
+    config = ResponseSettings()
+    first = await manager.prepare("Office cables", config, "a.wav")
+    clock.now += 100
+    manager.complete(first, "a.wav", "Office cables", "In the drawer.")
+    clock.now += 1600
+    cid = first.topic["id"]
+    await manager.prepare("More cables", config, "chat-b.json", chat_topic=cid)
+    clock.now += 100
+    next_turn = await manager.prepare("Back to office cables", config, "c.wav")
+    assert next_turn.topic["id"] != cid
+    assert not next_turn.history and not next_turn.memories
+    assert store.active_topics(topic_id=cid)
+
+
+@pytest.mark.parametrize("reason", ["expire", "forget", "sharing", "private"])
+async def test_voice_never_reopens_ineligible_history(memory, reason):
+    store, clock = memory
+    manager = Conversations(store)
+    config = ResponseSettings()
+    first = await manager.prepare("A secret", config, "first.wav")
+    manager.complete(first, "first.wav", "A secret", "Private")
+    if reason == "expire":
+        store.change_timeout(60)
+        clock.now += 60
+    elif reason == "forget":
+        store.forget(store.search("secret")["matches"][0]["id"])
+        assert not store.one("SELECT * FROM voice_session")
+    elif reason == "sharing":
+        config = ResponseSettings(share_files=False)
+    else:
+        private = await manager.prepare("A secret", ResponseSettings(share_memory=False), "p.wav")
+        assert not private.history and not private.memories
+    fresh = await manager.prepare("A secret", config, "next.wav")
+    assert fresh.topic["id"] != first.topic["id"]
+    assert not fresh.history and not fresh.state and not fresh.memories
+
+
+async def test_upgrade_preserves_archive_and_restart_keeps_eligible_voice(tmp_path):
+    path = tmp_path / "memory.sqlite3"
+    clock = Clock()
+    original = MemoryStore(path, clock)
+    saved = original.select_topic(None, "Pre-upgrade chat")
+    original.archive_turn(saved, "chat.json", "Old", "Preserved")
+    original.connection.execute("DROP TABLE voice_session")
+    original.close()
+    upgraded = MemoryStore(path, clock)
+    first = await Conversations(upgraded).prepare("Old", ResponseSettings(), "browser-a.wav")
+    assert not first.history and first.topic["id"] != saved["id"]
+    upgraded.archive_turn(first.topic, "browser-a.wav", "Old", "Hello")
+    upgraded.close()
+    clock.now += 1799
+    restored = MemoryStore(path, clock)
+    try:
+        second = await Conversations(restored).prepare("Hi", ResponseSettings(), "atom-b.wav")
+        assert second.topic["id"] == first.topic["id"]
+        assert second.window.recordings == ["browser-a.wav"]
+        assert "Preserved" in str(restored.context(saved["id"]))
+        assert not restored.rows("PRAGMA foreign_key_check")
+    finally:
+        restored.close()
 
 
 async def test_retry_uses_existing_topic_without_duplicating_current_utterance(memory):
     store, _ = memory
     conversations = Conversations(store)
-    router = Router()
-    first = await conversations.prepare(router, "Hello", ResponseSettings(), "a.wav")
+    first = await conversations.prepare("Hello", ResponseSettings(), "a.wav")
     conversations.complete(first, "a.wav", "Hello", "Hi")
-    repeated = await conversations.prepare(router, "Hello", ResponseSettings(), "a.wav")
+    repeated = await conversations.prepare("Hello", ResponseSettings(), "a.wav")
     assert repeated.history == []
     assert repeated.topic["id"] == first.topic["id"]
-    assert len(router.calls) == 1
 
 
 async def test_reply_activity_resets_only_its_own_topic_timeout(memory):
     store, clock = memory
     conversations = Conversations(store)
-    context = await conversations.prepare(Router(), "Office", ResponseSettings(), "a.wav")
+    context = await conversations.prepare("Office", ResponseSettings(), "a.wav")
     clock.now += 60
     conversations.complete(context, "a.wav", "Office", "Hello")
     clock.now += TOPIC_TIMEOUT - 1
@@ -329,21 +366,6 @@ async def test_archive_day_uses_creation_time_and_local_midnights(memory):
             store.search("", day=day)
 
 
-async def test_router_failure_starts_clean(memory):
-    store, clock = memory
-    topic = store.select_topic(None, "Files")
-    store.archive_turn(topic, "one.wav", "Create a table", "I made a file.")
-    clock.now += 17
-    router = Router()
-    router.selected = "not-a-valid-id"
-    context = await Conversations(store).prepare(
-        router, "Now replace the letters", ResponseSettings(), "two.wav"
-    )
-    assert context.routing_error
-    assert context.history == []
-    assert context.diagnostics()["route"] == "fallback"
-
-
 async def test_automatic_recall_filters_before_ranking_and_never_archives_the_prompt(memory):
     store, clock = memory
     config = ResponseSettings(share_files=False, share_commands=False)
@@ -355,45 +377,38 @@ async def test_automatic_recall_filters_before_ranking_and_never_archives_the_pr
     restricted = store.select_topic(None, "Restricted")
     for i in range(8):
         store.archive_turn(restricted, f"hidden{i}.wav", "Juniper", "Never include.", exposure=1)
-    router = Router()
     conversations = Conversations(store)
     text = "What about Juniper?"
-    selected = await conversations.prepare(router, text, config, "next.wav")
+    selected = await conversations.prepare(text, config, "next.wav")
     assert not selected.history
-    assert len(selected.memories) == 2
+    assert len(selected.memories) == 1
     assert note["id"] in {entry["id"] for entry in selected.memories}
     assert "Never include" not in selected.prompt(text)
-    assert "Water weekly" in selected.prompt(text)
+    assert "Water weekly" not in selected.prompt(text)
     assert "outside" in selected.prompt(text)
     assert selected.prompt(text).endswith(text)
-    assert router.calls[-1][2] is None
-    assert "Restricted" not in str(router.calls)
     assert "outside" not in str(selected.diagnostics())
     conversations.complete(selected, "next.wav", text, "Okay.")
     latest = store.search("", kind="conversation")["matches"][0]
     assert store.read(latest["id"])["content"] == "User: What about Juniper?\nFranki: Okay."
     assert store.forget(note["id"])["deleted"]
-    after = await conversations.prepare(router, text, config, "more.wav")
+    after = await conversations.prepare(text, config, "more.wav")
     assert "outside" not in after.prompt(text)
     assert "Never include" not in str(after.history)
-    assert (
-        await conversations.prepare(router, "Okay, can you do it?", config, "ok.wav")
-    ).memories == []
+    assert (await conversations.prepare("Okay, can you do it?", config, "ok.wav")).memories == []
 
 
 async def test_recall_failure_keeps_recent_context_and_reports_diagnostic(memory, monkeypatch):
     store, _ = memory
-    topic = store.select_topic(None, "Files")
+    topic, _ = store.select_voice(3)
     store.archive_turn(topic, "first.wav", "Document", "Created.")
 
     async def fail(*args, **kwargs):
         raise sqlite3.OperationalError("private details")
 
-    router = Router()
-    router.selected = topic["id"]
     monkeypatch.setattr(store, "recall", fail)
     context = await Conversations(store).prepare(
-        router, "Read the document", ResponseSettings(), "next.wav"
+        "Read the document", ResponseSettings(), "next.wav"
     )
     assert len(context.history) == 2
     assert context.diagnostics()["recall_error"]
@@ -423,12 +438,10 @@ async def test_generic_file_reference_does_not_pull_in_other_old_documents(memor
     old = store.select_topic(None, "Files")
     store.archive_turn(old, "old.wav", "Create a file", "I created a file named old.txt.")
     clock.now += TOPIC_TIMEOUT
-    latest = store.select_topic(None, "Documents")
-    router = Router()
-    router.selected = latest["id"]
+    latest, _ = store.select_voice(3)
     store.archive_turn(latest, "new.wav", "Make a table", "I made Frankie.md.")
     context = await Conversations(store).prepare(
-        router, "In the file you just created.", ResponseSettings(), "followup.wav"
+        "In the file you just created.", ResponseSettings(), "followup.wav"
     )
     assert not context.memories and "old.txt" not in str(context.history)
     assert "Frankie.md" in str(context.history)
