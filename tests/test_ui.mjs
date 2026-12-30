@@ -657,8 +657,8 @@ test('chat renders plain text, prevents duplicate sends and binds decisions to t
     get childElementCount() { return this.children.length; },
     append(...children) { this.children.push(...children); },
     replaceChildren(fragment) { this.children = fragment?.children || []; },
-    showModal() { this.open = true; }, close() { this.open = false; },
-    scrollIntoView() {}, focus() {}, setAttribute() {}
+    scrollIntoView() {}, focus() {}, click() { this.onclick(); },
+    setAttribute(key, value) { this[key] = value; }, removeAttribute(key) { delete this[key]; }
   });
   const field = id => {
     if (!elements.has(id)) elements.set(id, element());
@@ -672,19 +672,28 @@ test('chat renders plain text, prevents duplicate sends and binds decisions to t
     send(body) { sent.push(JSON.parse(body)); }
     close() { this.readyState = 3; }
   }
+  const narrow = {matches:false, addEventListener(name, listener) { this[name] = listener; }};
   const page = vm.createContext({
-    document:{createElement:element, createDocumentFragment:element}, window:{addEventListener(){}},
+    document:{createElement:element, createDocumentFragment:element}, window:{addEventListener(){},matchMedia:()=>narrow},
     location:{protocol:'https:', host:'10.0.0.1:8766'}, WebSocket:Socket, setInterval, clearInterval
   });
   vm.runInContext(script, page);
   const topic = {id:'a'.repeat(32), title:'Inventory', last_active:1000};
+  let delayOpen;
   const chat = page.setupChat(field, async (url, body) => {
     if (url === '/chat-ticket') return {ticket:'ticket'};
     assert.equal(url, '/memory/chat');
     if (!body.id) return {chats:[topic]};
     assert.equal(body.id, topic.id);
+    if (delayOpen) await delayOpen;
     return {topic, turns:[{user_text:'My note', assistant_text:'Which section?'}]};
   });
+  const sidebar = field('chat-sidebar');
+  const list = field('chat-list');
+  chat.configure({share_memory:true, ready:true, model:'local'});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sidebar.hidden, false);
+  assert.equal(list.children[0].title, 'Inventory');
   const form = field('chat-form');
   const input = field('chat-input');
   const turns = field('chat-messages').children;
@@ -708,7 +717,9 @@ test('chat renders plain text, prevents duplicate sends and binds decisions to t
   const receive = data => socket.onmessage({data:JSON.stringify(data)});
   const prompt = {recording:'chat-1.json', prompt:'Replace?', detail:'private', seconds_left:60};
   receive({status:'completed', text:'<b>raw</b>', confirmation:prompt});
-  assert.equal(field('chat-saved').disabled, true);
+  assert.equal(list.inert, true);
+  await list.children[0].onclick();
+  assert.equal(field('chat-messages').childElementCount, 2);
   assert.equal(turns[1].children[1].textContent, '<b>raw</b>');
   assert.equal(field('chat-detail').textContent.includes('private'), true);
   input.value = 'draft';
@@ -718,9 +729,13 @@ test('chat renders plain text, prevents duplicate sends and binds decisions to t
   assert.deepEqual(sent.slice(1), [{confirmation:prompt.recording, approve:false}]);
   assert.equal(field('chat-detail').textContent, '');
   receive({status:'completed', text:'Cancelled'});
+  assert.equal(list.inert, false);
+  field('chat-hide').click();
+  assert.equal(sidebar.hidden, true);
   await field('chat-saved').onclick();
-  await field('chat-list').children[0].onclick();
-  assert.equal(field('chat-picker').open, false);
+  await list.children[0].onclick();
+  assert.equal(sidebar.hidden, false);
+  assert.equal(list.children[0]['aria-current'], 'true');
   assert.equal(field('chat-title').textContent, 'Inventory');
   assert.equal(field('chat-messages').children[1].children[1].textContent, 'Which section?');
   form.requestSubmit();
@@ -729,12 +744,38 @@ test('chat renders plain text, prevents duplicate sends and binds decisions to t
   input.value = 'draft';
   field('chat-new').onclick();
   assert.equal(field('chat-title').textContent, '');
+  assert.equal(list.children[0]['aria-current'], undefined);
+  let release;
+  delayOpen = new Promise(resolve => { release = resolve; });
+  const opening = list.children[0].onclick();
   form.requestSubmit();
+  release();
+  await opening;
+  delayOpen = null;
+  assert.equal(field('chat-title').textContent, '');
   assert.deepEqual(sent.at(-1), {text:'draft', new_chat:true});
   field('chat-stop').onclick();
   receive({status:'completed', text:'Late reply'});
   assert.equal(field('chat-messages').childElementCount, 1);
   assert.equal(socket.readyState, 3);
+  narrow.matches = true;
+  narrow.change();
+  assert.equal(sidebar.hidden, true);
+  await field('chat-saved').onclick();
+  assert.equal(field('chat-thread').inert, true);
+  await list.children[0].onclick();
+  assert.equal(sidebar.hidden, true);
+  assert.equal(field('chat-thread').inert, false);
+  await field('chat-saved').onclick();
+  sidebar.onkeydown({key:'Escape'});
+  assert.equal(sidebar.hidden, true);
+  narrow.matches = false;
+  await narrow.change();
+  assert.equal(sidebar.hidden, false);
+  chat.configure({share_memory:false});
+  assert.equal(sidebar.hidden, true);
+  assert.equal(field('chat-saved').hidden, true);
+  assert.equal(list.childElementCount, 0);
   chat.close();
 });
 

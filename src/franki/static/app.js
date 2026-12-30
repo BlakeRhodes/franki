@@ -342,6 +342,7 @@ function selectTab(selected) {
     if (following) loadDebugLog(0);
     requestAnimationFrame(fitLog);
   } else clearLiveProposal();
+  if (selected.id === 'tab-chat') chat.refresh();
   if (selected.id === 'tab-memory') loadMemory();
   else if (!field('panel-memory').hidden) {
     ++memoryVersion;

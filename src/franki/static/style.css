@@ -289,27 +289,50 @@ details[open] .memory-excerpt{display:none}
 
 /* Text chat */
 main:has(#console:not([hidden]) #panel-chat:not([hidden])) {
-  height: 100dvh; box-sizing: border-box; max-width: 956px; min-height: 540px;
+  height: 100dvh; box-sizing: border-box; max-width: 1230px; min-height: 540px;
   display: flex; flex-direction: column;
 }
-#console:not([hidden]):has(#panel-chat:not([hidden])), #panel-chat:not([hidden]) {
+#console:not([hidden]):has(#panel-chat:not([hidden])), #chat-thread {
   display: flex; flex-direction: column; min-height: 0; flex: 1;
 }
-#panel-chat { padding-top: 12px }
+#panel-chat:not([hidden]) { display: flex; position: relative; flex: 1; min-height: 0; gap: 24px; padding-top: 12px }
+#chat-thread { min-width: 0 }
 #panel-chat button { margin: 0; padding: 8px 13px; font: 500 14px/20px system-ui,sans-serif }
 #panel-chat button:disabled { cursor: default }
 .chat-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #a2adb5; font-size: 13px }
 .chat-info { flex: 1; min-width: 0 }
 #chat-title, #chat-model { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 #chat-title { color: #e7e9eb; font-size: 15px }
-#chat-new, #chat-saved, #chat-picker-close { flex: none; color: #abe5c7; background: transparent; border-color: #35444b }
-#chat-picker { width: min(460px, 80vw); max-height: 70dvh; color: inherit; background: #192127; border: 1px solid #475760; border-radius: 14px }
-#chat-picker::backdrop { background: #050809b0 }
-#chat-picker h2 { margin: 0; color: #e7e9eb; font-size: 19px }
-#chat-list { display: grid; gap: 6px }
-#chat-list button { text-align: left; background: #202931; color: #e7e9eb; border-color: #35444b; overflow-wrap: anywhere }
-#chat-list small { display: block; color: #a2adb5 }
-#chat-list button:hover, #chat-list button[aria-current] { border-color: #91dfb6; background: #223c33 }
+#chat-new, #chat-saved, #chat-hide { flex: none; color: #abe5c7; background: transparent; border-color: #35444b }
+#chat-saved:not([hidden]), #chat-hide { display: flex; align-items: center; gap: 8px }
+#panel-chat #chat-hide { padding: 8px; border-color: transparent }
+#panel-chat :is(#chat-saved, #chat-hide):hover { background: #263b32 }
+#panel-chat button:focus-visible { outline: 2px solid #abe5c7; outline-offset: -2px }
+#chat-sidebar:not([hidden]) {
+  box-sizing: border-box; display: flex; flex-direction: column; flex: 0 0 clamp(225px, 23vw, 274px);
+  min-width: 0; padding-right: 14px; border-right: 1px solid #35404a;
+}
+#chat-sidebar h2 { margin: 0 0 0 10px; color: #e7e9eb; font-size: 16px }
+#chat-list-status { margin: 8px 10px; overflow-wrap: anywhere }
+#chat-list-status:empty { margin: 4px }
+#chat-list { overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #475760 transparent }
+#chat-list[inert] { opacity: .55 }
+#chat-list button {
+  display: block; width: 100%; text-align: left; background: transparent; color: #e7e9eb;
+  border-color: transparent; padding: 10px; margin-bottom: 3px; border-radius: 9px;
+}
+#chat-list span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#chat-list small { display: block; color: #a2adb5; font-size: 12px; font-weight: 400 }
+#chat-list button:hover { background: #202931 }
+#chat-list button[aria-current] { background: #223c33; color: #abe5c7; border-color: #46775f }
+#chat-list button[aria-current] small { color: #bad2c8 }
+@media(max-width: 760px) {
+  #chat-sidebar:not([hidden]) {
+    position: absolute; inset: 0 auto 0 0; z-index: 2; width: min(310px, 86%);
+    background: #192127; padding: 10px; border-radius: 0 12px 12px 0;
+  }
+  #chat-shade { position: absolute; inset: 0; z-index: 1; background: #050809ad }
+}
 #chat-scroll { overflow: auto; overscroll-behavior: contain; flex: 1; min-height: 100px; scrollbar-color: #475760 transparent }
 #chat-intro:not([hidden]) { min-height: 100%; display: grid; justify-items: center; align-content: center; text-align: center }
 #chat-intro svg, .chat-reply strong { color: #91dfb6 }
@@ -335,8 +358,9 @@ main:has(#console:not([hidden]) #panel-chat:not([hidden])) {
 #chat-detail { max-height: 14dvh; overflow: auto; color: #ffdc90 }
 #chat-countdown { margin-left: 10px; color: #ffdc90 }
 @media(max-width: 550px) {
-  #panel-chat > .chat-bar { flex-wrap: wrap; gap: 6px }
-  .chat-info { flex-basis: 100% }
+  #chat-thread > .chat-bar { gap: 8px }
+  #panel-chat #chat-saved { padding: 8px }
+  #chat-saved span { display: none }
   #chat-messages > div { max-width: 92% }
   #panel-chat { font-size: 16px }
   #chat-form { padding: 7px; gap: 4px }

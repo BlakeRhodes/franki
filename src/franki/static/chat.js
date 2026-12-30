@@ -9,11 +9,15 @@ function setupChat(field, policyRequest) {
   const approval = field('chat-approval');
   const fresh = field('chat-new');
   const saved = field('chat-saved');
-  const picker = field('chat-picker');
+  const sidebar = field('chat-sidebar');
+  const hide = field('chat-hide');
+  const shade = field('chat-shade');
+  const narrow = window.matchMedia('(max-width: 760px)');
   const list = field('chat-list');
-  const pickerStatus = field('chat-picker-status');
+  const listStatus = field('chat-list-status');
   const title = field('chat-title');
-  let conversationId, pickerVersion = 0;
+  let conversationId, listVersion = 0, openVersion = 0;
+  let sharing = false, expanded = true;
   let socket, pending, proposal, countdown;
   let newChat = false;
 
@@ -24,7 +28,7 @@ function setupChat(field, policyRequest) {
     field('chat-send').hidden = !!pending;
     field('chat-stop').hidden = !pending;
     fresh.disabled = !!pending || !!proposal || newChat;
-    saved.disabled = !!pending || !!proposal;
+    list.inert = saved.disabled = !!pending || !!proposal;
     approval.hidden = !proposal;
     intro.hidden = !!messages.childElementCount;
   }
@@ -87,6 +91,7 @@ function setupChat(field, policyRequest) {
       if (reply.text) append('Franki', reply.text);
     }
     if (reply.confirmation) present(reply.confirmation);
+    else if (reply.conversation_id) refresh();
     if (reply.error) status.textContent = reply.error;
     else if (reply.status === 'partial') status.textContent = 'Task incomplete. Check the debug log.';
     else if (reply.status === 'superseded') status.textContent = 'Request interrupted.';
@@ -104,6 +109,7 @@ function setupChat(field, policyRequest) {
 
   async function send(event) {
     if (pending) return;
+    cancelOpen();
     const text = event.text;
     if (text) input.value = '';
     const turn = pending = {text, row:append('You', text || (event.approve ? 'Approve' : 'Cancel'))};
@@ -148,28 +154,64 @@ function setupChat(field, policyRequest) {
     input.focus();
   };
   fresh.onclick = () => {
+    cancelOpen();
     messages.replaceChildren();
     conversationId = null;
     title.textContent = '';
     newChat = true;
+    markCurrent();
     status.textContent = 'Your next message starts a new conversation. Saved memory is unchanged.';
     render();
     input.focus();
   };
-  function closePicker() {
-    ++pickerVersion;
-    picker.close();
-    list.replaceChildren();
-    input.focus();
+  function markCurrent() {
+    for (const button of list.children) {
+      if (button.value === conversationId) button.setAttribute('aria-current', 'true');
+      else button.removeAttribute('aria-current');
+    }
   }
-  field('chat-picker-close').onclick = closePicker;
-  picker.oncancel = closePicker;
+
+  function cancelOpen() {
+    ++openVersion;
+    listStatus.textContent = '';
+  }
+
+  function showSidebar(show) {
+    const visible = sharing && show;
+    sidebar.hidden = !visible;
+    saved.hidden = !sharing || visible;
+    shade.hidden = !visible || !narrow.matches;
+    field('chat-thread').inert = !shade.hidden;
+    if (visible) return refresh();
+    ++listVersion;
+    cancelOpen();
+    list.replaceChildren();
+  }
+
+  saved.onclick = () => {
+    if (!narrow.matches) expanded = true;
+    const loading = showSidebar(true);
+    hide.focus();
+    return loading;
+  };
+  hide.onclick = shade.onclick = () => {
+    if (!narrow.matches) expanded = false;
+    showSidebar(false);
+    saved.focus();
+  };
+  sidebar.onkeydown = event => {
+    if (event.key === 'Escape') hide.click();
+  };
+  narrow.addEventListener('change', () => showSidebar(!narrow.matches && expanded));
+
   async function openChat(id) {
-    const version = ++pickerVersion;
-    pickerStatus.textContent = 'Opening chat…';
+    if (pending || proposal || sidebar.hidden) return;
+    const version = ++openVersion;
+    ++listVersion;
+    listStatus.textContent = 'Opening chat…';
     try {
       const {topic, turns} = await policyRequest('/memory/chat', {id});
-      if (version !== pickerVersion) return;
+      if (version !== openVersion) return;
       const transcript = document.createDocumentFragment();
       for (const turn of turns) {
         if (turn.user_text) append('You', turn.user_text, transcript);
@@ -179,39 +221,49 @@ function setupChat(field, policyRequest) {
       title.textContent = topic.title;
       messages.replaceChildren(transcript);
       newChat = false;
-      status.textContent = '';
+      status.textContent = listStatus.textContent = '';
+      markCurrent();
       render();
+      if (narrow.matches) showSidebar(false);
       scroll.scrollTop = scroll.scrollHeight;
-      closePicker();
+      input.focus();
     } catch (error) {
-      if (version === pickerVersion) pickerStatus.textContent = error.message;
+      if (version === openVersion) listStatus.textContent = error.message;
     }
   }
-  saved.onclick = async () => {
-    const version = ++pickerVersion;
-    pickerStatus.textContent = 'Loading chats…';
-    picker.showModal();
+
+  async function refresh() {
+    if (!sharing || sidebar.hidden) return;
+    const version = ++listVersion;
+    if (!list.childElementCount) listStatus.textContent = 'Loading chats…';
     try {
       const {chats} = await policyRequest('/memory/chat', {});
-      if (version !== pickerVersion) return;
-      pickerStatus.textContent = chats.length
-        ? 'Choose a conversation to continue. Archived chats are in Memory.'
-        : 'No chats available to continue. Find archived chats in Memory.';
+      if (version !== listVersion) return;
+      listStatus.textContent = chats.length ? '' : 'No saved chats yet. Archived chats are in Memory.';
+      const rows = document.createDocumentFragment();
       for (const topic of chats) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.textContent = topic.title;
-        if (topic.id === conversationId) button.setAttribute('aria-current', 'true');
+        button.value = topic.id;
+        const label = document.createElement('span');
+        label.textContent = button.title = topic.title;
+        if (topic.id === conversationId) title.textContent = topic.title;
         const stamp = document.createElement('small');
-        stamp.textContent = new Date(topic.last_active * 1000).toLocaleString();
-        button.append(stamp);
+        stamp.textContent = new Date(topic.last_active * 1000).toLocaleString(undefined, {
+          month:'short', day:'numeric', hour:'numeric', minute:'2-digit'
+        });
+        button.append(label, stamp);
         button.onclick = () => openChat(topic.id);
-        list.append(button);
+        rows.append(button);
       }
+      list.replaceChildren(rows);
+      markCurrent();
     } catch (error) {
-      if (version === pickerVersion) pickerStatus.textContent = error.message;
+      if (version !== listVersion) return;
+      list.replaceChildren();
+      listStatus.textContent = error.message;
     }
-  };
+  }
   input.oninput = render;
   input.onkeydown = event => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -231,10 +283,13 @@ function setupChat(field, policyRequest) {
   };
   window.addEventListener('pagehide', close);
   function configure(settings) {
-    saved.hidden = !settings.share_memory;
+    const changed = sharing !== settings.share_memory;
+    sharing = settings.share_memory;
+    if (changed) showSidebar(!narrow.matches && expanded);
+    else refresh();
     field('chat-model').textContent = settings.ready
       ? settings.model + (settings.share_memory ? '' : ' · Memory sharing off')
       : 'Choose a reply model in Franki configuration';
   }
-  return {close, configure, update, get proposal() { return proposal; }};
+  return {close, configure, update, refresh, get proposal() { return proposal; }};
 }

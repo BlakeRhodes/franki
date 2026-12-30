@@ -3,7 +3,7 @@
 Chat, browser voice and the Echo share one local archive. With [memory sharing](providers.md) enabled, each Chat tab keeps its own conversation. Changing subjects or typing “start a new conversation” keeps you in that thread.
 
 - Choose **New chat** to clear the view and start fresh on your next message.
-- Choose **Saved chats** to open an eligible chat or voice conversation. Review the messages, then type your follow-up. A voice request or another tab can change which conversation is active on the host without changing your selection.
+- Select a conversation in the **Saved chats** sidebar on the left. Use the panel icon to hide or reopen the list. On phones the list starts hidden and closes when you choose a chat. A voice request or another tab can change which conversation is active on the host without changing your selection.
 - Signing in or reloading opens an empty view. If a conversation expires or sharing settings prevent access, choose a different chat or start a new one. You can still browse archived conversations in **Memory**.
 
 ## Talk and Echo

@@ -49,46 +49,58 @@
     <button id="tab-echo" type="button" role="tab" aria-controls="panel-echo" aria-selected="false" tabindex="-1">ATOM Echo setup</button>
   </nav>
   <section id="panel-chat" class="tab-panel" role="tabpanel" aria-labelledby="tab-chat">
-    <div class="chat-bar">
-      <div class="chat-info"><strong id="chat-title"></strong><span id="chat-model"></span></div>
-      <button id="chat-saved" type="button" aria-haspopup="dialog">Saved chats</button>
-      <button id="chat-new" type="button" title="Start a new conversation. Previous exchanges stay in Memory.">+ New chat</button>
-    </div>
-    <dialog id="chat-picker" aria-labelledby="chat-picker-title">
+    <aside id="chat-sidebar" aria-labelledby="chat-sidebar-title" hidden>
       <div class="chat-bar">
-        <h2 id="chat-picker-title">Saved chats</h2>
-        <button type="button" id="chat-picker-close">Close</button>
+        <h2 id="chat-sidebar-title">Saved chats</h2>
+        <button type="button" id="chat-hide" title="Hide saved chats" aria-label="Hide saved chats" aria-controls="chat-sidebar">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.5" y="3.5" width="19" height="17" rx="3"/><path d="M9 4v16m7-11-3 3 3 3"/>
+          </svg>
+        </button>
       </div>
-      <p class="hint" id="chat-picker-status" role="status"></p>
+      <p id="chat-list-status" class="hint" role="status"></p>
       <div id="chat-list"></div>
-    </dialog>
-    <div id="chat-scroll" tabindex="0" aria-label="Chat history">
-      <div id="chat-intro">
-        <svg width="46" height="46" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true">
-          <path d="M14 7h20a9 9 0 0 1 9 9v12a9 9 0 0 1-9 9H22L10 44v-8a9 9 0 0 1-5-8V16a9 9 0 0 1 9-9Z"/>
-          <path stroke-linecap="round" d="M15 22h.1m8.9 0h.1m8.9 0h.1" stroke-width="4"/>
-        </svg>
-        <h2>Chat with Franki</h2>
-        <p>Type a message to start a conversation or choose a saved chat to pick up where you left off.</p>
+    </aside>
+    <div id="chat-shade" hidden></div>
+    <div id="chat-thread">
+      <div class="chat-bar">
+        <button id="chat-saved" type="button" title="Show saved chats" aria-label="Show saved chats" aria-controls="chat-sidebar" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.5" y="3.5" width="19" height="17" rx="3"/><path d="M9 4v16m5-11 3 3-3 3"/>
+          </svg>
+          <span>Saved chats</span>
+        </button>
+        <div class="chat-info"><strong id="chat-title"></strong><span id="chat-model"></span></div>
+        <button id="chat-new" type="button" title="Start a new conversation. Previous exchanges stay in Memory.">+ New chat</button>
       </div>
-      <div id="chat-messages" role="log" aria-label="Messages" aria-relevant="additions"></div>
+      <div id="chat-scroll" tabindex="0" aria-label="Chat history">
+        <div id="chat-intro">
+          <svg width="46" height="46" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 7h20a9 9 0 0 1 9 9v12a9 9 0 0 1-9 9H22L10 44v-8a9 9 0 0 1-5-8V16a9 9 0 0 1 9-9Z"/>
+            <path stroke-linecap="round" d="M15 22h.1m8.9 0h.1m8.9 0h.1" stroke-width="4"/>
+          </svg>
+          <h2>Chat with Franki</h2>
+          <p>Type a message to start a conversation or choose a saved chat to pick up where you left off.</p>
+        </div>
+        <div id="chat-messages" role="log" aria-label="Messages" aria-relevant="additions"></div>
+      </div>
+      <div id="chat-approval" hidden>
+        <strong id="chat-prompt"></strong>
+        <pre id="chat-detail" tabindex="0"></pre>
+        <button type="button" id="chat-approve">Approve</button>
+        <button type="button" id="chat-decline">Cancel</button>
+        <span id="chat-countdown"></span>
+      </div>
+      <div id="chat-status" role="status"></div>
+      <form id="chat-form">
+        <textarea id="chat-input" rows="1" maxlength="8192" autocomplete="off" aria-label="Message Franki" aria-describedby="chat-hint" placeholder="Message Franki…" required></textarea>
+        <button type="submit" id="chat-send" disabled>Send
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+        </button>
+        <button type="button" id="chat-stop" hidden>Stop</button>
+      </form>
+      <div id="chat-hint" class="hint">Enter to send · Shift+Enter for a new line</div>
     </div>
-    <div id="chat-approval" hidden>
-      <strong id="chat-prompt"></strong>
-      <pre id="chat-detail" tabindex="0"></pre>
-      <button type="button" id="chat-approve">Approve</button>
-      <button type="button" id="chat-decline">Cancel</button>
-      <span id="chat-countdown"></span>
-    </div>
-    <div id="chat-status" role="status"></div>
-    <form id="chat-form">
-      <textarea id="chat-input" rows="1" maxlength="8192" autocomplete="off" aria-label="Message Franki" aria-describedby="chat-hint" placeholder="Message Franki…" required></textarea>
-      <button type="submit" id="chat-send" disabled>Send
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
-      </button>
-      <button type="button" id="chat-stop" hidden>Stop</button>
-    </form>
-    <div id="chat-hint" class="hint">Enter to send · Shift+Enter for a new line</div>
   </section>
   <section id="panel-debug" class="tab-panel" role="tabpanel" aria-labelledby="tab-debug" hidden>
     <div class="terminal">
