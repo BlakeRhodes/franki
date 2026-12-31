@@ -7,6 +7,7 @@
 
 # Private configuration, including copies under a custom --data-dir
 admin.key*
+auth.json*
 settings.json*
 network.json*
 wireguard.json*

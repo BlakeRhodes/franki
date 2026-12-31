@@ -6,7 +6,8 @@ franki stores private state in `.local/` under its working directory by default.
 
 | Path under the data directory | Contents |
 | --- | --- |
-| `admin.key` | Local admin credential |
+| `auth.json` | Optional [browser authentication method and issuer](install.md#sign-in-with-keycloak). Preserve this file when restoring an OIDC installation. |
+| `admin.key` | Local admin credential, ignored in OIDC mode |
 | `tls/ca.key` and `tls/ca.pem` | Private CA signing key and public certificate used for the Echo connection |
 | `settings.json` | Pairing and service credentials, reply and embedding models, character prompt, sharing, integrations, feature flags, recording limit, grumbles, archive timeout and retention |
 | `network.json` | Optional reserved address pair for LAN audio |
@@ -84,6 +85,7 @@ For a lost, compromised or expiring CA, stop franki, move the old `tls/` directo
 
 ## Recover access or settings
 
+- **Keycloak unavailable.** Check issuer reachability, the exact callback and the client role. To deliberately return to local key sign-in, stop franki, preserve `auth.json` privately, set it to `{"method":"admin_key"}` and restart on loopback. Review the existing key first. Restore the OIDC file and restart before resuming phone access.
 - **Lost admin key.** If the file exists and is private, read it on the host. If compromised, stop franki, move `admin.key` into a private location outside the checkout and restart. franki generates a new key. The Echo pairing key is separate.
 - **Lost or exposed device key.** Use [pairing key rotation](security.md). Update the device after saving the replacement.
 - **Startup fails after an address change.** Use the [loopback-only command](install.md) and correct the address reservations, firewall and `network.json` before restarting normally.

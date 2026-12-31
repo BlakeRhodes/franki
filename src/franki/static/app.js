@@ -1390,37 +1390,86 @@ field('logout').onclick = async () => {
   try { await policyRequest('/logout', {}); }
   finally { lockPage(); }
 };
-field('login').onsubmit = async event => {
-  event.preventDefault();
+async function signIn(body, failure) {
+  const response = await fetch('/login', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), redirect:'error'
+  });
+  if (!response.ok) throw new Error(response.status === 429 ?
+    'Too many attempts. Wait one minute.' : failure);
+  session = await readJson(response);
+  field('login').hidden = true;
+  field('host-actions').hidden = field('console').hidden = false;
+  field('chat-input').focus();
+  expiration = Date.now() + session.expires_in * 1000;
+  setTimeout(lockPage, session.expires_in * 1000);
+  async function poll() {
+    await refresh();
+    const live = !document.hidden && (talk.active || following && !field('panel-debug').hidden);
+    setTimeout(poll, live ? 1000 : 3000);
+  }
+  poll();
+  loadResponseSettings();
+  loadSounds();
+  loadMemorySettings();
+  loadRecordingSettings();
+  loadMcpSettings();
+  manageFlags();
+}
+
+async function prepareLogin() {
+  const callback = location.pathname === '/auth/callback' ? new URLSearchParams(location.search) : null;
+  if (callback) history.replaceState(null, '', '/');
+  const config = await readJson(await fetch('/auth', {redirect:'error'}));
+  const button = field('sign-in');
   const input = field('admin-key');
-  const body = JSON.stringify({key:input.value.trim()});
-  input.value = '';
+  const message = field('login-status');
+  const oidc = config.method === 'oidc';
+  if (config.unavailable) {
+    message.textContent = config.unavailable;
+    return;
+  }
+  if (oidc) button.textContent = 'Sign in with ' + config.label;
+  else if (config.method === 'admin_key') field('key-login').hidden = input.disabled = false;
+  else throw new Error('Unknown sign-in method.');
+  const bindingKey = 'franki-oidc';
+  field('login').onsubmit = async event => {
+    event.preventDefault();
+    message.textContent = '';
+    button.disabled = true;
+    try {
+      if (oidc) {
+        const response = await fetch('/auth/start', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', redirect:'error'
+        });
+        if (!response.ok) throw new Error('Sign-in provider unavailable. Try again later.');
+        const {url, binding} = await readJson(response);
+        sessionStorage.setItem(bindingKey, binding);
+        location.assign(url);
+        return;
+      }
+      const key = input.value.trim();
+      input.value = '';
+      await signIn({key}, 'Sign-in failed. Check the admin key.');
+    } catch (error) { message.textContent = error.message; }
+    button.disabled = false;
+  };
   try {
-    const response = await fetch('/login', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body, redirect:'error'
-    });
-    if (!response.ok) throw new Error(response.status === 429 ?
-      'Too many attempts. Wait one minute.' : 'Sign-in failed. Check the admin key.');
-    session = await readJson(response);
-    field('login').hidden = true;
-    field('host-actions').hidden = field('console').hidden = false;
-    field('chat-input').focus();
-    expiration = Date.now() + session.expires_in * 1000;
-    setTimeout(lockPage, session.expires_in * 1000);
-    async function poll() {
-      await refresh();
-      const live = !document.hidden && (talk.active || following && !field('panel-debug').hidden);
-      setTimeout(poll, live ? 1000 : 3000);
+    if (oidc && callback) {
+      const binding = sessionStorage.getItem(bindingKey);
+      sessionStorage.removeItem(bindingKey);
+      const code = callback.get('code');
+      const state = callback.get('state');
+      if (!binding || !state || !code || callback.has('error')) {
+        throw new Error('Sign-in cancelled or expired. Try again in this tab.');
+      }
+      message.textContent = 'Checking sign-in…';
+      const body = {binding, state, code};
+      if (callback.has('iss')) body.iss = callback.get('iss');
+      await signIn(body, 'Sign-in failed. Check your access with the administrator and try again.');
     }
-    poll();
-    loadResponseSettings();
-    loadSounds();
-    loadMemorySettings();
-    loadRecordingSettings();
-    loadMcpSettings();
-    manageFlags();
-  } catch (error) { field('login-status').textContent = error.message; }
-};
+  } finally { button.hidden = false; }
+}
+prepareLogin().catch(error => { field('login-status').textContent = error.message; });
 window.addEventListener('pageshow', event => {
   if (event.persisted || Date.now() >= expiration) lockPage();
 });

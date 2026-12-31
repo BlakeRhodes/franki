@@ -44,6 +44,11 @@ def main():
     with httpx.Client(
         base_url=f"http://127.0.0.1:{args.setup_port}", trust_env=False, follow_redirects=False
     ) as host:
+        if host.get("/auth").raise_for_status().json()["method"] != "admin_key":
+            raise SystemExit(
+                "USB pairing requires admin key mode. Sign in to franki and use manual pairing "
+                "under ATOM Echo setup."
+            )
         key = (args.data_dir / "admin.key").read_text().strip()
         login = host.post("/login", json={"key": key}).raise_for_status().json()
         host.headers.update({"X-franki-Session": login["session"], "X-franki-CSRF": login["csrf"]})

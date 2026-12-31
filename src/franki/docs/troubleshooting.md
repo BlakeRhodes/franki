@@ -32,7 +32,8 @@ See [editing existing records and documents](tools.md) for supported tools.
 | Last observation | What to check |
 | --- | --- |
 | Host page unavailable | Check the receiver terminal for startup errors. Open the printed loopback URL on the same computer. Check for another process using either port. |
-| Sign-in fails | Use the admin key from the running instance’s data directory. After ten failed attempts wait one minute. See [recovery](operations.md). |
+| Keycloak accepts my password but franki denies access | Check [the client role](install.md#assign-the-franki-admin-role-in-keycloak) under **Role mapping**. For the documented setup, look for `admin` on client `franki`. If assigned, verify the ID token mapper includes it in the `roles` array. Start a fresh sign-in. |
+| Sign-in fails or expires | Use the registered address, allow tab storage and finish in the same tab within five minutes. In key mode use the running instance’s admin key. After ten failed attempts wait one minute. See [recovery](operations.md). |
 | Upload fails or the board is missing | Try a known USB data cable, close the monitor, recheck the port and [Linux USB permissions](firmware.md). |
 | Setup network missing | Hold the front button during reset. Check the 115200-baud monitor. The portal lasts five minutes. |
 | Amber LED, no connection | Give the board time to synchronize. Compare the Echo IP from USB with the startup line. Check the host interface, port, firewall order and pairing key. Review [pairing](network.md). |

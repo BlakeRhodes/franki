@@ -54,7 +54,7 @@ For a new board or key rotation, start the [host](install.md) and wait for pendi
 uv run --no-sync python scripts/pair-echo.py "$ECHO_PORT"
 ```
 
-The utility authenticates to the loopback admin API. It generates a fresh device key and writes it to the Echo during a 2.5-second boot window. After a USB acknowledgement it saves the same key on the host. It accepts `--data-dir` and `--setup-port` for custom installations. If interrupted, rerun it with the correct device attached. The admin key stays on the host.
+The utility requires admin key mode. With [OpenID Connect](install.md#sign-in-with-keycloak), sign in through the browser and use [manual pairing](network.md). In key mode the utility authenticates to the loopback admin API. It generates a fresh device key and writes it to the Echo during a 2.5-second boot window. After a USB acknowledgement it saves the same key on the host. It accepts `--data-dir` and `--setup-port` for custom installations. If interrupted, rerun it with the correct device attached. The admin key stays on the host.
 
 Expect **New key saved on Echo and receiver**. Leave the pairing key blank in the Wi-Fi portal to keep this key. For a configured device with working Wi-Fi, verify the TLS status and test a spoken request.
 

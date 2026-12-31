@@ -33,10 +33,12 @@
   </header>
   <form id="login" class="log-entry" method="post">
     <h3>Sign in to manage franki</h3>
-    <p class="hint">Use <code>admin.key</code> from franki’s data directory (by default <code>.local/admin.key</code>). The Echo uses a separate pairing key.</p>
-    <label for="admin-key">Admin key</label>
-    <input type="password" id="admin-key" autocomplete="current-password" maxlength="128" required>
-    <button type="submit">Sign in</button>
+    <div id="key-login" hidden>
+      <p class="hint">Use <code>admin.key</code> from franki’s data directory (by default <code>.local/admin.key</code>). The Echo uses a separate pairing key.</p>
+      <label for="admin-key">Admin key</label>
+      <input type="password" id="admin-key" autocomplete="current-password" maxlength="128" required disabled>
+    </div>
+    <button id="sign-in" type="submit" hidden>Sign in</button>
     <p id="login-status" role="status"></p>
     <a class="docs-link" href="/docs/" target="_blank" rel="noopener noreferrer">Documentation ↗</a>
   </form>
@@ -420,6 +422,6 @@
 </main>
 <script src="/static/talk.js?v=recording1"></script>
 <script src="/static/chat.js?v=2"></script>
-<script src="/static/app.js?v=recording1"></script>
+<script src="/static/app.js?v=oidc1"></script>
 </body>
 </html>

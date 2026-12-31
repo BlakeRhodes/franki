@@ -11,6 +11,7 @@ from time import monotonic
 from aiohttp import web
 
 from franki.documentation import PUBLIC_PATHS
+from franki.oidc import PROVIDER_ERRORS, OIDCLogin
 from franki.storage import write_private
 
 LIFETIME = 30 * 60
@@ -21,6 +22,7 @@ PUBLIC = (
     frozenset(
         {
             "/",
+            "/auth",
             "/static/style.css",
             "/static/app.js",
             "/static/chat.js",
@@ -33,13 +35,16 @@ PUBLIC = (
 
 
 class Administration:
-    def __init__(self, directory: Path, clock=monotonic, *, audit=None):
+    def __init__(self, directory: Path, clock=monotonic, *, audit=None, oidc=None, origin=None):
         self.audit = audit
         self.clock = clock
         self.sessions = {}
         self.tickets = {}
         self.sockets = {}
         self.failures = []
+        self.oidc = OIDCLogin(oidc, origin, clock) if oidc else None
+        if self.oidc:
+            return
         path = directory / "admin.key"
         if not path.exists():
             write_private(path, secrets.token_urlsafe(32) + "\n")
@@ -51,6 +56,23 @@ class Administration:
         if len(self.key) < 32:
             raise ValueError("Invalid local admin.key. Remove it and restart to regenerate it.")
 
+    async def method(self, request):
+        if not self.oidc:
+            return web.json_response({"method": "admin_key"})
+        return web.json_response(
+            {
+                "method": "oidc",
+                "label": self.oidc.config.label,
+                "unavailable": self.oidc.unavailable(f"{request.scheme}://{request.host}"),
+            }
+        )
+
+    async def begin(self, request):
+        try:
+            return web.json_response(await self.oidc.begin())
+        except PROVIDER_ERRORS:
+            raise web.HTTPServiceUnavailable(text="Sign-in provider unavailable.") from None
+
     async def login(self, request):
         now = self.clock()
         self.failures = [at for at in self.failures if now - at < 60]
@@ -60,18 +82,28 @@ class Administration:
             body = await request.json()
         except ValueError:
             raise web.HTTPBadRequest() from None
-        key = body.get("key") if isinstance(body, dict) else None
-        if not isinstance(key, str) or not key.isascii() or not hmac.compare_digest(key, self.key):
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest()
+        method = "oidc" if self.oidc else "admin"
+        if self.oidc:
+            try:
+                valid = await self.oidc.authenticate(body)
+            except PROVIDER_ERRORS:
+                valid = False
+        else:
+            key = body.get("key")
+            valid = isinstance(key, str) and key.isascii() and hmac.compare_digest(key, self.key)
+        if not valid:
             self.failures.append(now)
             if self.audit:
-                self.audit.record("authentication", "admin", decision="deny", status="failed")
-            raise web.HTTPUnauthorized(text="Invalid admin key.")
+                self.audit.record("authentication", method, decision="deny", status="failed")
+            raise web.HTTPUnauthorized(text="Sign-in failed.")
         if len(self.sessions) >= 16:
             self.revoke(next(iter(self.sessions)))
         token = secrets.token_urlsafe(32)
         csrf = secrets.token_urlsafe(32)
         if self.audit:
-            self.audit.record("authentication", "admin", decision="allow", status="signed_in")
+            self.audit.record("authentication", method, decision="allow", status="signed_in")
         self.sessions[token] = (self.clock() + LIFETIME, csrf)
         return web.json_response({"session": token, "csrf": csrf, "expires_in": LIFETIME})
 
@@ -79,12 +111,16 @@ class Administration:
         # No ambient cookies. The UI holds both secrets only in the current page.
         if request.method in {"GET", "HEAD"} and request.path in PUBLIC:
             return
+        if self.oidc and request.method == "GET" and request.path == "/auth/callback":
+            return
         if request.method == "POST" and request.content_type != "application/json":
             raise web.HTTPUnsupportedMediaType()
         for token, (deadline, _) in list(self.sessions.items()):
             if self.clock() >= deadline:
                 self.revoke(token)
-        if request.path == "/login" and request.method == "POST":
+        if request.method == "POST" and request.path in {"/login", "/auth/start"}:
+            if self.oidc and self.oidc.unavailable(f"{request.scheme}://{request.host}"):
+                raise web.HTTPForbidden()
             return
         if request.method == "GET" and request.path in {"/talk", "/chat"}:
             # Browsers cannot set custom WebSocket headers. Redeem a one-use

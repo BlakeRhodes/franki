@@ -29,6 +29,7 @@ from franki.formation import Maintenance
 from franki.listening import RATE, TapEndpoint
 from franki.mcp_tools import HTTPMCPConnection, discover
 from franki.memory import MemoryStore
+from franki.oidc import OIDCConfig
 from franki.policy import BLOCKED, RESTRICTED, external_decision
 from franki.responses import ResponseClient, ResponseError, ResponseWorker
 from franki.settings import MAX_RECORDING_SECONDS, ResponseSettings, Settings, validate_ollama_url
@@ -113,6 +114,7 @@ class Receiver:
         echo_ip: str = LOOPBACK,
     ):
         self.settings = settings or Settings(directory)
+        self.oidc = OIDCConfig.load(directory)
         self.audit = self.settings.audit
         self.audit.record("service", "receiver", status="ready")
         self.cleaning = False
@@ -524,7 +526,13 @@ class Receiver:
         return app
 
     def setup_app(self, *, phone: Phone | None = None, port: int = 8766) -> web.Application:
-        admin = Administration(self.settings.directory, audit=self.audit)
+        if phone:
+            origin = f"https://{phone.listen}" + (f":{port}" if port != 443 else "")
+        else:
+            origin = "http://127.0.0.1" + (f":{port}" if port != 80 else "")
+        admin = Administration(
+            self.settings.directory, audit=self.audit, oidc=self.oidc, origin=origin
+        )
 
         @web.middleware
         async def browser_access(request, handler):
@@ -546,6 +554,7 @@ class Receiver:
 
         async def protect_response(request, response):
             response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'"
@@ -1000,6 +1009,10 @@ class Receiver:
             return web.json_response(page)
 
         app.router.add_get("/", page)
+        app.router.add_get("/auth", admin.method)
+        if self.oidc:
+            app.router.add_post("/auth/start", admin.begin)
+            app.router.add_get("/auth/callback", page)
         for path in ("/docs", *documentation.PAGES):
             app.router.add_get(path, documentation.guide)
         app.router.add_post("/login", admin.login)
@@ -1085,7 +1098,7 @@ async def serve(args):
     await receiver.cleanup()
     maintenance = asyncio.create_task(receiver.maintenance())
     learning = asyncio.create_task(Maintenance(memory, settings, responses.client).run(receiver))
-    setup = web.AppRunner(receiver.setup_app(), access_log=None)
+    setup = web.AppRunner(receiver.setup_app(port=args.setup_port), access_log=None)
     device = web.AppRunner(receiver.device_app(), access_log=None)
     phone = None
     try:

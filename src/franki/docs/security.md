@@ -30,11 +30,15 @@ TLS covers the Echo audio connection. The setup portal still uses HTTP on its te
 
 The admin page checks the allowed peer, host and browser origin. The sign-in page, its assets and the documentation are readable before login on each enabled browser listener. Status, recordings, settings, key reveal and changes require a session. Sessions are tab-local, last 30 minutes and end on reload, sign-out or restart. Changes require an additional request token.
 
+With [OpenID Connect](install.md#configure-openid-connect-on-the-host), franki checks the ID token and looks for the configured `required_role` in its `roles` array. The [Keycloak setup](install.md#assign-the-franki-admin-role-in-keycloak) uses the `franki` client's `admin` role. **All admitted accounts have the same access.** Changing the required role changes who can sign in. It does not create a read-only account or separate anyone’s conversation history.
+
+The browser holds a one-use sign-in secret in tab storage during the redirect. Provider tokens stay on the host and are discarded after validation. Sign-out ends the franki session only. franki requests fresh authentication on the next sign-in. To immediately revoke existing sessions after removing a role, restart franki.
+
 **Chat and Talk have the same tool permissions as the paired Echo.** Sign out before leaving the computer unattended. Microphone permission allows audio capture. It does not identify the speaker. Chat and Talk open separate WebSocket connections, each with a short-lived, single-use ticket from the signed-in tab. Sign-out or session expiry closes both. Typed messages follow transcript retention. [Provider sharing](providers.md) applies to chat and voice.
 
 | Secret | Use and replacement |
 | --- | --- |
-| `.local/admin.key` | Signs into the desktop or enabled WireGuard browser. See [admin recovery](operations.md) if lost or exposed. |
+| `.local/admin.key` | Signs into either browser listener only in admin key mode. See [admin recovery](operations.md) if lost or exposed. |
 | Device pairing key | [Rotate it over USB](firmware.md). To revoke a lost device immediately, use **ATOM Echo setup → Generate new key → Save pairing key**. Saving disconnects the old session. |
 | Setup Wi-Fi password | Generated and stored on the Echo. Read it over USB. Protect physical access and serial output. |
 | Provider key, MCP tokens, OAuth client secrets and custom header values | Stored in `.local/settings.json` alongside the device key. Replace or revoke exposed credentials with the issuing service as well as updating franki. |
