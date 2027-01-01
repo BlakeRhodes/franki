@@ -10,6 +10,9 @@ from jsonschema import validate
 
 from franki.retrieval import recall_query, retrieve
 
+# This bit is reserved for locally visible skill replies excluded from model context.
+SKILL_OUTPUT = 8
+
 SECRET = re.compile(
     r"\b(?:pass(?:word|phrase|code)|api[-_ ]?key|access token|bearer|secret|private key|pin code|social security|credit card)\b|sk-[\w-]{12,}|\b\d{3}-\d{2}-\d{4}\b",
     re.IGNORECASE,
@@ -188,9 +191,10 @@ class Maintenance:
             return None
         rows = s.rows(
             """SELECT seq,user_text,assistant_text,origin,exposure FROM exchanges
-            WHERE conversation_id=? AND seq>? AND assistant_text!='' ORDER BY seq LIMIT 9""",
+            WHERE conversation_id=? AND seq>? AND (exposure & ?)=0 AND assistant_text!='' ORDER BY seq LIMIT 9""",
             cid,
             prior["last_seq"] if prior else 0,
+            SKILL_OUTPUT,
         )
         more = len(rows) > 8
         rows = rows[:8]

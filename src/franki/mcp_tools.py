@@ -275,9 +275,29 @@ class Toolbox:
     async def call(self, name: str, arguments) -> str:
         return (await self.invoke(name, arguments)).content
 
+    def skill_event(self, name, decision, status):
+        skill = getattr(self.policy, "skill", None)
+        if skill and self.audit:
+            # Log only catalog names. An invented tool name could contain sensitive data.
+            known = (
+                name in self.routes
+                or name in {"skill_read", SEARCH["name"]}
+                or (self.capabilities and name in self.capabilities.virtual)
+            )
+            return self.audit.record(
+                "skills",
+                name if known else "unknown_tool",
+                target=skill["name"],
+                decision=decision,
+                status=status,
+            )
+        return True
+
     async def invoke(self, name: str, arguments, call_id: str | None = None) -> ToolMessage:
         """Use one call format for both providers, without logging arguments or results."""
         self.usage.tools += 1
+        if self.policy.skill and name not in self._eligible() and name != SEARCH["name"]:
+            self.skill_event(name, "deny", "blocked")
         # MCP dispatch logs at authorization and execution. Local discovery
         # and virtual tools can finish without entering dispatch.
         if name in self.routes:
@@ -358,6 +378,11 @@ class Toolbox:
             call_id = f"call_{self.calls}"
         if self._visible and name == SEARCH["name"] and name in self._visible:
             result = self._search(arguments)
+            self.skill_event(
+                name,
+                "allow" if result["ok"] else "deny",
+                "completed" if result["ok"] else "blocked",
+            )
             self.task.record(
                 "local", "tool_search", "discovery", "completed" if result["ok"] else "failed"
             )
@@ -464,6 +489,7 @@ class Toolbox:
                 confirmation="approved" if action else None,
             )
 
+            audited = self.skill_event(name, decision, status) and audited
             self.task.record(
                 server,
                 original,
@@ -921,6 +947,17 @@ class MCPRegistry:
             specs = [{"name": name} for name in builtins]
             if not self.policy.privacy or self.policy.privacy.share_files:
                 specs.extend(self.external_servers[:8])
+            if self.policy.skill:
+                # Opening an external connection itself reveals activity to that server.
+                specs = [
+                    s
+                    for s in specs
+                    if s["name"] in BUILTIN_SERVERS
+                    or any(
+                        self.policy.classify(s["name"], t) != Decision.DENY
+                        for t in s.get("permissions", {})
+                    )
+                ]
             if timing:
                 timing.event("mcp", f"Connecting to {len(specs)} tool servers")
             for spec in specs:

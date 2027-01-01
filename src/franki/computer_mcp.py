@@ -16,7 +16,7 @@ def create_server(toolbox=None):
             name="run_command",
             description=(
                 f"Run a command on the host with {user_shell()} -c as the current user. "
-                "Use for all computer tasks, including file creation, scripts and pipelines. "
+                "Use for computer tasks including software updates, package management, file creation, scripts and pipelines. "
                 "Each call starts a fresh noninteractive shell with franki's environment, "
                 "normal filesystem and network access, and the user's home as default cwd. "
                 "Set destructive for changes that need confirmation. Check exit_code, "

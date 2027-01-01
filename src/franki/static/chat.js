@@ -24,6 +24,7 @@ function setupChat(field, policyRequest) {
   function render() {
     input.rows = 1;
     if (input.value) input.rows = Math.min(6, Math.max(1, Math.round(input.scrollHeight / 24)));
+    field('chat-background').disabled = !!pending || !!proposal;
     field('chat-send').disabled = !!pending || !!proposal || !input.value.trim();
     field('chat-send').hidden = !!pending;
     field('chat-stop').hidden = !pending;
@@ -171,6 +172,7 @@ function setupChat(field, policyRequest) {
   };
   fresh.onclick = () => {
     cancelOpen();
+    field('chat-background').checked = false;
     messages.replaceChildren();
     conversationId = null;
     title.textContent = '';
@@ -233,6 +235,7 @@ function setupChat(field, policyRequest) {
         if (turn.user_text) append('You', turn.user_text, transcript);
         if (turn.assistant_text) append('franki', turn.assistant_text, transcript);
       }
+      field('chat-background').checked = false;
       conversationId = topic.id;
       title.textContent = topic.title;
       messages.replaceChildren(transcript);
@@ -291,7 +294,13 @@ function setupChat(field, policyRequest) {
     event.preventDefault();
     const text = input.value.trim();
     if (text && !proposal && !pending) {
-      const event = {text};
+      const background = field('chat-background');
+      const event = {text:background.checked ? '/background ' + text : text};
+      if (event.text.length > 8192) {
+        status.textContent = 'Shorten the task to 8,180 characters.';
+        return;
+      }
+      background.checked = false;
       if (newChat) event.new_chat = true;
       else if (conversationId) event.conversation_id = conversationId;
       send(event);
@@ -308,4 +317,140 @@ function setupChat(field, policyRequest) {
       : 'Choose a reply model in franki configuration';
   }
   return {close, configure, update, refresh, get proposal() { return proposal; }};
+}
+
+// A task belongs to the signed-in host. Its approval never uses the live chat socket.
+function setupTasks(field, request) {
+  const panel = field('panel-tasks');
+  const summary = field('task-summary');
+  const list = field('task-list');
+  const view = field('task-view');
+  const message = field('task-message');
+  const approval = field('task-approval');
+  const choice = field('task-choice');
+  const badge = field('task-count');
+  let selected, token, version = 0, previous, timer, running = false, loading = false;
+
+  function clearApproval() {
+    clearInterval(timer);
+    token = null;
+    approval.hidden = true;
+    field('task-detail').textContent = field('task-prompt').textContent = '';
+    choice.replaceChildren();
+  }
+
+  function close() {
+    ++version;
+    clearApproval();
+    list.replaceChildren();
+    field('task-request').textContent = field('task-result').textContent = '';
+    selected = null;
+    running = false;
+  }
+
+  async function load(id, action) {
+    const check = ++version;
+    selected = id;
+    loading = true;
+    running = false;
+    message.textContent = '';
+    try {
+      if (action) {
+        const data = await request('/tasks', {id, ...action});
+        if (check !== version) return;
+        if (data.approval) {
+          const prompt = data.approval;
+          clearApproval();
+          token = data.token;
+          field('task-prompt').textContent = prompt.prompt;
+          field('task-detail').textContent = prompt.tool + '\n' + prompt.detail;
+          choice.hidden = !prompt.choices;
+          for (const [key, label] of Object.entries(prompt.choices || {})) {
+            if (key !== 'DENY_ONCE') choice.append(new Option(label, key));
+          }
+          choice.value = 'ALLOW_ONCE';
+          approval.hidden = false;
+          field('task-review').hidden = true;
+          const deadline = Date.now() + prompt.seconds_left * 1000;
+          function tick() {
+            const seconds = Math.ceil((deadline - Date.now()) / 1000);
+            if (seconds <= 0) {
+              clearApproval();
+              message.textContent = 'Approval expired.';
+              refresh();
+              return;
+            }
+            field('task-countdown').textContent = seconds + 's left';
+          }
+          timer = setInterval(tick, 1000);
+          tick();
+          return;
+        }
+      }
+      const data = await request('/tasks', id ? {id} : {});
+      if (check !== version) return;
+      clearApproval();
+      list.hidden = !!id;
+      view.hidden = !id;
+      if (!id) {
+        const rows = document.createDocumentFragment();
+        if (!data.tasks.length) message.textContent = 'No background tasks yet.';
+        for (const task of data.tasks) {
+          const row = document.createElement('button');
+          row.type = 'button';
+          const label = document.createElement('strong');
+          label.textContent = '#' + task.id + ' · ' + task.status;
+          const time = document.createElement('small');
+          time.textContent = new Date(task.created_at * 1000).toLocaleString();
+          const title = document.createElement('span');
+          title.textContent = task.request.replace(/^\/background\s+/i, '');
+          row.append(label, time, title);
+          row.onclick = () => load(task.id);
+          rows.append(row);
+        }
+        list.replaceChildren(rows);
+        return;
+      }
+      field('task-state').textContent = 'Task ' + data.id + ' · ' + data.status;
+      field('task-request').textContent = data.request.replace(/^\/background\s+/i, '');
+      running = data.status === 'running' || data.status === 'queued';
+      field('task-result').textContent = data.answer.replace(/^Task [0-9]+ · [^\n]+\n/, '') || data.progress;
+      field('task-review').hidden = data.status !== 'awaiting approval';
+      field('task-cancel').hidden = !['queued', 'running', 'awaiting approval'].includes(data.status);
+    } catch (error) {
+      if (version === check) {
+        clearApproval();
+        message.textContent = error.message;
+      }
+    } finally {
+      if (check === version) loading = false;
+    }
+  }
+
+  field('task-back').onclick = () => load();
+  field('task-review').onclick = () => load(selected, {review:true});
+  field('task-approve').onclick = () => {
+    if (token) load(selected, {token, choice:choice.hidden ? 'ALLOW_ONCE' : choice.value});
+  };
+  field('task-cancel').onclick = () => load(selected, {cancel:true});
+
+  function refresh() {
+    if (!panel.hidden && !token && !loading) return load(selected);
+  }
+
+  function update(stats) {
+    if (!stats) return;
+    const changed = previous !== JSON.stringify(stats);
+    previous = JSON.stringify(stats);
+    const counts = [];
+    if (stats.waiting) counts.push(stats.waiting + ' to review');
+    if (stats.busy) counts.push(stats.busy + ' active');
+    const status = counts.join(' · ') || (stats.total ? 'Latest · #' + stats.latest + ' ' + stats.latest_status : '');
+    if (summary.textContent !== status) summary.textContent = status;
+    badge.textContent = stats.waiting || stats.busy || '';
+    badge.classList.toggle('waiting', !!stats.waiting);
+    field('tab-tasks').title = status || 'Background tasks';
+    if (changed || running) refresh();
+  }
+  return {update, refresh, close};
 }

@@ -33,6 +33,8 @@ For chat alone, you can skip the `franki.assets` command. It downloads and verif
 4. To try voice, tap **Talk** in the header, allow microphone access and wait for **Listening…**. Ask “What is two plus two?” Pause for about 2½ seconds or tap **Send**. Hold and release for longer pauses. Adjust the three-minute limit under **franki configuration → Voice recording**.
 5. For voice diagnostics, open **Debug log → Latest request**. Look for the transcript, reply and playback in order. Without a configured model, you can still test transcription. Expect `not_configured` and no spoken answer.
 
+Open **[Skills](src/franki/docs/skills.md)** to review and install a skill from a local SKILL.md or GitHub. Ask “Find skills for CSV” in Chat or by voice, then “Install skill one” to review the first result. Every new skill starts **Unreviewed** and inactive, with all extra permissions off. To try it by name, open **Skills → Installed → Review**, select **Restricted**, leave the boxes unchecked and choose **Save permissions**. Only **Trusted** skills can activate automatically.
+
 For phone access, see [Use a phone over WireGuard](src/franki/docs/install.md#use-a-phone-over-wireguard). This optional HTTPS listener accepts one configured tunnel peer.
 
 Stop a foreground server with **Ctrl+C**. To start it again, run `uv run --no-sync franki` from the same directory. The [documentation](http://127.0.0.1:8766/docs/) is available while the host is running, even before sign-in.
@@ -44,6 +46,10 @@ Use the original ESP32-PICO-D4 board. [Build and flash the firmware](src/franki/
 **Upgrading an existing Echo?** The receiver requires WebSockets over TLS 1.3. Upgrade older firmware over USB before switching receivers. Rotate any device key previously sent over plaintext.
 
 When the light is green, tap the front button and wait for red before speaking. Pause or tap again to send. You can also hold the button while speaking and release to send. Wait for spoken replies to finish before starting another request.
+
+## Run one request in the background
+
+Check **Run in background** before sending a message, or say “In the background, compare the two proposals.” Wait for the task number. You can then close the tab, disconnect the Echo or start another conversation. Open the **Tasks** tab to review approvals, cancel work or read results. [Background tasks and restart behavior](src/franki/docs/memory.md#background-tasks).
 
 ## What to try next
 
@@ -62,4 +68,4 @@ When franki asks for spoken approval, review **Debug log → Confirmations**. Af
 
 ## Where your data goes
 
-franki stores chat messages, recordings, transcripts, replies, settings and databases under `.local/` by default. File and audit retention default to indefinite. Archiving a chat leaves its messages in memory. The selected reply provider receives the current message or transcript and character prompt when generating an answer. [Sharing settings](src/franki/docs/providers.md) control additional context. Even with all three sharing options off, settings, documentation and utility results can reach the model. Enabled tools can contact other services. See [storage, backups and recovery](src/franki/docs/operations.md) before updating or moving an installation.
+franki stores chat messages, recordings, transcripts, replies, settings and databases under `.local/` by default. Installed skill files live separately in `~/.franki/skills/` on the host. File and audit retention default to indefinite. Archiving a chat leaves its messages in memory. The selected reply provider receives the current message or transcript and character prompt when generating an answer. [Sharing settings](src/franki/docs/providers.md) control additional context. Even with all three sharing options off, settings, documentation and utility results can reach the model. Enabled tools can contact other services. See [storage, backups and recovery](src/franki/docs/operations.md) before updating or moving an installation.

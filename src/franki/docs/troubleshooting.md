@@ -55,6 +55,10 @@ See [editing existing records and documents](tools.md) for supported tools.
 - **Conversation unavailable.** Hide and reopen the panel to refresh it. Archived chats remain in **Memory**. Choose **New chat** to start fresh.
 - **Messages disappeared.** Reloading, signing out or starting a new chat clears the view. Look under **Memory → Conversations** for saved exchanges.
 
+## Skill inactive or suspended
+
+Open **Skills → Review**. Check [trust, file changes and permissions](skills.md). Skill use also needs file sharing under **Provider privacy**.
+
 ## Settings change failed
 
 - **Wrong value.** Ask for the current setting. Check **Debug log → Tools** for `settings.get`. A documentation lookup gives instructions. A browser form may still show an unsaved edit.

@@ -47,7 +47,7 @@ Both providers can make multiple model requests and tool calls in one conversati
 
 | Under Provider privacy | What clearing the box does |
 | --- | --- |
-| Share file contents and external tool results | Pauses external MCP tools. File reads and command results stay local for display or speech. |
+| Share file contents and external tool results | Pauses external MCP tools, skill use and AI skill review. File reads and command results stay local for display or speech. |
 | Share command output with the reply provider | Keeps command results out of the model request, later history and retrieval. Command output can reach the model only when both file and command sharing are enabled. |
 | Share saved memories, topic titles and earlier conversation history | Omits earlier exchanges, past tool summaries and learned knowledge. Disables memory searches, reads and forgetting through the model. Local archiving and saving notes can continue. |
 
@@ -56,6 +56,8 @@ Even with all three options off, the reply model can receive [settings results](
 If either file or command sharing is off, a shell call ends the request with a local response. franki cannot pass its output back to the model for further steps or verification.
 
 The choices apply to future requests. franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. The signed-in [Memory tab](memory.md) can browse the archive and search by keyword locally, even when sharing is off. Turning off memory sharing also pauses automatic indexing and learning.
+
+[Skills](skills.md) use a local scanner. **Request AI review** separately sends up to 12,000 characters of package text and file names to the selected provider, without tools or chat history. Review can incur charges. During skill use, the model receives the selected instructions and file list. Prior conversations and memory lookups require both memory sharing and the skill’s read permission.
 
 ## Save and test
 

@@ -181,7 +181,7 @@ class Resolver:
     async def probe(self, box, server):
         route = next(
             (
-                session
+                (alias, session)
                 for alias, (name, tool, session) in box.routes.items()
                 if name == server
                 and tool == MODULES
@@ -196,18 +196,20 @@ class Resolver:
             return DISCOVERY_FAILED
         if server in self.paths:
             return ""
+        alias, session = route
         diagnostic("discovering open projects")
 
         def audit(status):
-            return not box.audit or box.audit.tool(
-                server, MODULES, {}, decision="allow", status=status
+            return not box.audit or (
+                box.audit.tool(server, MODULES, {}, decision="allow", status=status)
+                and box.skill_event(alias, "allow", status)
             )
 
         if not audit("started"):
             return DISCOVERY_FAILED
         paths = None
         try:
-            paths = open_projects(await route.call_tool(MODULES, {}))
+            paths = open_projects(await session.call_tool(MODULES, {}))
         except Exception:  # noqa: BLE001 - never surface arbitrary server replies
             diagnostic("discovery failed")
         finally:

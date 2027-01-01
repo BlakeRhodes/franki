@@ -36,6 +36,24 @@ Try “What did we decide about the greenhouse yesterday?” franki can search e
 
 franki automatically includes relevant learned knowledge. Only the current conversation supplies working history, including summaries, pending tasks and recent complete exchanges. The provider’s context window, available tools, request and space for the reply determine how much fits.
 
+## Background tasks
+
+Choose **Run in background** before sending a Chat message. The checkbox resets after one send. You can also type `/background Compare these proposals` or say “Hey Franki, run a background task to compare these proposals” in Talk or on the Echo. “In the background, compare these proposals” works too. An ordinary request stays in the foreground however long it takes.
+
+Wait for the task number before disconnecting. The host runs one background request at a time. You can keep using Chat or voice, close the tab, sign out or switch conversations. If you use a local model it may still process requests sequentially. Each task runs once on request. There is no recurring schedule.
+
+| What you need | In Chat or by voice |
+| --- | --- |
+| Recent tasks | “What are you working on?” or “List background tasks.” |
+| Progress or a result | “Check task 3.” |
+| Stop work | “Cancel task 3.” Actions already sent can still finish. |
+
+Open the **Tasks** tab for current work and recent results. Select a task to see its full request and result. Results also appear in the original saved conversation when you reopen it. With memory sharing off, read the result in **Tasks**. Completion never interrupts another voice conversation.
+
+If the task needs confirmation, it waits while other work proceeds. Select **Review action** in Tasks to start a 60-second review. Inspect the details, choose a scope when offered, then **Approve** or **Cancel task**. A separate server approval requires its own review. Saying “Yes” in another conversation cannot approve background work.
+
+After restart, queued work and eligible interrupted requests start again from the original request. This can repeat model usage and lookups. If a command or a possible change was already dispatched, the task is marked **interrupted**. Check the outcome before requesting it again. Approval prompts expire on restart. Changes to provider, privacy or tool configuration can stop a task. Forgetting the original exchange removes its task from the queue and history.
+
 ## Resuming unfinished work
 
 With memory and file sharing enabled, unfinished edits stay with their original conversation. Use “check again” in that conversation or open it in **Saved chats** and type a follow-up. A new conversation starts without the previous task. Approve actions on the original connection within 60 seconds.
@@ -43,6 +61,10 @@ With memory and file sharing enabled, unfinished edits stay with their original 
 If franki needs more information before changing something, answer her question in the same conversation. For example, if she asks where a new field belongs, you can say “A column in the Devices table. Leave the cells blank.” A simple “try again” repeats an outstanding question. For other blocked tasks you can say “Okay, try again.” External services may require additional approval after franki checks your [tool permissions](tools.md). If a change may have already run, use “check again” to verify it first.
 
 franki keeps task progress in memory. Expiration, forgetting a supporting exchange, changes to sharing or connection settings, and restarting the host can discard it. After a restart, continue an eligible voice thread or select the conversation in **Saved chats**. franki can use a recent request in the selected conversation to identify the integration and inspect the current resource. Give the exact name or ID again if needed. Previous replies cannot establish whether a change succeeded.
+
+## Skills and memory
+
+[Skills](skills.md) start without access to previous conversations or personal memory. Reading and saving memory are separate permissions. Skill replies remain in the local archive, but franki excludes them from later model history, summaries, automatic learning and semantic indexing. Repeat any details needed for a follow-up.
 
 ## What franki learns
 

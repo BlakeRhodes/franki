@@ -3,6 +3,7 @@
 import json
 
 from franki.mcp_tools import MCPTool, tool_alias
+from franki.skills import SkillError
 from franki.timing import current
 from franki.web_search import OPERATIONS, READ, binding, source_urls
 
@@ -80,6 +81,15 @@ class Capabilities:
             self.bindings[operation] = (source, adapter)
             self._add(operation, description, schema, core=True)
 
+    def enable_skill(self, skill):
+        self.skill = skill
+        self._add(
+            "skill_read",
+            "Read a listed text file from the selected skill by relative path.",
+            {**EMPTY, "properties": {"path": {"type": "string"}}, "required": ["path"]},
+            core=True,
+        )
+
     def _build(self):
         self._build_web()
         if self.flags.memory_consolidation:
@@ -117,6 +127,18 @@ class Capabilities:
             return json.dumps(failure("Request or permission changed."))
         if timing := current.get():
             timing.event("capability", name)
+        if name == "skill_read":
+            settings = self.box.policy.settings
+            if not settings.response.share_files:
+                return json.dumps(failure("File sharing is off."))
+            try:
+                text = settings.skills.resource(self.skill, args.get("path"))
+            except (SkillError, OSError):
+                self.box.skill_event(name, "deny", "blocked")
+                return json.dumps(failure("Choose a listed UTF-8 text file up to 64 KiB."))
+            if not self.box.skill_event(name, "allow", "completed"):
+                return json.dumps(failure("Skill log unavailable."))
+            return json.dumps({"ok": True, "text": text}, ensure_ascii=False)
         if name in self.bindings:
             source, adapter = self.bindings[name]
             try:

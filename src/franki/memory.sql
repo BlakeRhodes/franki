@@ -23,6 +23,12 @@ CREATE TABLE IF NOT EXISTS exchanges (
     origin REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ordered ON exchanges(conversation_id,seq);
+-- The request and result live in the original, forgettable exchange.
+CREATE TABLE IF NOT EXISTS background_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recording TEXT UNIQUE NOT NULL REFERENCES exchanges(recording) ON DELETE CASCADE,
+    status TEXT NOT NULL, configuration TEXT NOT NULL, dispatched INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS forgotten_recordings(recording TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS conversation_summaries (
     id TEXT PRIMARY KEY, conversation_id TEXT UNIQUE NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,

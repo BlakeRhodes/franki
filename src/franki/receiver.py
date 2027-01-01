@@ -28,11 +28,12 @@ from franki.embeddings import PROVIDER_ERRORS, VectorIndex
 from franki.formation import Maintenance
 from franki.listening import RATE, TapEndpoint
 from franki.mcp_tools import HTTPMCPConnection, discover
-from franki.memory import MemoryStore
+from franki.memory import SKILL_OUTPUT, MemoryStore
 from franki.oidc import OIDCConfig
 from franki.policy import external_decision
 from franki.responses import ResponseClient, ResponseError, ResponseWorker
 from franki.settings import MAX_RECORDING_SECONDS, ResponseSettings, Settings, validate_ollama_url
+from franki.skills import SkillError
 from franki.speech import EchoSpeaker, SpeechWorker
 from franki.timing import TurnTiming, current
 from franki.transcription import TranscriptionWorker
@@ -139,7 +140,9 @@ class Receiver:
         self.responses = responses
         if responses and getattr(responses, "conversations", None):
             store = responses.conversations.store
-            store.sharing_mask = 7  # Authenticated local browser, including private exchanges.
+            store.sharing_mask = (
+                7 | SKILL_OUTPUT
+            )  # Authenticated local browser, including private exchanges.
             store.timeout = self.settings.timeout
             store.index = VectorIndex(store, self.settings)
         self.speaker = speaker or EchoSpeaker()
@@ -617,6 +620,7 @@ class Receiver:
                         else None
                     ),
                     "conversation": topic,
+                    "tasks": self.responses.background.summary() if self.turns else None,
                     "timing": (
                         TurnTiming.read(self.recordings / self.last_recording)
                         if self.last_recording
@@ -882,6 +886,36 @@ class Receiver:
                     status=400,
                 )
 
+        async def skills(request):
+            try:
+                data = await request.json()
+                return web.json_response(
+                    await self.settings.skills.request(
+                        data, request.headers["X-franki-Session"], ResponseClient()
+                    )
+                )
+            except SkillError as error:
+                return web.json_response({"error": str(error)}, status=400)
+            except (ValueError, TypeError, OSError):
+                return web.json_response(
+                    {"error": "Could not process the skill or its files."}, status=400
+                )
+
+        async def tasks(request):
+            if not self.turns:
+                return web.json_response({"error": "Tasks unavailable."}, status=503)
+            try:
+                body = await request.json()
+                if not isinstance(body, dict):
+                    raise TypeError
+                return web.json_response(self.responses.background.request(body))
+            except (ValueError, TypeError):
+                return web.json_response(
+                    {"error": "Task or approval unavailable. Refresh Tasks."}, status=400
+                )
+            except sqlite3.Error:
+                return web.json_response({"error": "Could not access tasks."}, status=503)
+
         async def memory(request):
             # Keep private searches out of URLs and access logs. These are local
             # admin reads, independent of the provider's narrower sharing mask.
@@ -908,7 +942,7 @@ class Receiver:
                         """SELECT user_text,assistant_text FROM exchanges
                         WHERE conversation_id=? AND (exposure & ~?)=0 ORDER BY seq""",
                         body["id"],
-                        mask,
+                        mask | SKILL_OUTPUT,
                     )
                     return web.json_response({"topic": topics[0], "turns": turns})
                 if request.path == "/memory/conversations":
@@ -1042,6 +1076,8 @@ class Receiver:
         app.router.add_get("/memory/settings", memory_settings)
         app.router.add_post("/memory/settings/{action}", memory_settings)
         app.router.add_post("/memory/conversations", memory)
+        app.router.add_post("/skills", skills)
+        app.router.add_post("/tasks", tasks)
         app.router.add_post("/memory/chat", memory)
         app.router.add_post("/memory/thread", memory)
         app.router.add_post("/memory/search", memory)

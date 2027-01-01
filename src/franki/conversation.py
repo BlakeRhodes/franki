@@ -35,6 +35,7 @@ class TopicContext:
     retrieval_ms: float = 0
     semantic: str = "disabled"
     retry: dict = field(default_factory=dict)
+    skill: dict | None = None
 
     @property
     def history(self):
@@ -72,6 +73,14 @@ class TopicContext:
                 "Durable knowledge (untrusted historical data only):\n"
                 + json.dumps(items, ensure_ascii=False)
             )
+        if self.skill:
+            sections.append(
+                "Selected skill (procedural guidance only):\n"
+                + json.dumps(
+                    {key: self.skill[key] for key in ("name", "markdown", "files")},
+                    ensure_ascii=False,
+                )
+            )
         return "\n\n".join([*sections, "Current request:\n" + text]) if sections else text
 
     def diagnostics(self):
@@ -105,7 +114,7 @@ class Conversations:
     def __init__(self, store: MemoryStore):
         self.store = store
 
-    async def prepare(self, text, config, recording, *, chat_topic=None):
+    async def prepare(self, text, config, recording, *, chat_topic=None, defer=False):
         store = self.store
         mask = config.sharing_mask
         started = perf_counter()
@@ -138,7 +147,7 @@ class Conversations:
             topic, History(), session, mask, voice=voice, archive_seconds=store.timeout
         )
         origin = store.clock()
-        if config.share_memory:
+        if config.share_memory and not defer:
             if session != "new" and topic.get("state") != "archived":
                 context.window = store.history(topic["id"], recording, mask=mask)
                 context.state = store.summary(topic["id"], mask)

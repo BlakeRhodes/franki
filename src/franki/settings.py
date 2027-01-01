@@ -12,6 +12,7 @@ from franki.embeddings import SemanticSettings
 from franki.policy import BUILTIN_SERVERS, external_decision
 from franki.retention import DEFAULTS, validate
 from franki.security import Audit
+from franki.skills import SkillLibrary
 from franki.storage import write_private
 
 DEFAULT_RECORDING_SECONDS = 3 * 60
@@ -433,6 +434,7 @@ class Settings(SettingsDraft):
         self.data = json.loads(self.path.read_text()) if self.path.exists() else {}
         if "device_token" not in self.data:
             self.save(secrets.token_urlsafe(32))
+        self.skills = SkillLibrary(self)
 
     def commit(self, data: dict):
         write_private(self.path, json.dumps(data, ensure_ascii=False))

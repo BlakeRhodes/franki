@@ -4,6 +4,8 @@ The host runs local tools under the Linux user running franki. Use **Chat** or *
 
 See [Web search and privacy](web-search.md) to connect a search provider and review what it receives.
 
+[Skills](skills.md) need individual MCP grants and confirmation for every shell command.
+
 ## How franki chooses tools
 
 franki checks connected tools and permissions at the start of a request. She sends the model a small set of common tools plus likely matches for your request. Naming an integration, such as “Search my Obsidian vault for garden notes,” helps narrow the selection.
@@ -62,7 +64,7 @@ Under **franki configuration → Working sounds**, switch grumbling on or off, s
 
 ## Follow or interrupt a long request
 
-Keep the requesting browser tab open or the Echo connected. **Debug log → Tools** shows calls to integrations and their outcomes.
+Keep the tab or Echo connected unless you asked for [background work](memory.md#background-tasks). **Debug log → Tools** shows calls to integrations and their outcomes.
 
 In Chat, choose **Stop** to interrupt a request. For voice, a new recording replaces the current voice request. Closing the connection or changing provider settings or permissions can interrupt work. An action already dispatched can finish. Check for changes before asking again.
 

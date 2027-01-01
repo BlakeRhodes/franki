@@ -146,7 +146,7 @@ class TaskBook:
 
     def start(self, store, context, text, timing, config, servers):
         cid = context.topic["id"]
-        shared = config.share_memory and config.share_files
+        shared = config.share_memory and config.share_files and not getattr(context, "skill", None)
         state = self.tasks.get(cid) if shared else None
         completed = state and state.phase == Phase.COMPLETED
         if completed:

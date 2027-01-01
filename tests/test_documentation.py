@@ -50,6 +50,11 @@ def test_readme_links_resolve_and_index_reaches_every_guide():
         ("Which settings need approval?", "settings.md"),
         ("Switch reply providers", "settings.md"),
         ("hide saved chats", "memory.md"),
+        ("background tasks", "memory.md"),
+        ("install skills", "skills.md"),
+        ("default skill permissions", "skills.md"),
+        ("changed or suspended skills", "skills.md"),
+        ("skill approvals", "security.md"),
         ("WireGuard phone", "install.md"),
     ],
 )

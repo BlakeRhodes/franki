@@ -3,6 +3,7 @@
 from enum import StrEnum
 
 from franki.routine import computer_plan
+from franki.skill_security import required
 
 
 class Decision(StrEnum):
@@ -27,6 +28,7 @@ def external_decision(tool, permissions):
 class ToolPolicy:
     def __init__(self, servers=(), settings=None):
         self.settings = settings
+        self.skill = None
         self.privacy = settings.response if settings else None
         self.servers = {spec["name"]: spec for spec in servers}
         if BUILTIN_SERVERS & self.servers.keys() or len(self.servers) != len(servers):
@@ -41,7 +43,17 @@ class ToolPolicy:
             current.share_memory,
         )
 
+    def skill_allows(self, server, tool):
+        if not self.skill:
+            return True
+        grant = required(server, tool, self.servers)
+        return (
+            grant == "built-in" or grant in self.skill["grants"]
+        ) and self.settings.skills.current(self.skill)
+
     def classify(self, server, tool):
+        if not self.skill_allows(server, tool):
+            return Decision.DENY
         if self.privacy_changed():
             return Decision.DENY
         if self.privacy is not None:
@@ -95,6 +107,12 @@ class ToolPolicy:
 
     def authorize(self, server, tool, arguments, *, request=""):
         decision = self.classify(server, tool)
+        if (
+            self.skill
+            and decision != Decision.DENY
+            and not self.settings.skills.verified(self.skill)
+        ):
+            return Decision.DENY
         if server == "settings" and decision is Decision.CONFIRM:
             from franki.settings_mcp import immediate
 
@@ -112,6 +130,10 @@ class ToolPolicy:
         }:
             return Decision.DENY
         try:
+            if self.skill:
+                # Even a routine shell command runs as the host account.
+                arguments["destructive"] = True
+                request = ""
             plan = self.computer_plan(arguments, request)
         except (ValueError, TypeError, OSError, RuntimeError):
             return Decision.DENY

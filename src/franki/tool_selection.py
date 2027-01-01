@@ -37,7 +37,7 @@ ENTRY_POINTS = {
     "settings__reset": "defaults reset restore",
     "settings__update": "settings change configure adjust turn enable disable lower raise quieter louder grumble grumbling grumbles sounds volume recording record timeout archive model personality provider sharing privacy retention permissions routing",
     "memory__forget": "forget erase",
-    "computer__run_command": "shell terminal directory folder rename mkdir",
+    "computer__run_command": "shell terminal directory folder rename mkdir software packages package manager upgrade",
     "memory__forget_memory": "forget erase",
 }
 # A generic verb alone is a poor reason to load every integration's list or write tools.

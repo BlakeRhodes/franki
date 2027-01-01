@@ -455,6 +455,7 @@ dependencies = [
     { name = "pint" },
     { name = "piper-tts" },
     { name = "pyjwt", extra = ["crypto"] },
+    { name = "pyyaml" },
     { name = "tree-sitter" },
     { name = "tree-sitter-bash" },
 ]
@@ -489,6 +490,7 @@ requires-dist = [
     { name = "pint", specifier = ">=0.24,<1" },
     { name = "piper-tts", specifier = "==1.9.3" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10,<3" },
+    { name = "pyyaml", specifier = ">=6.0.2,<7" },
     { name = "tree-sitter", specifier = ">=0.27,<0.28" },
     { name = "tree-sitter-bash", specifier = ">=0.25,<0.26" },
 ]

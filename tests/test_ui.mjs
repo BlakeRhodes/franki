@@ -806,6 +806,13 @@ test('chat renders plain text, prevents duplicate sends and binds decisions to t
   assert.equal(sidebar.hidden, true);
   assert.equal(field('chat-saved').hidden, true);
   assert.equal(list.childElementCount, 0);
+  field('chat-background').checked = true;
+  input.value = 'Review my files';
+  form.onsubmit({preventDefault(){}});
+  await new Promise(resolve => setImmediate(resolve));
+  if (socket.readyState !== Socket.OPEN) socket.onopen();
+  assert.equal(sent.at(-1).text, '/background Review my files');
+  assert.equal(field('chat-background').checked, false);
   chat.close();
 });
 
@@ -866,4 +873,116 @@ test('strict computer approvals save independently and revert on failure', async
   assert.equal(strict.disabled, false);
   assert.equal(field('computer-enabled').checked, true);
   assert.equal(field('computer-status').textContent, 'Could not save');
+});
+
+test('Tasks has a separate tab and switching away preserves an open approval', async () => {
+  const html = readFileSync(new URL('../src/franki/static/index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="tab-tasks"[^>]*role="tab"[^>]*aria-controls="panel-tasks"/);
+  const panel = html.slice(html.indexOf('id="panel-tasks"'), html.indexOf('id="panel-debug"'));
+  assert.match(panel, /role="tabpanel" aria-labelledby="tab-tasks" hidden/);
+  assert.match(panel, /id="task-list"/);
+  assert.doesNotMatch(panel, /chat-background/);
+  assert.doesNotMatch(html, /id="task-open"|<dialog id="tasks"/);
+
+  const elements = new Map();
+  const element = () => ({
+    children:[], classList:{toggle(){}}, append(...items) { this.children.push(...items); },
+    replaceChildren(fragment) { this.children = fragment?.children || []; }
+  });
+  const field = id => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  const page = vm.createContext({
+    document:{createElement:element, createDocumentFragment:element},
+    setInterval:()=>1, clearInterval(){}
+  });
+  vm.runInContext(readFileSync(new URL('../src/franki/static/chat.js', import.meta.url), 'utf8'), page);
+  const calls = [];
+  const task = {id:12, status:'awaiting approval', request:'Update the draft', created_at:1, answer:''};
+  const tasks = page.setupTasks(field, async (url, body) => {
+    assert.equal(url, '/tasks');
+    calls.push(body);
+    if (!body.id) return {tasks:[task]};
+    if (body.review) return {token:'review-12', approval:{
+      prompt:'Approve?', detail:'draft.md', tool:'notes.update', seconds_left:60
+    }};
+    return task;
+  });
+  field('panel-tasks').hidden = true;
+  tasks.update({busy:0, waiting:1});
+  assert.equal(calls.length, 0);
+  assert.equal(field('task-count').textContent, 1);
+  field('panel-tasks').hidden = false;
+  await tasks.refresh();
+  await field('task-list').children[0].onclick();
+  await field('task-review').onclick();
+  field('panel-tasks').hidden = true;
+  tasks.update({busy:1, waiting:1});
+  field('panel-tasks').hidden = false;
+  await tasks.refresh();
+  assert.equal(calls.length, 3);
+  assert.equal(field('task-approval').hidden, false);
+  assert.match(field('task-detail').textContent, /draft.md/);
+  field('task-approve').onclick();
+  assert.equal(calls.at(-1).token, 'review-12');
+  tasks.close();
+});
+
+test('Skills reviews untrusted Markdown as text and installs only the reviewed preview', async () => {
+  const elements = new Map();
+  const element = () => ({
+    children:[], focus(){}, scrollIntoView(){},
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; }
+  });
+  const field = id => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  const page = vm.createContext({document:{createElement:element}, Option:class {}});
+  vm.runInContext(readFileSync(new URL('../src/franki/static/skills.js', import.meta.url), 'utf8'), page);
+  const calls = [];
+  const markdown = '<img src="invalid" onerror="alert(1)">';
+  const item = {name:'report', source:'https://github.com/user/test', files:['SKILL.md'], markdown,
+    provider:'ollama', trust:'unreviewed', grants:[], version:'copy-1', review:'revision-1',
+    findings:['Network destination'], options:{'memory.read':'Read memory','mcp:one':'kms.lookup'}};
+  page.setupSkills(field, async (url, data) => {
+    assert.equal(url, '/skills');
+    calls.push(data);
+    if (data.action === 'preview') return {...item, preview:'token'};
+    if (data.action === 'install') return {message:'Installed'};
+    if (data.action === 'list') return {skills:[{...item, enabled:false}], share_files:true};
+    if (data.action === 'view') return item;
+    if (data.action === 'review') return {message:'Saved'};
+    if (data.action === 'ai') return {risk:'high', summary:markdown, partial:true};
+    assert.fail('unexpected request');
+  });
+  field('skill-query').value = item.source;
+  await field('skill-search').onsubmit({preventDefault(){}});
+  assert.equal(field('skill-content').textContent, markdown);
+  assert.equal(field('skill-content').innerHTML, undefined);
+  assert.equal(calls.length, 1);
+  assert.equal(field('skill-install').hidden, false);
+  await field('skill-install').onclick();
+  assert.equal(calls[1].preview, 'token');
+  assert.equal(calls[1].action, 'install');
+  await field('skill-list').children[0].children[1].onclick();
+  assert.equal(field('skill-install').hidden, true);
+  assert.equal(field('skill-save').disabled, true);
+  assert.equal(field('skill-findings').children[0].textContent, 'Network destination');
+  await field('skill-ai').onclick();
+  assert.match(field('skill-assessment').textContent, /partial package/);
+  assert.equal(field('skill-assessment').innerHTML, undefined);
+  assert.equal(field('skill-trust').value, '');
+  field('skill-trust').value = 'restricted';
+  field('skill-access').onchange();
+  assert.equal(field('skill-save').disabled, false);
+  field('skill-tools').children[0].children[0].checked = true;
+  await field('skill-access').onsubmit({preventDefault(){}});
+  const saved = calls.find(call => call.action === 'review');
+  assert.equal(saved.version, 'copy-1');
+  assert.equal(saved.review, 'revision-1');
+  assert.equal(saved.trust, 'restricted');
+  assert.deepEqual([...saved.grants], ['mcp:one']);
 });

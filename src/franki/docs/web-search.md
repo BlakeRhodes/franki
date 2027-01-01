@@ -4,6 +4,8 @@ Web search starts **off**. franki can look up public information and read indivi
 
 **Running the reply model locally does not make a remote search private.** A search can reveal details from your question or conversation. Choose **Confirm** to review outgoing calls. Avoid private links, names, account details and secrets.
 
+[Skill discovery](skills.md) works independently of this switch. A skill search sends terms to skills.sh. Previewing a remote skill downloads its public repository from GitHub.
+
 ## Where your data goes
 
 | Step | Who receives what |

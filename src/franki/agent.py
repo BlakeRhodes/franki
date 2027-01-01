@@ -67,6 +67,7 @@ class Agent:
         self.available = None
         self.context_capacity = None
         self.loaded_tools = set()
+        self.skill = None
         self.request = self.toolbox = self.prepare = None
 
     def prompt(self):

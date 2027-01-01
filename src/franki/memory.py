@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from franki.formation import SECRET
+from franki.formation import SECRET, SKILL_OUTPUT
 from franki.retention import remove_sources, source_state
 from franki.retrieval import (
     QUERY_CHARS,
@@ -84,7 +84,7 @@ class MemoryStore:
             topic_id,
             topic_id,
             mask,
-            mask,
+            mask | SKILL_OUTPUT,
         )
 
     def current_topic(self):
@@ -253,6 +253,7 @@ class MemoryStore:
         exposure=3,
         activity=None,
         origin=None,
+        background_status=None,
     ):
         self.expire()
         db = self.connection
@@ -316,7 +317,13 @@ class MemoryStore:
                 recording,
                 bool(assistant_text),
             )
-            if assistant_text and not exposure & 4:
+            if background_status is not None:
+                # The final result and the decision not to replay it must commit together.
+                db.execute(
+                    "UPDATE background_tasks SET status=? WHERE recording=?",
+                    (background_status, recording),
+                )
+            if assistant_text and not exposure & (4 | SKILL_OUTPUT):
                 # An explicit save may precede a local-only tool result in this turn.
                 for k in self.rows(
                     "SELECT knowledge_id FROM knowledge_sources WHERE exchange_id=?", identifier

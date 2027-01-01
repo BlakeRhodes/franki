@@ -9,7 +9,8 @@ franki stores private state in `.local/` under its working directory by default.
 | `auth.json` | Optional [browser authentication method and issuer](install.md#sign-in-with-keycloak). Preserve this file when restoring an OIDC installation. |
 | `admin.key` | Local admin credential, ignored in OIDC mode |
 | `tls/ca.key` and `tls/ca.pem` | Private CA signing key and public certificate used for the Echo connection |
-| `settings.json` | Pairing and service credentials, reply and embedding models, character prompt, sharing, integrations, feature flags, recording limit, grumbles, archive timeout and retention |
+| `settings.json` | Pairing and service credentials, reply and embedding models, character prompt, sharing, integrations, feature flags, recording limit, grumbles, archive timeout, retention and skill reviews (permissions, sources and file hashes) |
+| `skill-suspended-*` | Records that keep changed skills inactive until reviewed again |
 | `network.json` | Optional reserved address pair for LAN audio |
 | `wireguard.json` | Optional [phone listener](install.md) interface, host address and allowed peer |
 | `wireguard/phone-ca.crt` and `wireguard/server.pem` | Public phone CA and private HTTPS server credentials, separate from Echo TLS |
@@ -44,7 +45,7 @@ These settings leave [long-term memory](memory.md), backups and model caches alo
 
 Let active requests and any running commands finish. Wait for playback to end. Stop foreground franki with **Ctrl+C**. Stop any standalone memory client. If you run an existing service, use its service manager instead. Keep the host stopped while copying the databases and any associated journal files.
 
-With a custom `--data-dir`, replace both occurrences of `.local` in the backup commands with that directory’s path. The default example copies all state and caches into a new private folder under home. Check available space first. Keep backups outside the checkout and out of shared or synced folders.
+With a custom `--data-dir`, replace both occurrences of `.local` in the backup commands with that directory’s path. The example copies the data directory into a new private folder under home. Check available space first. Keep backups outside the checkout and out of shared or synced folders.
 
 ```sh
 du -sh .local
@@ -52,6 +53,8 @@ backup=$(mktemp -d "$HOME/.franki-backup.XXXXXXXX") &&
   cp -a .local "$backup/" &&
   printf 'Backup directory: %s\n' "$backup"
 ```
+
+[Skill files](skills.md) live outside the data directory, even with a custom `--data-dir`. If you use skills, back up `~/.franki/skills/` and any shared `~/.agents/skills/` folders separately under the host account. Keep the matching settings and suspension records together. After restoring, choose **Skills → Refresh** and review trust levels and permissions. Old settings can restore revoked grants.
 
 Check that the copy succeeded before changing anything. Keep a protected off-device copy if needed. Backups retain keys, recordings and memories that you may later forget.
 

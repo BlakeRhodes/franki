@@ -365,6 +365,8 @@ function selectTab(selected) {
     tab.tabIndex = active ? 0 : -1;
     field(tab.getAttribute('aria-controls')).hidden = !active;
   });
+  if (selected.id === 'tab-tasks') tasks.refresh();
+  if (selected.id === 'tab-skills') skills.refresh();
 }
 
 let session;
@@ -381,6 +383,7 @@ async function api(path, options = {}) {
   return response;
 }
 function lockPage() {
+  tasks.close();
   chat.close();
   talk.close();
   field('host-actions').hidden = field('console').hidden = true;
@@ -689,6 +692,7 @@ async function refresh() {
     const data = await readJson(await api('/settings'));
     syncSettings(data.settings_revisions);
     talk.update(data);
+    tasks.update(data.tasks);
     if (proposal === chat.proposal) chat.update(data.confirmation);
     field('active-conversation').textContent = data.conversation ?
       'Active · ' + data.conversation.title + ' · archives ' + new Date(data.conversation.expires_at*1000).toLocaleString() :
@@ -1308,6 +1312,8 @@ field('memory-kind').onchange = () => loadMemory();
 setupConfigNavigation();
 const talk = setupTalk(field, policyRequest);
 const chat = setupChat(field, policyRequest);
+const tasks = setupTasks(field, policyRequest);
+const skills = setupSkills(field, policyRequest);
 
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 tabs.forEach((tab, index) => {

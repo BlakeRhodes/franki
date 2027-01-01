@@ -356,7 +356,7 @@ main:has(#console:not([hidden]) #panel-chat:not([hidden])) {
 #chat-hint { text-align: center; margin-top: 8px; font-size: 12px }
 #chat-approval { padding: 14px; background: #30291e; border: 1px solid #715739; border-radius: 12px; font-size: 14px; max-height: 35dvh; overflow: auto; overflow-wrap: anywhere }
 #chat-detail { max-height: 14dvh; overflow: auto; color: #ffdc90 }
-#chat-countdown { margin-left: 10px; color: #ffdc90 }
+#chat-countdown, #task-countdown { margin-left: 10px; color: #ffdc90 }
 @media(max-width: 550px) {
   #chat-thread > .chat-bar { gap: 8px }
   #panel-chat #chat-saved { padding: 8px }
@@ -366,3 +366,76 @@ main:has(#console:not([hidden]) #panel-chat:not([hidden])) {
   #chat-form { padding: 7px; gap: 4px }
   #chat-send svg { display: none }
 }
+
+/* Background work */
+#chat-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+#chat-hint label { display: inline-flex; align-items: center; gap: 7px; color: #bad2c8; font-size: 14px; cursor: pointer; margin: 0 }
+#chat-background { width: 16px; height: 16px; margin: 0; accent-color: #91dfb6 }
+#tab-tasks { white-space: nowrap }
+#task-count:not(:empty) { display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 12px; font-size: 12px; color: #abe5c7; background: #223c33 }
+#task-count.waiting { color: #ffdc90; background: #46371d }
+#panel-tasks { overflow-wrap: anywhere }
+.task-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px }
+.task-heading h2 { margin: 5px 0 }
+#panel-tasks > .hint { margin: 4px 0 20px }
+#panel-tasks button { margin: 0; padding: 10px 14px; font: 500 14px/1.4 system-ui,sans-serif }
+#panel-tasks button:focus-visible { outline: 2px solid #abe5c7; outline-offset: 2px }
+#task-view { border: 0; padding: 0; margin: 0 }
+#task-back, #task-cancel { background: transparent }
+#task-back { color: #abe5c7 }
+#task-request { padding-left: 12px; border-left: 2px solid #46775f }
+#task-approve { background: #91dfb6; color: #10261f }
+#task-list button { display: block; text-align: left; overflow-wrap: anywhere; width: 100%; background: #1b242b; border: 1px solid #35444b; color: #e7e9eb }
+#task-list button+button { margin-top: 8px }
+#task-list button:hover, #task-list button:focus-visible { border-color: #91dfb6 }
+#task-list strong, #task-state { color: #91dfb6 }
+#task-list small { margin-left: 12px; color: #a2adb5 }
+#task-list span { display: block; margin-top: 6px }
+#task-message:empty { display: none }
+#task-message, #task-detail { color: #ffdc90 }
+#task-result, #task-detail, #task-request { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 16px }
+#task-approval { padding: 12px; margin-bottom: 12px; background: #30291e; border-radius: 10px }
+#task-choice { max-width: 100%; margin-bottom: 8px }
+@media(max-width: 600px) {
+  #chat-hint span { display: none }
+  #panel-chat #chat-new { padding: 7px }
+  .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 6px }
+  .tabs button { min-width: 0; padding: 7px 2px }
+}
+
+#panel-skills { max-width: 900px; margin-inline: auto; overflow-wrap: anywhere }
+.skill-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap }
+#panel-skills button { margin: 0; font-size: 14px; padding: 9px 14px }
+#panel-skills button:not([type=submit], #skill-install) { color: #abe5c7; background: transparent; border-color: #40534d }
+#panel-skills button:hover { border-color: #91dfb6 }
+#panel-skills h2 { margin: 0 }
+#panel-skills h3 { margin: 24px 0 14px }
+#skill-search { margin: 18px 0 10px }
+#skill-query, .skill-item > div { flex: 1 1 240px; min-width: 0; margin: 0 }
+.skill-item { padding: 16px 0; border-top: 1px solid #35404a }
+.skill-item strong, .skill-item code { color: #abe5c7 }
+.skill-item small { color: #bac2c9; margin-left: 12px }
+.skill-item p { margin: 4px 0 }
+#skill-list, #skill-results, #skill-source { color: #bac2c9; font-size: 15px }
+#skill-review select { max-width: 100% }
+#skill-content { white-space: pre-wrap; padding: 16px; background: #101518; border-radius: 8px; max-height: 43vh; overflow: auto; font: 14px/1.55 monospace }
+#skill-message:empty { display: none }
+#skill-message, #skill-warning, #skill-privacy { color: #ffdc90 }
+@media(max-width: 600px) {
+  .tabs { grid-template-columns: repeat(12, minmax(0, 1fr)) }
+  .tabs button { grid-column: span 3 }
+  .tabs button:nth-last-child(-n+3) { grid-column: span 4 }
+  #skill-query, .skill-item > div { flex-basis: 100% }
+}
+.skill-inspection { border: 1px solid #40534d; border-radius: 10px; padding: 14px 16px; margin-bottom: 18px }
+#skill-findings { margin: 10px 0; padding-left: 20px; max-height: 10rem; overflow: auto; font-size: 14px }
+#skill-changes, #skill-risk, #skill-findings { color: #ffdc90 }
+#skill-changes:not(:empty) { margin: 12px 0 }
+#skill-assessment:empty, #skill-findings:empty, #skill-tools label[hidden] { display: none }
+#skill-ai-notice { margin: 8px 0 0 }
+#skill-tools { max-height: 16rem; overflow: auto; margin-top: 10px }
+#skill-access label.checkbox { align-items: start; margin-top: 9px }
+#skill-access input[type=checkbox] { flex: none }
+#skill-external { margin-top: 16px; padding-top: 12px }
+#panel-skills #skill-save { margin-top: 18px }
+#skill-content { max-height: 30vh }

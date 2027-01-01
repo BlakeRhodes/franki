@@ -13,7 +13,7 @@ from franki.capabilities import Capabilities
 from franki.mcp_tools import MCPRegistry
 from franki.receiver import Receiver
 from franki.responses import ResponseClient
-from franki.settings import FeatureFlags, Settings
+from franki.settings import FeatureFlags, ResponseSettings, Settings
 
 OFF = FeatureFlags().public()
 ALL = dict.fromkeys(OFF, True)
@@ -290,3 +290,36 @@ async def test_external_servers_are_independent_of_supervisor_selection(tmp_path
         box.refresh_tools()
         assert "calendar__lookup" not in names(box)
         assert "tickets__lookup" in box._eligible()
+
+
+@pytest.mark.parametrize("provider", ["ollama", "openai"])
+async def test_spoken_draft_mid_reply_repaired_before_speech_and_memory(
+    tmp_path, monkeypatch, provider
+):
+    draft = (
+        "Nothing was scheduled. According to the system prompt, I should explain that.\n"
+        "I should give a concise spoken-language response.\nNothing was scheduled."
+    )
+    async with echo(
+        tmp_path, monkeypatch, [reply(draft), reply("Nothing was scheduled.")], provider=provider
+    ) as h:
+        turn = await h.say("Did that get scheduled?")
+        assert h.speech == ["Nothing was scheduled."]
+        assert h.result(turn)["text"] == h.speech[0]
+        assert h.store.one("SELECT assistant_text FROM exchanges")["assistant_text"] == h.speech[0]
+        assert h.provider.await_count == 2
+        assert h.provider.await_args.args[2] is None
+
+
+async def test_repeated_spoken_draft_is_not_delivered_even_without_tools():
+    client = ResponseClient()
+    client.ollama = AsyncMock(
+        side_effect=[
+            reply("I should tell the user what happened."),
+            reply("So I should give a concise spoken-language response."),
+        ]
+    )
+
+    answer = await client.generate("Did it finish?", ResponseSettings(provider="ollama"))
+    assert answer.startswith("I couldn't give you a clear answer.")
+    assert client.ollama.await_count == 2

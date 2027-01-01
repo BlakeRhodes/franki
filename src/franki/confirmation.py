@@ -16,6 +16,7 @@ from franki.memory import MemoryStore
 from franki.orchestration import Phase
 from franki.policy import BUILTIN_SERVERS, Decision
 from franki.shell import plan_command
+from franki.skills import Bundle, SkillError
 from franki.verification import limitation
 
 WINDOW = 60
@@ -64,6 +65,7 @@ _STOP_WORDS = {
 _ASSENT = {"yes", "yeah", "yep", "yup", "okay", "ok", "sure", "absolutely", "affirmative"}
 _COURTESY = {"please", "franki", "frankie"}
 _TARGET_VERBS = {
+    ("settings", "install_skill"): {"install"},
     ("computer", "delete"): {"delete", "remove"},
     ("computer", "write"): {"replace", "overwrite", "write", "save"},
     ("computer", "move"): {"move", "rename"},
@@ -221,6 +223,7 @@ class Action:
     # A server form can follow a local decision. Never apply a choice from one
     # prompt to the other, even when the option names coincide.
     prior_local_choice: str | None = None
+    skill: dict | None = None
 
     @property
     def local_tool(self):
@@ -346,7 +349,9 @@ class VoiceConfirmations:
             return None
         args = json.loads(self.action.arguments)
         detail = json.dumps(args, ensure_ascii=False)
-        if self.action.server == "settings":
+        if isinstance(self.action.state, Bundle):
+            detail = self.action.state.detail()
+        elif self.action.server == "settings":
             detail = settings_mcp.summary(self.action.state)
         form = self.action.form
         if form:
@@ -361,6 +366,8 @@ class VoiceConfirmations:
                     f"Allow franki to call {self.action.server}.{self.action.tool}? "
                     "Always allow covers future calls with different arguments."
                 )
+        if self.action.skill:
+            detail = f"Skill {self.action.skill['name']}\n{detail}"
         choices = self.action.choices if self.original.chat else {}
         return {
             **({"choices": choices} if choices else {}),
@@ -419,7 +426,17 @@ class VoiceConfirmations:
             raise CannotConfirm
         self.present_action(
             timing,
-            Action(alias, server, tool, json.dumps(args), box.schemas[alias], state, summary, form),
+            Action(
+                alias,
+                server,
+                tool,
+                json.dumps(args),
+                box.schemas[alias],
+                state,
+                summary,
+                form,
+                skill=getattr(box.policy, "skill", None),
+            ),
         )
         raise PromptRequired
 
@@ -435,6 +452,8 @@ class VoiceConfirmations:
             summary = (
                 f"{action.server}, {action.tool.replace('_', ' ')}. {form.message}. {form.question}"
             )
+        if action.skill and not summary.startswith("Skill "):
+            summary = f"Skill {action.skill['name']}. {summary}"
         if len(summary) > 360:
             summary = f"{summary[:180]}. The full action is longer. Review it in the local interface first"
         self.action = replace(action, summary=summary)
@@ -505,6 +524,22 @@ class VoiceConfirmations:
             timing.feedback.refresh()
         dispatched = False
         try:
+            if isinstance(action.state, Bundle):
+                # Only a direct, live skill request can stage these exact bytes.
+                dispatched = True
+                try:
+                    answer = self.settings.skills.install(action.state)
+                except (SkillError, OSError) as error:
+                    self.audit(action, "approved", "failed")
+                    return (
+                        str(error) if isinstance(error, SkillError) else "Could not save the skill."
+                    )
+                self.audit(action, "approved", "completed")
+                return answer
+            if action.skill:
+                registry.policy.skill = action.skill
+                if not self.settings.skills.verified(action.skill):
+                    return CHANGED
             async with registry.open() as box:
                 result["tools_used"] = box.trace
                 result["tool_errors"] = box.errors

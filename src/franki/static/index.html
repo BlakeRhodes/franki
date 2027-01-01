@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>franki · Host</title>
-  <link rel="stylesheet" href="/static/style.css?v=chat2">
+  <link rel="stylesheet" href="/static/style.css?v=skills2">
 </head>
 <body>
 <main>
@@ -45,6 +45,8 @@
   <div id="console" hidden>
   <nav class="tabs" role="tablist" aria-label="franki sections">
     <button id="tab-chat" type="button" role="tab" aria-controls="panel-chat" aria-selected="true">Chat</button>
+    <button id="tab-tasks" type="button" role="tab" aria-controls="panel-tasks" aria-selected="false" tabindex="-1" aria-describedby="task-summary">Tasks<span id="task-count" aria-hidden="true"></span></button>
+    <button id="tab-skills" type="button" role="tab" aria-controls="panel-skills" aria-selected="false" tabindex="-1">Skills</button>
     <button id="tab-debug" type="button" role="tab" aria-controls="panel-debug" aria-selected="false" tabindex="-1">Debug log</button>
     <button id="tab-memory" type="button" role="tab" aria-controls="panel-memory" aria-selected="false" tabindex="-1">Memory</button>
     <button id="tab-franki" type="button" role="tab" aria-controls="panel-franki" aria-selected="false" tabindex="-1">franki configuration</button>
@@ -102,8 +104,94 @@
         </button>
         <button type="button" id="chat-stop" hidden>Stop</button>
       </form>
-      <div id="chat-hint" class="hint">Enter to send · Shift+Enter for a new line</div>
+      <div id="chat-hint" class="hint">
+        <label title="Run only this message in the background. Results appear in Tasks."><input type="checkbox" id="chat-background"> Run in background</label>
+        <span>Enter to send · Shift+Enter for a new line</span>
+      </div>
     </div>
+  </section>
+  <section id="panel-skills" class="tab-panel" role="tabpanel" aria-labelledby="tab-skills" hidden>
+    <div class="skill-line">
+      <h2>Skills</h2>
+      <a href="/docs/skills.md" target="_blank" rel="noopener">How skills work ↗</a>
+    </div>
+    <p id="skill-message" role="status" tabindex="-1"></p>
+    <div id="skill-browse">
+      <p class="hint">Give franki reusable instructions for specific tasks. Search the public directory or paste a GitHub or skills.sh link.</p>
+      <form id="skill-search" class="skill-line">
+        <input id="skill-query" type="search" required maxlength="600" aria-label="Skill search or link" placeholder="Search skills.sh or paste a skill link">
+        <button type="submit">Search</button>
+        <button type="button" id="skill-upload">Import SKILL.md</button>
+        <input id="skill-file" type="file" accept=".md" hidden>
+      </form>
+      <section id="skill-found" hidden>
+        <div class="skill-line"><h3>Search results</h3><button type="button" id="skill-clear">Clear</button></div>
+        <div id="skill-results"></div>
+      </section>
+      <div class="skill-line"><h3>Installed</h3><button type="button" id="skill-refresh">Refresh</button></div>
+      <p class="hint" id="skill-privacy" hidden>File sharing is off. Enable it in model settings to use skill instructions.</p>
+      <div id="skill-list"></div>
+    </div>
+    <div id="skill-review" hidden>
+      <button type="button" id="skill-back">← All skills</button>
+      <h3 id="skill-name"></h3>
+      <p id="skill-source" class="hint"></p>
+      <p id="skill-warning">New skills install inactive. Review the files and choose permissions before activation.</p>
+      <div id="skill-changes" role="alert"></div>
+      <div class="skill-inspection">
+        <div class="skill-line"><strong id="skill-scan"></strong><button type="button" id="skill-ai">Request AI review</button></div>
+        <ul id="skill-findings"></ul>
+        <p class="hint" id="skill-ai-notice"></p>
+        <p id="skill-assessment" role="status"></p>
+      </div>
+      <label for="skill-path">Package files</label>
+      <select id="skill-path"></select>
+      <pre id="skill-content" tabindex="0"></pre>
+      <button type="button" id="skill-install">Install inactive</button>
+      <form id="skill-access" hidden>
+        <label for="skill-trust">Trust level</label>
+        <select id="skill-trust" required>
+          <option value="">Unreviewed · inactive</option>
+          <option value="restricted">Restricted · by name only</option>
+          <option value="trusted">Trusted · automatic matching</option>
+          <option value="disabled">Disabled · revoke access</option>
+        </select>
+        <p class="hint">Active skills can read their package, use local utilities and look up franki documentation. Additional access applies only to this version. Host and MCP approvals still apply.</p>
+        <div id="skill-grants"></div>
+        <details id="skill-external">
+          <summary id="skill-external-label">MCP tools</summary>
+          <p class="hint">An allowed tool can send information or change external data. Choose only the tools this skill needs.</p>
+          <input type="search" id="skill-filter" placeholder="Filter tools" aria-label="Filter MCP tools">
+          <div id="skill-tools"></div>
+        </details>
+        <p id="skill-risk" hidden>Shell commands can access files, credentials and the network. You must confirm each command.</p>
+        <button type="submit" id="skill-save" disabled>Save permissions</button>
+      </form>
+    </div>
+  </section>
+  <section id="panel-tasks" class="tab-panel" role="tabpanel" aria-labelledby="tab-tasks" hidden>
+    <div class="task-heading">
+      <h2>Background tasks</h2>
+      <span id="task-summary" class="hint" role="status"></span>
+    </div>
+    <p class="hint">Start a task with <strong>Run in background</strong> in Chat. Tasks keep running when you close the browser.</p>
+    <p id="task-message" role="status"></p>
+    <div id="task-list"></div>
+    <section id="task-view" hidden>
+      <button id="task-back" type="button">← All tasks</button>
+      <h3 id="task-state"></h3>
+      <p id="task-request"></p>
+      <div id="task-result"></div>
+      <button id="task-review" type="button" hidden>Review action</button>
+      <div id="task-approval" hidden>
+        <strong id="task-prompt"></strong>
+        <pre id="task-detail"></pre>
+        <select id="task-choice" aria-label="Task approval scope"></select>
+        <button id="task-approve" type="button">Approve</button>
+        <span id="task-countdown"></span>
+      </div>
+      <button id="task-cancel" type="button" hidden>Cancel task</button>
+    </section>
   </section>
   <section id="panel-debug" class="tab-panel" role="tabpanel" aria-labelledby="tab-debug" hidden>
     <div class="terminal">
@@ -421,7 +509,8 @@
   </div>
 </main>
 <script src="/static/talk.js?v=recording1"></script>
-<script src="/static/chat.js?v=2"></script>
-<script src="/static/app.js?v=oidc1"></script>
+<script src="/static/chat.js?v=tasks2"></script>
+<script src="/static/skills.js?v=2"></script>
+<script src="/static/app.js?v=skills1"></script>
 </body>
 </html>

@@ -45,6 +45,12 @@ The browser holds a one-use sign-in secret in tab storage during the redirect. P
 
 franki uses owner-only files for sensitive settings. Anyone controlling that account can still read or alter them. The files are not encrypted by franki.
 
+## Skill approvals
+
+Approving an installation saves an **Unreviewed**, inactive copy for this host. Only the signed-in **Skills** tab can activate it or grant additional access. Start with **Restricted** and leave the permission boxes unchecked. **Trusted** also permits automatic selection. [Review skill permissions and changed files](skills.md) before granting access.
+
+A skill needs a separate grant for each external MCP tool, even if the host already allows it. A grant cannot override **Deny**, skip **Confirm** or answer a server approval. **Every shell command requested by a skill requires confirmation**, including commands that would ordinarily run immediately. Review the command and skill name carefully. An approved command runs with your Linux account’s access.
+
 ## Which commands need confirmation?
 
 With [shell access](tools.md) enabled, routine commands such as `date`, listings, reads and new file creation can run immediately. By default, franki can also run simple copies and requested moves that cannot overwrite another file. She can make a literal text substitution in a regular file named in your edit request. **Edits leave no recovery copy.** To review these moves and edits first, turn on **Require approval for routine moves and edits** under **Memory & MCP tools**. The setting applies to both Chat and voice.
@@ -58,6 +64,10 @@ franki asks when she recognizes a replacement, permanent deletion, privileged co
 [Settings tools](settings.md) can read configuration and change working sounds, recording duration and the chat archive timeout on a direct request. Other changes, including enabling computer access, changing the reply provider, authorizing historical indexing or shortening data retention, require approval. A settings approval expires if the configuration changes before execution. Check the full proposal in Chat or **Debug log → Confirmations** before approving.
 
 The reply provider can receive configuration details even with all three sharing options off. These include integration names, permissions, addresses and the character prompt. The settings tools exclude API keys, pairing keys, bearer tokens and custom header values. Changing a service destination can clear credentials. Replacing or removing an integration also clears its permissions. The settings interface cannot change its own approval rules. Shell commands still have the access described above.
+
+## Background task approval
+
+[Background tasks](memory.md#background-tasks) belong to the host. Anyone signed in can inspect their results and approve or cancel them, including tasks requested by voice. Closing the tab or signing out leaves the task running. Choosing **Run in background** never approves an action. Each task has its own prompt, and a decision applies only to the reviewed action unless you explicitly choose a persistent grant. Restarting invalidates pending decisions.
 
 ## Chat approval and cancellation
 
@@ -75,7 +85,7 @@ If you are away from the host and the spoken preview is incomplete, cancel. Avoi
 
 ## What happens after approval
 
-franki keeps one proposal in memory and uses it only once. Before running the action, franki checks the session, permissions and tool definition and uses the stored arguments. franki rechecks the working directory, identified file targets and memory entries for changes. She cannot check every file a script might use. For [external tools](tools.md), the server receives the original arguments before it can ask for approval. The server handles any checks for concurrent changes. Only grant **Allow** to read tools you trust, since franki may repeat a tool marked read-only to verify a change.
+franki keeps one foreground proposal in memory and uses it only once. Before running the action, franki checks the session, permissions and tool definition and uses the stored arguments. franki rechecks the working directory, identified file targets and memory entries for changes. She cannot check every file a script might use. For [external tools](tools.md), the server receives the original arguments before it can ask for approval. The server handles any checks for concurrent changes. Only grant **Allow** to read tools you trust, since franki may repeat a tool marked read-only to verify a change.
 
 Only task progress can move between connections. franki requires fresh target evidence on the new connection. A restart clears pending approvals. Saved tool permissions survive restarts.
 

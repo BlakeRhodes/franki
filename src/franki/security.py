@@ -54,7 +54,11 @@ class Audit:
         status=None,
     ):
         if session is None:
-            session = getattr(current.get(), "device_session", None)
+            timing = current.get()
+            session = getattr(timing, "device_session", None)
+            if category == "skills" and timing:
+                # Match the request identifier in the debug log, including background jobs.
+                session = timing.recording.stem.split("-", 1)[-1][:8]
         try:
             with self.connect() as db:
                 db.execute(

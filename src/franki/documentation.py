@@ -18,6 +18,7 @@ GUIDES = {
     "security.md": "Security",
     "tools.md": "Computer and MCP tools",
     "web-search.md": "Web search and privacy",
+    "skills.md": "Install and use skills",
     "memory.md": "Memory",
     "operations.md": "Storage and recovery",
     "troubleshooting.md": "Logs and troubleshooting",
