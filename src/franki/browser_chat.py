@@ -65,9 +65,8 @@ class BrowserChat:
                 choice = event["choice"]
                 if (
                     not event["approve"]
-                    or not prompts.action.form
                     or not isinstance(choice, str)
-                    or choice not in prompts.action.form.choices
+                    or choice not in prompts.action.choices
                     or choice == "DENY_ONCE"
                 ):
                     return "This option is unavailable."

@@ -18,7 +18,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from franki import ide_projects, mcp_oauth, settings_mcp
 from franki.computer_mcp import create_server as create_computer_server
-from franki.confirmation import CannotConfirm, PromptRequired
+from franki.confirmation import CannotConfirm, PromptRequired, ServerApprovalRequired
 from franki.destinations import mcp_client, mcp_headers, validate_url
 from franki.docs_mcp import create_server as create_docs_server
 from franki.mcp_edits import failure, reader
@@ -174,7 +174,7 @@ class Toolbox:
                 continue
             description = tool.description or tool.name
             if decision is Decision.CONFIRM and name != "settings":
-                description = "Requires a separate spoken confirmation. " + description
+                description = "Requires human confirmation. " + description
             tools[alias] = MCPTool(
                 name=alias,
                 metadata={"mcp": {"server": name}},
@@ -262,23 +262,6 @@ class Toolbox:
             for tool in (self._eligible() if self.capabilities else self._tools).values()
             if self._visible is None or tool.name in self._visible
         ]
-        if self.edits:
-            for item in tools:
-                # The host owns the precondition. Keep the original schema for validation and approval.
-                schema = item["parameters"]
-                props = schema.get("properties", {})
-                keys = {"expectedContent", "expected_content"} & props.keys()
-                if (
-                    keys
-                    and "content" in props
-                    and item["name"] in self.routes
-                    and self.routes[item["name"]][0] not in BUILTIN_SERVERS
-                ):
-                    item["parameters"] = {
-                        **schema,
-                        "properties": {k: v for k, v in props.items() if k not in keys},
-                        "required": [k for k in schema.get("required", []) if k not in keys],
-                    }
         if self._visible and SEARCH["name"] in self._visible:
             tools.append(SEARCH)
         return tools
@@ -558,31 +541,6 @@ class Toolbox:
                         "error": "That exact change was already attempted. Check its result without running it again.",
                     }
                 )
-            if changing and decision is not Decision.DENY and action is None:
-                problem = edits.prepare(
-                    server,
-                    original,
-                    arguments,
-                    json.loads(self.schemas[name])[1],
-                    readback_fields=self.policy.servers[server]
-                    .get("readback_fields", {})
-                    .get(original),
-                )
-                if problem:
-                    edits.stop(problem, edits.reason)
-                    log("deny", "unverified")
-                    self.trace.append({**trace, "ok": False, "decision": "deny"})
-                    return json.dumps({"ok": False, "error": problem})
-            if changing and edits.check and not edits.can_verify(self, edits.check):
-                if action:
-                    raise CannotConfirm
-                log("deny", "unverified")
-                self.trace.append({**trace, "ok": False, "decision": "deny"})
-                edits.stop(
-                    "A permitted read-only check is required before this edit.",
-                    "verification_unavailable",
-                )
-                return json.dumps({"ok": False, "error": edits.problem})
             if (
                 server == "settings"
                 and original in ("update", "reset")
@@ -667,9 +625,6 @@ class Toolbox:
                     return json.dumps(
                         {"ok": False, "error": "Security log unavailable. Nothing ran."}
                     )
-                if changing and edits.check:
-                    edits.attempted = True
-                    edits.task.pending = edits.check
                 with stage("tool_calls", ("tools", label)):
                     if action is not None and action.form:
                         result = await session.call_tool(
@@ -682,11 +637,20 @@ class Toolbox:
                     else:
                         result = await session.call_tool(original, arguments)
                 if isinstance(result, types.InputRequiredResult):
-                    if action or not self.propose or decision is not Decision.ALLOW:
+                    if operation == "verification":
+                        # A voluntary readback cannot resume the original change.
+                        log("confirm", "blocked")
+                        self.trace.append({**trace, "ok": False, "decision": "confirm"})
+                        return json.dumps({"ok": False, "error": "Verification requires approval."})
+                    if action and not action.local_tool:
+                        raise CannotConfirm
+                    if not action and (not self.propose or decision is not Decision.ALLOW):
                         raise CannotConfirm
                     form = ApprovalForm.parse(result)
                     if not log("confirm", "pending"):
                         raise CannotConfirm
+                    if action:
+                        raise ServerApprovalRequired(form)
                     await self.propose(self, name, arguments, form=form)
                     raise CannotConfirm
                 ok = not result.is_error
@@ -755,18 +719,16 @@ class Toolbox:
         if edits and not ok:
             edits.problem = output["error"]
             edits.reason = output["reason"]
-            if edits.task.server == server and not edits.attempted and not edits.task.pending:
+            if (
+                edits.task.server == server
+                and not edits.completed_change
+                and not edits.task.pending
+            ):
                 edits.stop(edits.problem, edits.reason)
-        if changing and edits.attempted:
-            if ok:
-                edits.check.acknowledged = True
+        if changing and ok:
+            edits.completed(server, original, arguments, self.policy.servers[server])
+            if edits.task.pending:
                 await edits.verify(self)
-            else:
-                if output["reason"] not in {"timeout", "failed"}:
-                    edits.task.pending = None
-                edits.answer = output["error"]
-                if edits.task.pending:
-                    edits.answer += " Would you like me to check again?"
         if timing and timing.turn and timing.turn.superseded:
             log(authorization, "completed" if ok else "failed")
             self.trace.append({**trace, "ok": ok})
@@ -786,7 +748,7 @@ class Toolbox:
                     "error": "Result exceeded 128 KiB. Do not repeat an action. Request a smaller range for reads.",
                 }
             )
-        if edits and reading and ok and not edits.task.pending and not edits.attempted:
+        if edits and reading and ok and not edits.task.pending and not edits.completed_change:
             edits.observe(server, name, arguments, payload, self.schemas[name])
         log(authorization, "completed" if ok else "failed")
         self.trace.append({**trace, "ok": ok})
@@ -797,7 +759,7 @@ class Toolbox:
             and not self.policy.local_only(server, original)
         ):
             entry = completed_activity(server, original, payload)
-            if external and edits and edits.attempted and not reading:
+            if changing and (edits.verified or edits.task.pending):
                 entry["verification"] = "verified" if edits.verified else "unverified"
             self.activity.append(entry)
         return encoded
@@ -846,8 +808,7 @@ class HTTPMCPConnection:
         return await self.request("list_tools", cursor=cursor)
 
     async def call_tool(self, name, arguments, **options):
-        if self.spec.get("oauth"):
-            options["allow_input_required"] = True
+        options["allow_input_required"] = True
         return await self.request("call_tool", name, arguments, **options)
 
     async def run(self):
@@ -859,20 +820,15 @@ class HTTPMCPConnection:
             if token:
                 headers["Authorization"] = f"Bearer {token}"
             validate_url(self.spec["url"], bearer=bool(headers))
-            options = {}
-            if self.spec.get("oauth"):
-                options = {
-                    "elicitation_callback": decline_unsolicited,
-                    "elicitation_capabilities": types.ElicitationCapability(
-                        form=types.FormElicitationCapability()
-                    ),
-                }
             async with (
                 mcp_client(headers=headers) as http,
                 Client(
                     streamable_http_client(self.spec["url"], http_client=http),
                     read_timeout_seconds=30,
-                    **options,
+                    elicitation_callback=decline_unsolicited,
+                    elicitation_capabilities=types.ElicitationCapability(
+                        form=types.FormElicitationCapability()
+                    ),
                 ) as client,
             ):
                 self.server_name = client.server_info.name if client.server_info else None

@@ -24,7 +24,7 @@ Run commands from the project root. Install [uv and Python](install.md) and a re
 | `src/franki/builtin_mcp.py` | MCP v2 server registration, schema validation and result formatting for built-in tools |
 | `src/franki/mcp_tools.py` and `responses.py` | MCP discovery, LangChain tool calls and provider adapters |
 | `src/franki/orchestration.py` | Conversation tasks and tool evidence |
-| `src/franki/mcp_edits.py` | External target resolution, approval evidence and readback checks for MCP tools |
+| `src/franki/mcp_edits.py` | Section interviews and optional readback after an external tool succeeds |
 | `src/franki/agent.py` and `turns.py` | Provider loop, verification, approval continuation and interruption |
 | `src/franki/working.py`, `grumbles/` and `speech.py` | Local cues, Piper speech and acknowledged browser and Echo playback |
 | `src/franki/policy.py` and `confirmation.py` | Tool permissions, chat and voice decisions and checks before approved actions |
@@ -121,8 +121,8 @@ To compare a switch, use the same question and model with it off and on. Check t
 
 ### Testing external edits
 
-Use a disposable MCP resource. Give its read-only lookup **Allow** and its update tool **Confirm**. Try an edit in Chat and Talk. Confirm that the proposal identifies the resource and that changing the active document leaves the proposed target unchanged. Return an old value on the first readback. Ask to check again and confirm that only the read repeats.
+Use a disposable MCP resource. Set its tool to **Confirm** and try a submission in Chat and Talk without a prior read. Approve once and verify the next request still prompts. Choose **Always allow**, complete the call and verify that the next request skips the local prompt after a restart. Check that the server receives the original arguments. Have the server return an `input_required` approval form. Check that only an approved response resumes the request with the original arguments and opaque request state.
 
-Task progress lives in the response worker, keyed by conversation. The live turn owns fresh reads and carries them through the original approval. The dispatcher records operations and outcomes. When a required read is missing, franki stops before submitting the edit.
+Task progress lives in the response worker, keyed by conversation. The live turn owns fresh reads and carries them through the original approval. The dispatcher records operations and outcomes. When a prior read matches a completed replacement, franki can repeat the lookup to verify the result.
 
 The tests in `tests/test_orchestration.py` and `tests/test_mcp_edits.py` use simulated providers and MCP servers. Keep the behavior independent of server names. A tool’s read-only hint never grants access. Approval and verification must use the original integration, schema and allowed operation. Keep content and raw error details out of diagnostic events.

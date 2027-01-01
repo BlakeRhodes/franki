@@ -6,7 +6,7 @@ import pytest
 import test_browser_chat as chat_tests
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from mcp.types import LATEST_PROTOCOL_VERSION
+from mcp.types import LATEST_PROTOCOL_VERSION, InputRequiredResult
 from test_browser_chat import chat, send
 
 from franki import mcp_oauth
@@ -79,8 +79,47 @@ def test_oauth_privacy_and_revocation(tmp_path, change):
     assert policy.classify("example", "search") == Decision.DENY
 
 
+def approval_form():
+    return InputRequiredResult.model_validate(
+        {
+            "resultType": "input_required",
+            "requestState": "opaque-value",
+            "inputRequests": {
+                "approval_choice": {
+                    "method": "elicitation/create",
+                    "params": {
+                        "mode": "form",
+                        "message": "Message preview",
+                        "requestedSchema": {
+                            "type": "object",
+                            "required": ["approval_choice"],
+                            "properties": {
+                                "approval_choice": {
+                                    "type": "string",
+                                    "title": "Allow sending?",
+                                    "enum": [
+                                        "ALLOW_ONCE",
+                                        "ALLOW_TOOL_ALWAYS",
+                                        "DENY_ONCE",
+                                    ],
+                                    "enumNames": [
+                                        "Allow once",
+                                        "Always allow this tool",
+                                        "Don't allow",
+                                    ],
+                                }
+                            },
+                        },
+                    },
+                }
+            },
+        }
+    )
+
+
+@pytest.mark.parametrize("oauth", [True, False])
 @pytest.mark.parametrize("choice", ["ALLOW_TOOL_ALWAYS", "ALLOW_ONCE", None])
-async def test_mcp_form_in_chat(host, monkeypatch, choice):
+async def test_mcp_form_in_chat(host, monkeypatch, choice, oauth):
     calls = []
 
     async def endpoint(request):
@@ -114,39 +153,7 @@ async def test_mcp_form_in_chat(host, monkeypatch, choice):
             if "requestState" in params:
                 result = {"resultType": "complete", "content": [{"type": "text", "text": "sent"}]}
             else:
-                result = {
-                    "resultType": "input_required",
-                    "requestState": "opaque-value",
-                    "inputRequests": {
-                        "approval_choice": {
-                            "method": "elicitation/create",
-                            "params": {
-                                "mode": "form",
-                                "message": "Message preview",
-                                "requestedSchema": {
-                                    "type": "object",
-                                    "required": ["approval_choice"],
-                                    "properties": {
-                                        "approval_choice": {
-                                            "type": "string",
-                                            "title": "Allow sending?",
-                                            "enum": [
-                                                "ALLOW_ONCE",
-                                                "ALLOW_TOOL_ALWAYS",
-                                                "DENY_ONCE",
-                                            ],
-                                            "enumNames": [
-                                                "Allow once",
-                                                "Always allow this tool",
-                                                "Don't allow",
-                                            ],
-                                        }
-                                    },
-                                },
-                            },
-                        }
-                    },
-                }
+                result = approval_form().model_dump(mode="json", by_alias=True, exclude_none=True)
         return web.json_response({"jsonrpc": "2.0", "id": body["id"], "result": result})
 
     async def propose(text, config, history, toolbox):
@@ -166,7 +173,7 @@ async def test_mcp_form_in_chat(host, monkeypatch, choice):
                     {
                         "name": "mail",
                         "url": str(server.make_url("/mcp")),
-                        "oauth": OAUTH,
+                        **({"oauth": OAUTH} if oauth else {"token": "temporary"}),
                         "permissions": {"send_message": "allow"},
                     }
                 ],
@@ -215,16 +222,11 @@ def test_draft_readback_uses_profile_field_names():
         "schema",
     )
     args = {"draftId": "D123", "body": "new", "to": ["two"]}
-    assert not edits.prepare(
-        "gmail",
-        "update_draft",
-        args,
-        {},
-        readback_fields=profile["readback_fields"]["update_draft"],
-    )
-    assert edits.check.matches({"id": "D123", "plaintextBody": "new", "toRecipients": ["two"]})
-    assert not edits.check.matches({"id": "other", "plaintextBody": "new", "toRecipients": ["two"]})
-    assert not edits.check.matches({"id": "D123", "plaintextBody": "old", "toRecipients": ["two"]})
+    edits.completed("gmail", "update_draft", args, profile)
+    check = edits.task.pending
+    assert check.matches({"id": "D123", "plaintextBody": "new", "toRecipients": ["two"]})
+    assert not check.matches({"id": "other", "plaintextBody": "new", "toRecipients": ["two"]})
+    assert not check.matches({"id": "D123", "plaintextBody": "old", "toRecipients": ["two"]})
 
 
 @pytest.mark.parametrize("grant", [True, False])

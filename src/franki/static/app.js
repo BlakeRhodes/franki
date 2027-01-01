@@ -96,6 +96,8 @@ function confirmationOutcome(event) {
   if (event.confirmation === 'approved') return 'approved · ' + event.status;
   return ({
     requested:event.status === 'awaiting_display' ? 'confirmation requested in Chat' : 'confirmation requested · waiting for playback',
+    remembered:'tool permission saved · allow',
+    permission_save_failed:'could not save tool permission',
     waiting:'prompt finished · approval window opened',
     unclear:'reply unclear · asking again about the same action',
     resumed:'prompt repeated · original countdown continues',
@@ -1010,7 +1012,7 @@ async function reviewTools(row) {
     const data = await policyRequest('/tool-catalog', identity);
     const status = document.createElement('p');
     status.setAttribute('role', 'status');
-    status.textContent = 'Confirm requires approval in the requesting chat or on the device that made the voice request.';
+    status.textContent = 'Confirm asks before each call. You can choose Always allow at the prompt to change that tool to Allow. Servers may also request approval.';
     const save = document.createElement('button');
     save.type = 'button';
     save.textContent = 'Save permissions';
@@ -1021,10 +1023,9 @@ async function reviewTools(row) {
       label.textContent = tool.name;
       const select = document.createElement('select');
       select.add(new Option('Deny', 'deny'));
-      if (!tool.blocked) select.add(new Option('Confirm', 'confirm'));
-      if (!tool.blocked && !tool.restricted) select.add(new Option('Allow', 'allow'));
+      select.add(new Option('Confirm', 'confirm'));
+      select.add(new Option('Allow', 'allow'));
       select.value = tool.permission;
-      select.disabled = tool.blocked;
       controls.set(tool.name, select);
       const detail = document.createElement('small');
       detail.textContent = tool.description;

@@ -2,7 +2,7 @@
 
 Web search starts **off**. franki can look up public information and read individual pages through a search service you choose. The same settings apply to **Chat**, **Talk** and the paired Echo. Searching your local memory or looking up franki’s documentation uses separate tools.
 
-**Running the reply model locally does not make a remote search private.** A search can reveal details from your question or conversation. Choose **Confirm** for each tool if you want to review outgoing calls. Avoid private links, names, account details and secrets.
+**Running the reply model locally does not make a remote search private.** A search can reveal details from your question or conversation. Choose **Confirm** to review outgoing calls. Avoid private links, names, account details and secrets.
 
 ## Where your data goes
 
@@ -19,7 +19,7 @@ The web tools have no audio or conversation-history field. The model chooses the
 ## Set up an MCP search provider
 
 1. Open **franki configuration → Memory & MCP tools → External servers**. Add or select your trusted HTTP MCP server. Use HTTPS for remote credentials. Review the service’s handling of redirects and page access. franki relies on the MCP service to fetch pages. Save changes with **Save MCP servers**.
-2. Choose **Review tools**. Read the descriptions and identify a public search tool and, optionally, a page reader. Set each to **Confirm** to approve individual calls or **Allow** for automatic calls. Leave unrelated tools on **Deny**. Choose **Save permissions**. Permissions take effect immediately, including for ordinary MCP access.
+2. Choose **Review tools**. Read the descriptions and identify a public search tool and, optionally, a page reader. Choose **Confirm** to review outgoing queries and URLs or **Allow** for immediate calls. Leave unrelated tools on **Deny**. Choose **Save permissions**. Permissions take effect immediately, including for ordinary MCP access.
 3. Under **Web search**, check **Enable web search** and choose the saved MCP server. Select the search tool and optional page reader. **Refresh tools** reloads the catalog. The list checks argument names and types only. Verify what the tool actually does before selecting it.
 4. Choose **Results per search** from 1 to 10. The default is 5. franki requests that count where supported and limits lists of results. A server returning free text may supply a different number. This setting does not cap the number of calls or their cost.
 5. Choose **Save web search**. Keep **Provider privacy → Share file contents and external tool results** on for external tools to run.
@@ -30,7 +30,7 @@ You can also [ask franki](settings.md) “Which service is configured for web se
 
 ## Check a request
 
-Ask “Look up the payload and bed dimensions of a Chevrolet S10 and tell me which model year you used.” For **Confirm**, check **Debug log → Confirmations** for the proposed tool and arguments. In Chat, choose **Approve** or **Cancel** in the requesting tab. For voice, wait for the prompt to finish and say “Yes” or “Cancel” on the same device. Each call requires its own approval. A spoken preview may be shortened. If you cannot verify what will be sent, cancel the request. Check the sources and calculations before relying on an estimate. A successful tool call only confirms that the service responded.
+Ask “Look up the payload and bed dimensions of a Chevrolet S10 and tell me which model year you used.” If franki or the server asks for approval, check **Debug log → Confirmations** for the proposed tool and arguments. In Chat, choose **Approve** or **Cancel** in the requesting tab. For voice, wait for the prompt to finish and say “Yes” or “Cancel” on the same device. A spoken preview may be shortened. If you cannot verify what will be sent, cancel the request. Check the sources and calculations before relying on an estimate. A successful tool call only confirms that the service responded.
 
 Under **Debug log → Latest request**, check for a completed call to the selected server and tool. A local `tool_search` event only means franki looked for available tools. If a lookup fails, check the connection, credentials, individual tool permissions and provider sharing. Refresh the tool list after a server upgrade. Ask a fresh question because retrying a saved recording skips tools.
 

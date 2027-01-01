@@ -43,8 +43,8 @@ async def test_external_tools_need_local_grants_and_revocation_is_live(tmp_path)
         settings.save_tool_policy({"server": "notes", "url": URL, "permissions": permissions})
 
     for name in ("activate_tools", "activate_tool", "fetch", "run_command", "write_file"):
-        with pytest.raises(ValueError):
-            save({name: "allow"})
+        save({name: "allow"})
+        assert policy.classify("notes", name) == "allow"
     save({"lookup": "allow", "delete_vault_file": "confirm"})
     box = Toolbox(policy)
     await box.add("notes", session)

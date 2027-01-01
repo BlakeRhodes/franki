@@ -10,7 +10,7 @@ franki checks connected tools and permissions at the start of a request. She sen
 
 If a tool is missing, franki can use `tool_search` to search the permitted catalog locally. Each search uses one tool attempt and returns up to five matches. Discovery never runs the selected actions or changes their permissions. Searches can add a round trip.
 
-franki calls permitted external MCP tools directly. The reply model receives the tool results in the current conversation. Tools set to **Confirm** still require your approval.
+franki calls permitted external MCP tools directly. The reply model receives the tool results in the current conversation. The external server can ask for approval when it receives the call.
 
 In **Debug log**, look for the available tool count at connection time and the selected count on each model request. The selected count includes discovery when present. Schema token counts are local estimates. They exclude the conversation, instructions and tool results.
 
@@ -120,21 +120,29 @@ For Gmail and other services that require OAuth, follow [Connect an OAuth MCP se
 
 1. In **Memory & MCP tools → Add MCP server**, enter a unique name and final Streamable HTTP URL. Built-in names are reserved. Omit credentials and query strings. Redirects are unsupported.
 2. For authentication, enter a **Bearer token** or choose **Add header** for each custom HTTP header. For Exa, use `https://mcp.exa.ai/mcp`, enter `x-api-key` and paste the API key as its value. Both methods require HTTPS outside loopback.
-3. Choose **Save MCP servers → Review tools**. Check each description. **Deny** is the default. **Confirm** requires approval in Chat or by voice. **Allow** permits immediate calls. Choose **Save permissions** and check **Enabled external tools**.
+3. Choose **Save MCP servers → Review tools**. Check each description and select a permission. Choose **Save permissions** and check **Enabled external tools**.
 
-Permissions apply to each server and tool name. On every external server, franki blocks `activate_tool` and `activate_tools`. It requires at least **Confirm** for `fetch`, `run_command`, `write_file`, `move_file`, `trash_file` and `forget_memory`. Other tools can change or delete data immediately if you choose **Allow**. Review what each tool does before granting access.
+| Permission | What happens when franki wants to call the tool |
+| --- | --- |
+| **Deny** (default) | franki keeps the tool disabled. |
+| **Confirm** | franki asks before sending the arguments to the server. |
+| **Allow** | franki can call the tool immediately, even if it overwrites or deletes data. |
+
+### Remember a tool approval
+
+In Chat, review the tool and its arguments. Leave **Allow once** selected for a single call or choose **Always allow this tool on this host**, then click **Approve**. In Talk or on the Echo, say **“Yes”** for one call or **“Always allow this tool”** when franki offers that option. Choose **Cancel** or say **“Cancel”** to stop.
+
+After a successful call, **Always allow** changes that tool from **Confirm** to **Allow**. The permission survives restarts and applies to everyone using this host, including future calls with different arguments. For example, remembering `kms.propose_knowledge` covers new submissions with other titles and sources. It leaves `kms.propose_revision` unchanged. Cancelled or failed calls leave the permission unchanged.
+
+To ask again or revoke access, open **Memory & MCP tools → Review tools**, set the tool to **Confirm** or **Deny** and save. A server can still request its [own approval](security.md) or put a submission in a review queue.
 
 Changing a server’s name or URL resets grants and credentials and can disable [web search](web-search.md). Otherwise, blank values keep saved secrets for matching names. To delete a header, choose **Remove header** and save. Turning off [file sharing](providers.md) pauses external tools.
 
-### Editing existing records and documents
+### Submitting or changing data
 
-Chat and voice use the same checks for external MCP integrations. Give the integration name, the exact resource path or ID and the section or fields to change. For example, “Update ticket T1 in tracker to closed.” Check the proposed target and values before approving.
+The server defines the required fields. For example, a knowledge service can accept a title, body and sources for a new proposal and assign an ID after submission. A pending proposal still needs review before publication.
 
-For a supported edit, franki reads the target, submits one change under the tool's saved permission and reads the same target again. A **verified** reply means the returned content or fields matched the proposed values. Review the proposal for accuracy. Verification cannot tell whether the model understood your instructions.
-
-- The integration needs a stable target and a matching read tool marked read-only with **Allow** permission. franki can check replacement text and simple record fields. Unfamiliar schemas, commands and other operations may lack this support.
-- For a document with sections, ask to go “section by section.” franki uses the outline and a scoped replacement with a check against the prior text. Each section needs its own approval when the write tool is set to **Confirm**.
-- If verification fails, stay in the same conversation and say “check again.” franki repeats only the read. Check the remote resource before requesting another edit. If the proposed edit lacks an exact read, franki stops before writing and explains what is missing. Ask for a fresh read of the named section. See [resuming unfinished work](memory.md) for switching devices and restarting.
+When changing an existing item, include its name or ID and the values to change. If franki has already read the exact record or section using an allowed read-only tool, she can repeat that lookup after a replacement. A **verified** reply means the returned text or fields matched the submitted values. If verification fails, say “check again” in the same conversation to repeat the read. Other tools can run without a matching lookup.
 
 ### Example with an external Obsidian MCP server
 

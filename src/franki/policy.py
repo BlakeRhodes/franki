@@ -16,21 +16,11 @@ UTILITY_TOOLS = frozenset(
     {"calculate", "convert_units", "date_time", "statistics", "count_compare"}
 )
 
-# Apply these limits to every external server, regardless of its name.
-BLOCKED = frozenset({"activate_tool", "activate_tools"})
-RESTRICTED = frozenset(
-    {"fetch", "run_command", "write_file", "move_file", "trash_file", "forget_memory"}
-)
-
 
 def external_decision(tool, permissions):
-    if tool in BLOCKED or not isinstance(permissions, dict):
-        return Decision.DENY
-    value = permissions.get(tool)
-    if value == "allow" and tool not in RESTRICTED:
-        return Decision.ALLOW
+    value = permissions.get(tool) if isinstance(permissions, dict) else None
     if value in ("allow", "confirm"):
-        return Decision.CONFIRM
+        return Decision(value)
     return Decision.DENY
 
 

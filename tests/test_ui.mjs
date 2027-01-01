@@ -604,6 +604,28 @@ test('only built-in feature flags remain and full exposure requires combined mem
   await reset;
 });
 
+test('MCP settings offer Confirm for every external tool', async () => {
+  const {page, requests, field} = memoryPage();
+  const element = page.document.createElement;
+  page.document.createElement = () => ({...element(), setAttribute() {}, add(item) { this.append(item); }});
+  page.Option = class {
+    constructor(text, value) { this.text = text; this.value = value; }
+  };
+  vm.runInContext(source.slice(source.indexOf('async function reviewTools'), source.indexOf('function mcpHeaderValues')), page);
+  const loading = page.reviewTools({querySelector:field});
+  requests[0].resolve({tools:[
+    {name:'write_file', permission:'confirm'},
+    {name:'activate_tools', permission:'deny'}
+  ]});
+  await loading;
+  const panel = field('[data-field="permissions"]');
+  const controls = panel.children.slice(2).map(label => label.children[0]);
+  assert.deepEqual(controls.map(control => control.value), ['confirm', 'deny']);
+  for (const control of controls) {
+    assert.deepEqual(control.children.map(option => option.value), ['deny', 'confirm', 'allow']);
+  }
+});
+
 test('web settings use saved servers, ignore stale catalogs and leave denied tools disabled', async () => {
   const {field, page, requests} = memoryPage();
   page.Option = class {
@@ -626,7 +648,7 @@ test('web settings use saved servers, ignore stale catalogs and leave denied too
   const current = page.discoverWebTools();
   assert.equal(requests[1].body.url, servers[1].url);
   requests[1].resolve({tools:[
-    {name:'find', permission:'confirm', web_roles:['web_search']},
+    {name:'find', permission:'allow', web_roles:['web_search']},
     {name:'fetch', permission:'deny', web_roles:['web_read']},
     {name:'edit', permission:'allow', web_roles:[]}
   ]});

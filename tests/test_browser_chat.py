@@ -177,6 +177,10 @@ async def test_chat_decision_bound_to_one_socket_and_action(host, tmp_path, appr
         action = result["confirmation"]
         assert 0 < action["seconds_left"] <= 60 and "example.txt" in action["detail"]
         assert "example.txt" not in result["text"]
+        assert "choices" not in action
+        assert "error" in await send(
+            ws, confirmation=action["recording"], approve=True, choice="ALLOW_TOOL_ALWAYS"
+        )
         assert "error" in await send(ws, text="Yes")
         assert "error" in await send(ws, confirmation="wrong", approve=True)
         await host.ws.send_json({"type": "start", "sample_rate": 16000})

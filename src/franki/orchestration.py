@@ -73,7 +73,9 @@ class TaskState:
         if self.projects.pending:
             self.transition(Phase.INFORMATION, "choose project")
             return
-        if edits and edits.verified:
+        if edits and edits.completed_change and not edits.verified and not self.target.pending:
+            self.target = Interview()
+        if edits and (edits.verified or edits.completed_change):
             self.details = ""
             self.last_problem = ""
             self.question = ""
@@ -229,6 +231,12 @@ class TaskBook:
                     if "section by section" in phrase(request):
                         state.target.sequential = True
                         state.sources.add(row["recording"])
+        # A previous readback is optional. A new edit can use a different
+        # integration, including one that creates resources without IDs.
+        if state.target.server and EDIT.search(text) and named_server(text, servers):
+            state.target = Interview()
+            state.details = ""
+            state.question = ""
         target = state.target
         handoff = bool(state.session and state.session != timing.device_session)
         if handoff:
@@ -238,13 +246,17 @@ class TaskBook:
         state.sources.add(timing.recording.name)
         edits = Edits(target, text, servers) if servers else None
         if edits:
-            edits.inspect_only = recovering or bool(
-                target.server
-                and (
-                    RESUME.search(text)
-                    or normal.endswith("pull it up")
-                    or re.search(
-                        r"\b(did you|was it|what changed|has it been|show me|read back)\b", normal
+            edits.inspect_only = not edits.requested and (
+                recovering
+                or bool(
+                    target.server
+                    and (
+                        RESUME.search(text)
+                        or normal.endswith("pull it up")
+                        or re.search(
+                            r"\b(did you|was it|what changed|has it been|show me|read back)\b",
+                            normal,
+                        )
                     )
                 )
             )

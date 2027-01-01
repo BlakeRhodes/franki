@@ -234,7 +234,7 @@
           </div>
           <fieldset id="config-privacy" hidden>
             <legend>Provider privacy</legend>
-            <p class="hint">When generating an answer, franki sends the current request and character prompt to the selected model. franki handles approvals locally. franki can share text from the documentation even when file sharing is off.</p>
+            <p class="hint">When generating an answer, franki sends the current request and character prompt to the selected model. franki presents local and server approval requests. franki can share text from the documentation even when file sharing is off.</p>
             <label class="checkbox"><input type="checkbox" id="share-files"> Share file contents and external tool results</label>
             <label class="checkbox"><input type="checkbox" id="share-commands"> Share command output with the reply provider</label>
             <label class="checkbox"><input type="checkbox" id="share-memory"> Share saved memories, topic titles and earlier conversation history</label>
@@ -385,7 +385,7 @@
           </form>
           <h3>External servers</h3>
           <form id="mcp-settings">
-            <p class="hint">Use HTTPS for remote servers with a bearer token or custom headers. Changing the server name or URL clears saved credentials and permissions. Save before reviewing tools. New tools start disabled.</p>
+            <p class="hint">Use HTTPS for remote servers with a bearer token or custom headers. Changing the server name or URL clears saved credentials and permissions. Save before reviewing tools. New tools start disabled. Confirm asks first. Allow permits immediate calls. Servers can still request approval.</p>
             <div id="mcp-servers"></div>
             <button id="add-mcp" type="button">Add MCP server</button>
             <button type="submit">Save MCP servers</button>

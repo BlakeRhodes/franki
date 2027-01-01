@@ -186,10 +186,9 @@ class SettingsDraft:
             not isinstance(tool, str)
             or not tool.strip()
             or choice not in ("allow", "confirm", "deny")
-            or external_decision(tool, permissions) != choice
             for tool, choice in permissions.items()
         ):
-            raise ValueError("Invalid or restricted tool permission.")
+            raise ValueError("Invalid tool permission.")
         saved = [
             {**s, "permissions": dict(permissions)} if s is server else s for s in self.mcp_servers
         ]
@@ -439,6 +438,19 @@ class Settings(SettingsDraft):
         write_private(self.path, json.dumps(data, ensure_ascii=False))
         self.data = data
         self.revision += 1
+
+    def remember_tool(self, server, url, tool):
+        spec = self.configured_server(server, url)
+        if spec.get("permissions", {}).get(tool) != "confirm":
+            raise ValueError("The tool permission changed.")
+        self.save_tool_policy(
+            {
+                "server": server,
+                "url": url,
+                "permissions": {**spec["permissions"], tool: "allow"},
+            }
+        )
+        self.mcp_revisions["permissions"] = self.revision
 
     def _save_live_setting(self, name, value):
         # These settings apply to future requests without invalidating pending approval.

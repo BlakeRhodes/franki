@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -14,7 +14,7 @@ from franki import settings_mcp
 from franki.mcp_forms import ApprovalForm
 from franki.memory import MemoryStore
 from franki.orchestration import Phase
-from franki.policy import Decision
+from franki.policy import BUILTIN_SERVERS, Decision
 from franki.shell import plan_command
 from franki.verification import limitation
 
@@ -40,8 +40,7 @@ def normalize_reply(text):
 
 
 def explicit_confirmation(text):
-    # Only the original two-word commands are reserved outside a live prompt.
-    return normalize_reply(text) in {"yes confirm", "yes confirmed"}
+    return normalize_reply(text) in {"yes confirm", "yes confirmed", "always allow this tool"}
 
 
 _STOP_WORDS = {
@@ -122,6 +121,14 @@ class PromptRequired(Exception):
     """Stop the provider loop before it can choose another tool."""
 
 
+class ServerApprovalRequired(PromptRequired):
+    """The server requested its own decision after local approval."""
+
+    def __init__(self, form):
+        super().__init__()
+        self.form = form
+
+
 class CannotConfirm(Exception):
     """A trustworthy target could not be established."""
 
@@ -188,13 +195,9 @@ async def details(box, server, tool, args):
             f"Forget one whole {kind} about {entry['topic'][:80]}, ending in ID {entry['id'][-6:]}",
         )
 
-    if args.get("targetType") == "heading" and args.get("operation") == "replace":
-        return {}, f"{server}, replace section {args.get('target')} in {args.get('path')}"
     fields = []
     for key, value in args.items():
-        if key in {"expectedContent", "expected_content"}:
-            continue
-        if key in {"content", "text", "data"}:
+        if key in {"content", "text", "data", "body", "expectedContent", "expected_content"}:
             value = f"{len(str(value))} characters"
         fields.append(f"{key} {value}")
     summary = f"{server}, {tool.replace('_', ' ')}"
@@ -215,13 +218,48 @@ class Action:
     form: ApprovalForm | None = None
     choice: str = "ALLOW_ONCE"
 
+    # A server form can follow a local decision. Never apply a choice from one
+    # prompt to the other, even when the option names coincide.
+    prior_local_choice: str | None = None
+
+    @property
+    def local_tool(self):
+        return self.form is None and self.server not in BUILTIN_SERVERS
+
+    @property
+    def choices(self):
+        if self.form:
+            return self.form.choices
+        if self.local_tool:
+            return {
+                "ALLOW_ONCE": "Allow once",
+                "ALLOW_TOOL_ALWAYS": "Always allow this tool on this host",
+            }
+        return {}
+
+    @property
+    def guidance(self):
+        if self.local_tool:
+            return (
+                "Say yes for this call, cancel, or always allow this tool "
+                "to allow future calls on this host."
+            )
+        return REPLY_GUIDANCE
+
     @property
     def required_decision(self):
-        return Decision.ALLOW if self.form else Decision.CONFIRM
+        if self.form and self.prior_local_choice is None:
+            return Decision.ALLOW
+        return Decision.CONFIRM
+
+    @property
+    def remember(self):
+        local = self.choice if self.local_tool else self.prior_local_choice
+        return local == "ALLOW_TOOL_ALWAYS"
 
     @property
     def prompt(self):
-        return f"{self.summary}. After I finish, you have {WINDOW} seconds. {REPLY_GUIDANCE}"
+        return f"{self.summary}. After I finish, you have {WINDOW} seconds. {self.guidance}"
 
 
 class VoiceConfirmations:
@@ -307,20 +345,25 @@ class VoiceConfirmations:
         if not self.valid():
             return None
         args = json.loads(self.action.arguments)
-        detail = json.dumps(
-            {k: v for k, v in args.items() if k not in {"expected_content", "expectedContent"}},
-            ensure_ascii=False,
-        )
+        detail = json.dumps(args, ensure_ascii=False)
         if self.action.server == "settings":
             detail = settings_mcp.summary(self.action.state)
         form = self.action.form
         if form:
-            detail = f"{form.message}\n{detail}"
-        prompt = self.prompt_for(self.prompt_timing) or f"{self.action.summary}. {REPLY_GUIDANCE}"
+            detail = f"Server request · {form.message}\n{detail}"
+        prompt = (
+            self.prompt_for(self.prompt_timing) or f"{self.action.summary}. {self.action.guidance}"
+        )
         if getattr(self.original, "chat", False):
             prompt = form.question if form else self.action.summary
+            if self.action.local_tool:
+                prompt = (
+                    f"Allow franki to call {self.action.server}.{self.action.tool}? "
+                    "Always allow covers future calls with different arguments."
+                )
+        choices = self.action.choices if self.original.chat else {}
         return {
-            **({"choices": form.choices} if form and self.original.chat else {}),
+            **({"choices": choices} if choices else {}),
             "recording": self.original.recording.name,
             "timestamp": self.phase_started,
             "tool": f"{self.action.server}.{self.action.tool}",
@@ -336,7 +379,7 @@ class VoiceConfirmations:
             return None
         if timing is self.original:
             return self.action.prompt
-        return f"I wasn't sure. {self.action.summary}. {REPLY_GUIDANCE}"
+        return f"I wasn't sure. {self.action.summary}. {self.action.guidance}"
 
     def playback(self, timing, text, played):
         expected = self.prompt_for(timing)
@@ -372,23 +415,48 @@ class VoiceConfirmations:
         ):
             raise CannotConfirm
         state, summary = await details(box, server, tool, args)
-        if form:
-            summary = f"{server}, {tool.replace('_', ' ')}. {form.message}. {form.question}"
         if not self.fresh(timing, text):
             raise CannotConfirm
-        if len(summary) > 360:
-            summary = f"{summary[:180]}. The full action is longer. Review it in the local interface first"
+        self.present_action(
+            timing,
+            Action(alias, server, tool, json.dumps(args), box.schemas[alias], state, summary, form),
+        )
+        raise PromptRequired
+
+    def present_action(self, timing, action):
+        if self.timer:
+            self.timer.cancel()
+        self.timer = self.deadline = None
+        self.reply = False
         self.original = self.prompt_timing = timing
         self.phase_started = datetime.now(UTC).isoformat()
-        self.action = Action(
-            alias, server, tool, json.dumps(args), box.schemas[alias], state, summary, form
-        )
+        summary = action.summary
+        if form := action.form:
+            summary = (
+                f"{action.server}, {action.tool.replace('_', ' ')}. {form.message}. {form.question}"
+            )
+        if len(summary) > 360:
+            summary = f"{summary[:180]}. The full action is longer. Review it in the local interface first"
+        self.action = replace(action, summary=summary)
         self.audit(
             self.action,
             "requested",
             "awaiting_display" if getattr(timing, "chat", False) else "awaiting_playback",
         )
-        raise PromptRequired
+
+    def remember_permission(self, action, box, timing, text):
+        label = f"{action.server}.{action.tool}"
+        try:
+            if not self.fresh(timing, text):
+                raise ValueError("The request changed.")
+            url = box.policy.servers[action.server]["url"]
+            self.settings.remember_tool(action.server, url, action.tool)
+        except (OSError, ValueError):
+            self.audit(action, "permission_save_failed", "failed")
+            return f"I couldn’t save the permission for {label}."
+        self.config = self.settings.data
+        self.audit(action, "remembered", "saved")
+        return f"I’ll allow future calls to {label} on this host."
 
     async def execute(self, registry, timing, text, result, *, activity=None, approved=None):
         # Claim the sole action synchronously. No provider participates in approval.
@@ -410,6 +478,14 @@ class VoiceConfirmations:
             if live_reply
             else Reply.DECLINE
         )
+        if (
+            live_reply
+            and action.local_tool
+            and not timing.chat
+            and normalize_reply(text) == "always allow this tool"
+        ):
+            action = replace(action, choice="ALLOW_TOOL_ALWAYS")
+            reply = Reply.APPROVE
         if reply is Reply.UNCLEAR:
             # Consume this recording, not the frozen proposal. Wait for a new
             # playback acknowledgement without extending the original deadline.
@@ -464,6 +540,10 @@ class VoiceConfirmations:
                 box.is_current = still_approved
                 dispatched = True
                 output = json.loads(await box.execute_confirmed(action))
+                if output.get("ok") and action.remember:
+                    result["permission_notice"] = self.remember_permission(
+                        action, box, timing, text
+                    )
                 if activity is not None:
                     activity.extend(box.activity)
                 if box.edits and box.edits.answer:
@@ -477,6 +557,21 @@ class VoiceConfirmations:
                 ):
                     approved.update(output)
                 return outcome(action, output)
+        except ServerApprovalRequired as request:
+            if (
+                not self.fresh(timing, text)
+                or self.deadline is None
+                or self.clock() >= self.deadline
+            ):
+                return CHANGED
+            self.present_action(
+                timing,
+                replace(
+                    action, form=request.form, prior_local_choice=action.choice, choice="ALLOW_ONCE"
+                ),
+            )
+            result["confirmation"] = "requested"
+            return "The server also requests approval."
         except Exception:  # noqa: BLE001 - never retry ambiguous completion
             return "I couldn't verify completion. Check the result before trying again."
         finally:
@@ -484,7 +579,7 @@ class VoiceConfirmations:
                 self.audit(action, "changed", "blocked")
                 if task := getattr(getattr(timing, "turn", None), "task", None):
                     task.transition(Phase.BLOCKED, blocker="approval invalidated")
-            if self.live is timing:
+            if self.live is timing and self.action is None:
                 session = self.session
                 self.reset()
                 if approved:

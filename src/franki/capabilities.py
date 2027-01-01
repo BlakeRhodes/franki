@@ -72,8 +72,6 @@ class Capabilities:
                     f"{operation} is unavailable. Check the MCP connection, tool mapping and permissions."
                 )
                 continue
-            if self.box.policy.classify(self.web["server"], name) == "confirm":
-                description += " Requires separate spoken confirmation."
             schema = {
                 **EMPTY,
                 "properties": {key: {"type": "string", "minLength": 1, "maxLength": 2048}},

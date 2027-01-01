@@ -30,7 +30,7 @@ from franki.listening import RATE, TapEndpoint
 from franki.mcp_tools import HTTPMCPConnection, discover
 from franki.memory import MemoryStore
 from franki.oidc import OIDCConfig
-from franki.policy import BLOCKED, RESTRICTED, external_decision
+from franki.policy import external_decision
 from franki.responses import ResponseClient, ResponseError, ResponseWorker
 from franki.settings import MAX_RECORDING_SECONDS, ResponseSettings, Settings, validate_ollama_url
 from franki.speech import EchoSpeaker, SpeechWorker
@@ -801,8 +801,6 @@ class Receiver:
                             "name": t.name,
                             "description": (t.description or "")[:500],
                             "permission": external_decision(t.name, spec.get("permissions")),
-                            "blocked": t.name in BLOCKED,
-                            "restricted": t.name in RESTRICTED,
                             "web_roles": [
                                 role for role in OPERATIONS if binding(role, t.input_schema)
                             ],

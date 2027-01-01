@@ -9,7 +9,7 @@ from mcp.types import Tool
 
 from franki.builtin_mcp import error_result, tool_server
 from franki.embeddings import EmbeddingClient, local
-from franki.policy import BLOCKED, BUILTIN_SERVERS, RESTRICTED, external_decision
+from franki.policy import BUILTIN_SERVERS, external_decision
 from franki.settings import SettingsDraft
 from franki.web_search import OPERATIONS, binding
 
@@ -231,8 +231,6 @@ async def options(box, group, server=None, provider=None):
                 key: {
                     "permission": external_decision(key, permissions),
                     "web_roles": tools.get(key, []),
-                    "blocked": key in BLOCKED,
-                    "restricted": key in RESTRICTED,
                 }
                 for key in dict.fromkeys([*tools, *permissions])
                 if group == "permissions" or tools.get(key)
@@ -369,7 +367,7 @@ def preview(box, name, args):
     elif group == "computer" and after.get("enabled"):
         notice = "Shell commands will have your Linux account's access."
     elif group == "permissions" and changes:
-        notice = "Allowed tools can run without further approval. Unset permissions deny access."
+        notice = "Allowed tools run immediately unless the server requests approval. Unset permissions deny access."
     elif group == "web_search" and changes and new["enabled"]:
         notice = f"Search queries may go to {new['server']}."
     return {

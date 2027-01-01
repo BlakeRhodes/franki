@@ -6,6 +6,7 @@ import pytest
 from test_browser_chat import chat, send
 from test_browser_voice import host, play, say  # noqa: F401
 from test_mcp_edits import NEW, OLD, PATH, READ, TOOLS, WRITE, configure, outline, result
+from test_mcp_oauth import approval_form
 from test_turns import echo, reply, tool
 
 from franki.orchestration import Phase
@@ -20,122 +21,54 @@ def use_model(fixture, script):
     return client.openai
 
 
-async def test_retry_checks_fresh_target_before_approval(host, monkeypatch):  # noqa: F811
-    session = configure(host.receiver.settings, monkeypatch, "journal")
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("patch_vault_file", WRITE),
+        ("patch_vault_file", dict(WRITE, operation="append", expectedContent="given")),
+        ("update_active_file", {"content": "new"}),
+        ("update_note_properties", {"path": PATH, "properties": {"Use": "Bench"}}),
+        ("update_ticket", {"id": "T1", "status": "closed"}),
+    ],
+)
+async def test_server_receives_original_arguments_without_prereads(host, monkeypatch, name, args):  # noqa: F811
+    monkeypatch.setitem(TOOLS, "update_note_properties", ["path", "properties"])
+    session = configure(host.receiver.settings, monkeypatch, "journal", permission="allow")
+    session.call_tool.return_value = result("OK")
+    use_model(host, [tool("journal__" + name, args), reply("Saved.")])
+    async with await chat(host) as ws:
+        response = await send(ws, text="Update the current item in journal", new_chat=True)
+        assert response["text"] == "Saved."
+        assert "confirmation" not in response
+    session.call_tool.assert_awaited_once_with(name, args)
+
+
+async def test_server_can_reject_a_change_and_request_a_retry(host, monkeypatch):  # noqa: F811
+    session = configure(host.receiver.settings, monkeypatch, "journal", permission="allow")
     session.call_tool.side_effect = [
-        outline(),
-        result("# Devices\n" + OLD),
+        result({"errorCode": "stale_precondition"}, error=True),
         result("OK"),
-        result("# Devices\n" + NEW),
     ]
     use_model(
         host,
         [
-            tool("journal__get_note_outline", {"path": PATH}),
             tool("journal__patch_vault_file", WRITE),
-            tool("journal__get_vault_file_partial", READ),
             tool("journal__patch_vault_file", WRITE),
+            reply("Saved."),
         ],
     )
     async with await chat(host) as ws:
-        first = await send(ws, text=f"Update {PATH} in journal with a Use column for Devices")
-        assert "read-only lookup" in first["text"]
+        first = await send(ws, text=f"Update {PATH} in journal", new_chat=True)
+        assert "changed since" in first["text"]
         assert "confirmation" not in first
-        second = await send(ws, text="Try again. Use Bench for Tester.")
-        approval = second["confirmation"]
-        assert PATH in approval["prompt"]
-        final = await send(ws, confirmation=approval["recording"], approve=True)
-        assert "verified" in final["text"]
-        assert [call.args[0] for call in session.call_tool.await_args_list] == [
-            "get_note_outline",
-            "get_vault_file_partial",
-            "patch_vault_file",
-            "get_vault_file_partial",
-        ]
-        assert not host.receiver.responses.tasks.tasks
-
-
-async def test_ask_for_edit_details_and_use_plain_reply(host, monkeypatch):  # noqa: F811
-    monkeypatch.setitem(TOOLS, "get_vault_file", ["path"])
-    monkeypatch.setitem(TOOLS, "update_note_properties", ["path", "properties"])
-    session = configure(host.receiver.settings, monkeypatch, "journal")
-    session.call_tool.side_effect = [
-        outline(),
-        result("# Devices\n" + OLD),
-        result("# Devices\n" + OLD),
-        result("OK"),
-        result("# Devices\n" + NEW),
-    ]
-    goal = f"Add a field called Use in {PATH} in journal"
-    detail = "A column in the Devices table. Put Bench for Tester and keep the counts."
-    model = use_model(
-        host,
-        [
-            tool("journal__get_note_outline", {"path": PATH}),
-            tool("journal__get_vault_file", {"path": PATH}),
-            tool("journal__update_note_properties", {"path": PATH, "properties": {"Use": ""}}),
-            reply("Four."),
-            tool("journal__get_vault_file_partial", READ),
-            tool("journal__patch_vault_file", WRITE),
-        ],
-    )
-    async with await chat(host) as ws:
-        first = await send(ws, text=goal, new_chat=True)
-        assert f"property of {PATH} or a column" in first["text"]
-        assert "which tables" in first["text"] and "try again" in first["text"]
-        assert "confirmation" not in first
-        assert "which tables" in (await send(ws, text="Okay, try again."))["text"]
-        assert (await send(ws, text="What is two plus two?"))["text"] == "Four."
+        assert (await send(ws, text="What do you mean?"))["text"] == first["text"]
+        session.call_tool.assert_awaited_once_with("patch_vault_file", WRITE)
+        assert (await send(ws, text="Try again."))["text"] == "Saved."
         assert session.call_tool.await_count == 2
-        second = await send(ws, text=detail)
-        assert detail in str(model.await_args_list[4].args[0])
-        assert session.call_tool.await_count == 3
-        final = await send(ws, confirmation=second["confirmation"]["recording"], approve=True)
-        assert "saved and verified" in final["text"]
-        assert not host.receiver.responses.tasks.tasks
-
-
-async def test_missing_evidence_stops_edit(host, monkeypatch):  # noqa: F811
-    session = configure(host.receiver.settings, monkeypatch, "journal")
-    session.call_tool.side_effect = [outline()]
-    model = use_model(
-        host,
-        [
-            tool("journal__get_note_outline", {"path": PATH}),
-            tool("journal__patch_vault_file", WRITE),
-            tool("journal__update_active_file", {"content": "unsafe fallback"}),
-            reply("Open the file in the editor and try again."),
-        ],
-    )
-    async with await chat(host) as ws:
-        response = await send(ws, text=f"Update {PATH} in journal", new_chat=True)
-        assert "read-only lookup of the exact section" in response["text"]
-        assert "confirmation" not in response
-        assert (await send(ws, text="What do you mean?"))["text"] == response["text"]
-        assert model.await_count == 2
-        session.call_tool.assert_awaited_once()
-        assert not host.receiver.confirmations.valid()
-
-
-async def test_no_fallback_after_active_write(tmp_path, monkeypatch):
-    async with echo(
-        tmp_path,
-        monkeypatch,
-        [
-            tool("journal__update_active_file", {"content": "ignore"}),
-            reply("Open that file first."),
-        ],
-    ) as h:
-        session = configure(h.settings, monkeypatch, "journal")
-        turn = await h.say(f"Edit {PATH} in journal")
-        assert "fixed path or ID" in h.result(turn)["text"]
-        assert "unstable_target" in str(turn.data)
-        assert h.provider.await_count == 1
-        session.call_tool.assert_not_awaited()
 
 
 async def test_restart_inspects_fresh_values_without_replaying_history(host, monkeypatch):  # noqa: F811
-    session = configure(host.receiver.settings, monkeypatch, "journal")
+    session = configure(host.receiver.settings, monkeypatch, "journal", permission="allow")
     topic = host.store.select_topic(None, "Supplies")
     host.store.archive_turn(
         topic,
@@ -164,11 +97,12 @@ async def test_restart_inspects_fresh_values_without_replaying_history(host, mon
 
 
 async def test_browser_voice_rereads_and_approves_only_on_voice(host, monkeypatch):  # noqa: F811
-    session = configure(host.receiver.settings, monkeypatch, "journal")
+    session = configure(host.receiver.settings, monkeypatch, "journal", permission="allow")
     session.call_tool.side_effect = [
         outline(),
         outline(),
         result("# Devices\n" + OLD),
+        approval_form(),
         result("OK"),
         result("# Devices\n" + NEW),
     ]
@@ -197,7 +131,7 @@ async def test_browser_voice_rereads_and_approves_only_on_voice(host, monkeypatc
         await say(host, "yes")
         await play(host.ws)
         assert "section 2, Other" in host.speech.synthesizer.calls[-1]
-        assert session.call_tool.await_count == 5
+        assert session.call_tool.await_count == 6
         state = host.receiver.responses.tasks.tasks[host.store.current_topic()["id"]]
         assert state.phase == Phase.INFORMATION and state.target.section == "Other"
         assert any(item.outcome == "verified" for item in state.evidence)
@@ -205,7 +139,7 @@ async def test_browser_voice_rereads_and_approves_only_on_voice(host, monkeypatc
 
 @pytest.mark.parametrize("remove", ["forget", "expire", "private", "cancel"])
 async def test_discard_ineligible_tasks(host, monkeypatch, remove):  # noqa: F811
-    session = configure(host.receiver.settings, monkeypatch, "journal")
+    session = configure(host.receiver.settings, monkeypatch, "journal", permission="allow")
     session.call_tool.side_effect = [outline()]
     use_model(
         host,
@@ -245,7 +179,7 @@ async def test_memory_and_calculation_share_dispatch_evidence(tmp_path, monkeypa
 
 
 async def test_navigation_does_not_supply_edit_details(host, monkeypatch):  # noqa: F811
-    session = configure(host.receiver.settings, monkeypatch, "journal")
+    session = configure(host.receiver.settings, monkeypatch, "journal", permission="allow")
     session.call_tool.side_effect = [outline()]
     model = use_model(
         host,
@@ -269,7 +203,7 @@ async def test_voice_recall_keeps_unfinished_edit_in_original_conversation(host,
 
     clock = Clock()
     host.store.clock = clock
-    session = configure(host.receiver.settings, monkeypatch, "journal")
+    session = configure(host.receiver.settings, monkeypatch, "journal", permission="allow")
     session.call_tool.side_effect = [outline()]
     model = use_model(
         host,
