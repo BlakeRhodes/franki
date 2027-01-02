@@ -21,11 +21,15 @@ function setupChat(field, policyRequest) {
   let socket, pending, proposal, countdown;
   let newChat = false;
 
+  function correcting() {
+    return /^(?:(?:hey )?frankie?[, ]+)?(?:cancel|stop|never mind|no)\b[,.! ]+\S/i.test(input.value.trim());
+  }
+
   function render() {
     input.rows = 1;
     if (input.value) input.rows = Math.min(6, Math.max(1, Math.round(input.scrollHeight / 24)));
     field('chat-background').disabled = !!pending || !!proposal;
-    field('chat-send').disabled = !!pending || !!proposal || !input.value.trim();
+    field('chat-send').disabled = !!pending || (!!proposal && !correcting()) || !input.value.trim();
     field('chat-send').hidden = !!pending;
     field('chat-stop').hidden = !pending;
     fresh.disabled = !!pending || !!proposal || newChat;
@@ -293,7 +297,7 @@ function setupChat(field, policyRequest) {
   form.onsubmit = event => {
     event.preventDefault();
     const text = input.value.trim();
-    if (text && !proposal && !pending) {
+    if (text && (!proposal || correcting()) && !pending) {
       const background = field('chat-background');
       const event = {text:background.checked ? '/background ' + text : text};
       if (event.text.length > 8192) {

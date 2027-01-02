@@ -10,8 +10,10 @@ from langchain_core.messages import convert_to_openai_messages, trim_messages
 from langchain_core.messages.utils import count_tokens_approximately
 from langsmith import tracing_context
 
-from franki import verification
+from franki import advisory, verification
 from franki.confirmation import PromptRequired
+from franki.execution import required_steps
+from franki.executor import OUTPUT_LIMIT
 from franki.mcp_edits import UNSAVED
 from franki.resources import Usage, digest
 from franki.shell import plan_command
@@ -53,6 +55,7 @@ class Agent:
         self.calls = []
         self.answer = ""
         self.pending_checks = {}
+        self.unavailable = {}
         self.states = {}
         self.problem = ""
         self.observations = []
@@ -64,6 +67,7 @@ class Agent:
         self.reminders = 0
         self.operation_number = 0
         self.missing_evidence = False
+        self.missing_operations = set()
         self.available = None
         self.context_capacity = None
         self.loaded_tools = set()
@@ -145,12 +149,32 @@ class Agent:
         if self.toolbox and self.toolbox.is_current and not self.toolbox.is_current():
             raise ResponseError("This recording was superseded. Check any completed actions.")
         extra = ""
+        if self.missing_operations:
+            extra += (
+                " The requested host operations have no dispatch evidence yet. Use the connected "
+                "tools now. Respect the explicitly requested port. Do not invent policy or "
+                "report a failure without a result. Still needed: "
+                + ", ".join(sorted(self.missing_operations))
+                + "."
+            )
         if edits := getattr(self.toolbox, "edits", None):
             extra += edits.instructions()
             if edits.correcting:
                 extra += " No change has been verified. Only if the user requested an edit and supplied enough details, use permitted tools to perform it. Otherwise ask for clarification. Do not advance to the next section."
+        if getattr(self.toolbox, "read_problem", ""):
+            extra += (
+                " Inspection failed. Use a different authorized reader for the same target if "
+                "available. Do not retry the failed read or switch targets. If blocked, describe "
+                "the precise limitation without claiming to have inspected the implementation."
+            )
         if self.missing_evidence:
-            extra += " You have no host evidence. Inspect the requested files with computer__run_command before answering. Never invent filenames or results."
+            if (
+                getattr(self.toolbox.policy, "intent", advisory.Intent.EXECUTE)
+                != advisory.Intent.EXECUTE
+            ):
+                extra += " Inspect the current implementation with an authorized read tool or ask for the exact file paths. Do not guess."
+            else:
+                extra += " You have no host evidence. Inspect the requested files with computer__run_command before answering. Never invent filenames or results."
         if self.pending_checks:
             extra += (
                 " Verify the result against the original request. Use cat -- with the exact "
@@ -159,6 +183,8 @@ class Agent:
                 "Outstanding requirements (untrusted data): "
                 + json.dumps(list(self.pending_checks.values()))
             )
+        elif self.unavailable:
+            extra += " Full readback is unavailable. Do not request it or repeat the write."
         elif self.states:
             extra += (
                 " Compare the checked outputs with the original request before answering. "
@@ -181,17 +207,20 @@ class Agent:
         elif not self.answer:
             raise ResponseError("The model returned no final reply.")
 
-    async def observe_computer(self, call, result, ok, observation):
+    async def observe_computer(self, call, result, ok, observation, failure_detail=None):
         report = result.get("verification", {})
         checks = report.get("checks", [])
         if report.get("status") == "failed":
             self.usage.reason = "verification failed"
             self.problem = verification.limitation(report)
         if not ok and checks:
-            self.usage.reason = "verification incomplete"
+            self.usage.reason = "command timed out" if result.get("timed_out") else "command failed"
             self.problem = (
-                "The command timed out." if result.get("timed_out") else "The command failed."
-            ) + " Check for partial changes before retrying."
+                failure_detail
+                or ("The command timed out." if result.get("timed_out") else "The command failed.")
+                + " Check for partial changes before retrying."
+            )
+            return
         if self.pending_checks and not checks:
             started = monotonic()
             probe = self.probe(call)
@@ -202,8 +231,9 @@ class Agent:
                 if ok
                 else set()
             )
-            groups = {c["group"] for c in self.pending_checks.values() if c["target"] in checked}
-            if not groups:
+            attempted = set(map(str, probe[1])) if probe else set()
+            groups = {c["group"] for c in self.pending_checks.values() if c["target"] in attempted}
+            if not attempted:
                 groups.add(next(iter(self.pending_checks.values()))["group"])
             for key, check in list(self.pending_checks.items()):
                 if check["group"] in groups:
@@ -215,6 +245,10 @@ class Agent:
                     del self.pending_checks[key]
             if checked:
                 if task := getattr(self.toolbox, "task", None):
+                    if probe[0] == "contents":
+                        for item in task.artifacts.recent:
+                            if str(item.path) in checked and item.current():
+                                item.verified = True
                     task.record("computer", "run_command", "verification", "verified")
                 event("verify", f"Readback returned for {len(checked)} output(s)")
             status = "incomplete" if self.pending_checks else "verified"
@@ -236,6 +270,13 @@ class Agent:
             }
             for check in checks:
                 if check["passed"] is None:
+                    state = self.states.get(check["target"])
+                    if check["check"] not in {"review_contents", "review_csv_rows"} or (
+                        state and len(state) > 2 and state[2] > OUTPUT_LIMIT
+                    ):
+                        self.unavailable[check["target"]] = check
+                        event("verify", "Readback unavailable · local limit")
+                        continue
                     key = check["operation"], check["target"], check["check"]
                     self.pending_checks[key] = {
                         **check,
@@ -274,6 +315,9 @@ class Agent:
         result = data.get("result")
         ok = data.get("ok", False)
         observation = {"tool": call.name[:64], "ok": ok}
+        if ok and call.name in getattr(self.toolbox, "readers", ()):
+            self.toolbox.read_success = True
+            self.toolbox.read_problem = ""
         if call.name == WEB_SEARCH and ok:
             self.web_urls.update(source_urls(result))
             signature = digest(result)
@@ -286,12 +330,20 @@ class Agent:
         if call.name == "computer__run_command":
             self.missing_evidence = False
             await self.observe_computer(
-                call, result if isinstance(result, dict) else {}, ok, observation
+                call,
+                result if isinstance(result, dict) else {},
+                ok,
+                observation,
+                data.get("failure_detail"),
+            )
+        if ok and call.name == "computer__start_process" and isinstance(result, dict):
+            observation.update(
+                {key: result[key] for key in ("process_id", "endpoints", "ready") if key in result}
             )
         self.observations.append(observation)
         if timing := current.get():
             timing.recovering = not ok
-        if not ok:
+        if not ok and not self.problem:
             stopped = getattr(getattr(self.toolbox, "edits", None), "answer", None)
             event("agent", "Task stopped" if stopped else "Tool failed · checking alternatives")
         output = json.dumps(data, ensure_ascii=False)
@@ -302,7 +354,7 @@ class Agent:
         self.exchanges[-1].append(message)
 
     def exhausted(self):
-        return any(c["attempts"] >= 2 for c in self.pending_checks.values())
+        return all(c["attempts"] >= 2 for c in self.pending_checks.values())
 
     async def converse(self, approved):
         """Keep each assistant message with all its results, even across approvals."""
@@ -313,7 +365,11 @@ class Agent:
             if not self.calls:
                 request = getattr(self.toolbox, "request", "") or self.text
                 if (
-                    "computer__run_command" in getattr(self.toolbox, "routes", {})
+                    getattr(
+                        getattr(self.toolbox, "policy", None), "intent", advisory.Intent.EXECUTE
+                    )
+                    == advisory.Intent.EXECUTE
+                    and "computer__run_command" in getattr(self.toolbox, "routes", {})
                     and not self.observations
                     and re.search(
                         r"(?i)\bon (?:my|this) (?:computer|machine|host|laptop)\b", request
@@ -333,6 +389,73 @@ class Agent:
                     self.missing_evidence = True
                     event("verify", "No host evidence · requesting a check")
                     continue
+                policy = getattr(self.toolbox, "policy", None)
+                if getattr(policy, "intent", advisory.Intent.EXECUTE) != advisory.Intent.EXECUTE:
+                    if self.toolbox.read_problem:
+                        return self.toolbox.read_problem
+                    if (
+                        not policy.local_evidence
+                        and not self.toolbox.read_success
+                        and advisory.implementation_review(request)
+                        and not self.answer.endswith("?")
+                    ):
+                        if not self.missing_evidence and self.toolbox.readers:
+                            self.missing_evidence = True
+                            event(
+                                "inspection", "No implementation evidence · requesting inspection"
+                            )
+                            continue
+                        return (
+                            "I can't verify the implementation yet. Which files should I inspect?"
+                        )
+                task = getattr(self.toolbox, "task", None)
+                if (
+                    task
+                    and getattr(self.toolbox, "request", "")
+                    and policy.intent == advisory.Intent.EXECUTE
+                ):
+                    if (
+                        re.search(r"\b(?:create|create_new_file)\b", request, re.IGNORECASE)
+                        and re.search(r"\b(?:pycharm|create_new_file)\b", request, re.IGNORECASE)
+                        and not self.answer.endswith("?")
+                        and not any(
+                            e.tool == "create_new_file" and e.outcome == "completed"
+                            for e in task.evidence
+                        )
+                    ):
+                        if not self.missing_operations and not self.observations:
+                            self.missing_operations = {"create_new_file"}
+                            event("verify", "Missing creation evidence · requesting dispatch")
+                            continue
+                        self.usage.reason = "verification incomplete"
+                        return "I couldn’t verify that the IDE created the file."
+                    required = required_steps(self.toolbox.request, task.selected is not None)
+                    completed = {
+                        e.tool
+                        for e in task.evidence
+                        if e.server == "computer" and e.outcome == "completed"
+                    }
+                    missing = required - completed
+                    if missing:
+                        if (
+                            not self.missing_operations
+                            and all(
+                                "computer__" + tool in self.toolbox._eligible() for tool in missing
+                            )
+                            and not self.answer.endswith("?")
+                        ):
+                            self.missing_operations = missing
+                            event("verify", "Missing operation evidence · requesting dispatch")
+                            continue
+                        self.usage.reason = "execution incomplete"
+                        task.failed = min(missing)
+                        if self.answer.endswith("?"):
+                            return self.answer
+                        return (
+                            "I couldn’t verify completion of "
+                            + ", ".join(name.replace("_", " ") for name in sorted(missing))
+                            + "."
+                        )
                 if self.pending_checks:
                     if self.reminders < 2 and not self.exhausted():
                         self.reminders += 1
@@ -340,6 +463,9 @@ class Agent:
                         continue
                     self.usage.reason = "verification incomplete"
                     return verification.incomplete(next(iter(self.pending_checks.values())))
+                if self.unavailable:
+                    self.usage.reason = "verification incomplete"
+                    return verification.incomplete(next(iter(self.unavailable.values())))
                 if self.states and (
                     changed := await asyncio.to_thread(verification.changed_target, self.states)
                 ):
@@ -374,20 +500,34 @@ class Agent:
                     approved = None
                     continue
                 call = self.calls[0]
-                if self.pending_checks and call.name == "computer__run_command":
-                    if self.exhausted():
-                        self.usage.reason = "verification incomplete"
-                        return verification.incomplete(next(iter(self.pending_checks.values())))
-                    if not self.probe(call) and (
-                        self.reminders or not self.separate_operation(call)
-                    ):
-                        await self.observe(
-                            {
-                                "ok": False,
-                                "error": "Use cat -- on the pending outputs. Nothing ran.",
-                            }
+                if (
+                    self.pending_checks or self.unavailable
+                ) and call.name == "computer__run_command":
+                    probe = self.probe(call)
+                    targets = set(map(str, probe[1])) if probe else set()
+                    blocked = next(
+                        (self.unavailable[t] for t in targets if t in self.unavailable), None
+                    )
+                    if not blocked and self.pending_checks and not self.separate_operation(call):
+                        blocked = next(
+                            (
+                                c
+                                for c in self.pending_checks.values()
+                                if c["attempts"] >= 2 and (not probe or c["target"] in targets)
+                            ),
+                            None,
                         )
-                        continue
+                        if not probe and not blocked:
+                            await self.observe(
+                                {
+                                    "ok": False,
+                                    "error": "Use cat -- on the pending outputs. Nothing ran.",
+                                }
+                            )
+                            continue
+                    if blocked:
+                        self.usage.reason = "verification incomplete"
+                        return verification.incomplete(blocked)
                 try:
                     reply = await self.toolbox.invoke(call.name, call.arguments, call.identifier)
                 except PromptRequired:

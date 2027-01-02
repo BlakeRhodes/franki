@@ -6,11 +6,13 @@ A skill gives franki reusable instructions for a task. The Skills tab manages sk
 
 **Every new skill starts Unreviewed and inactive.** This applies to imports, installations approved in Chat or by voice, and folders franki discovers for the first time. Installing a skill saves the files. It runs no scripts and grants no permissions.
 
-To try a skill, open **Skills → Installed → Review** in the signed-in browser. Under **Trust level**, select **Restricted**, leave the extra permissions unchecked and choose **Save permissions**. Restricted is a recommended first choice. You select it yourself.
+To try a skill, say “Franki, use your Ponytail skill to review how we built that web page.” You can also type a request in Chat. For an Unreviewed skill, franki offers **Restricted** activation with no additional permissions. Approve on the same connection within 60 seconds. franki saves that choice for this version on this host and continues the original request. Cancel to leave it inactive.
+
+You can also open **Skills → Installed → Review** in the signed-in browser, choose **Restricted** and select **Save permissions**. Use this screen for Trusted activation, additional permissions and any disabled or suspended skill. Background tasks can use active skills but cannot activate one.
 
 | Trust level | When franki can use the skill |
 | --- | --- |
-| Unreviewed | Inactive until you choose a trust level and save. |
+| Unreviewed | Inactive until you approve Restricted activation or save a trust level in Skills. |
 | Restricted | Only when you request it by name. |
 | Trusted | By name or automatically when a task matches its name or description. |
 | Disabled | Inactive with all additional permissions revoked. |
@@ -23,7 +25,7 @@ Choosing **Trusted** enables automatic matching. It grants no additional tools. 
 2. Choose **Review** for a search result. Check the source, read the **Local scan** findings and use **Package files** to inspect supporting text. **Request AI review** is optional.
 3. Choose **Install inactive** within ten minutes to save the reviewed copy. **All skills** returns without installing. When you are ready to activate the skill, follow the steps above.
 
-In Chat or by voice, ask “Find skills for CSV” or “Search the internet for skills to summarize PDFs.” In the same conversation, ask “Install skill one” within ten minutes. You can also type “Install skill from” followed by a public GitHub or skills.sh link. Review the proposal and approve once or cancel. Voice reads a summary. Only the signed-in Skills tab can grant access. “List skills” shows installed names and trust levels.
+In Chat or by voice, ask “Find skills for CSV” or “Search the internet for skills to summarize PDFs.” In the same conversation, ask “Install skill one” within ten minutes. You can also type “Install skill from” followed by a public GitHub or skills.sh link. Review the proposal and approve once or cancel. Voice reads a summary. Only the signed-in Skills tab can grant lasting access to additional tools. “List skills” shows installed names and trust levels.
 
 Search sends your search terms to skills.sh. A preview downloads the public repository from GitHub. These direct requests work independently of general web search. Keep private information out of queries.
 
@@ -62,7 +64,13 @@ After activating the example below, type `/skill release-notes Draft a changelog
 
 Skill use requires **franki configuration → Provider privacy → Share file contents and external tool results**. The reply provider receives the selected skill’s instructions and file list alongside your request. It can read listed text references as needed.
 
-Skill replies stay visible in the local archive. franki excludes them from later model history, automatic memory extraction, summaries and semantic indexing. Include relevant details again in follow-up requests.
+Skill replies stay visible in the local archive and are excluded from ordinary model history, automatic memory extraction, summaries and semantic indexing. With memory sharing enabled, you can refer to the preceding named request with “Use that skill again.” Asking whether an answer matched your question sends the preceding request and outcome to the reply model for a separate comparison with tools off.
+
+## Review files once
+
+For a local review, franki can use paths from completed computer activity in this conversation when memory, file and command sharing allow it. A web page review may include a matching Python generator and HTML file. This lookup does not give a skill access to the surrounding conversation. If the target is unclear, name the skill and give the full paths. Quote paths containing spaces.
+
+Check each path and the reply model in the separate file prompt. Approval shares a single snapshot of up to four regular UTF-8 files, 64 KiB total. Computer tools and file sharing must be enabled. The read uses no shell. Cancel to keep those files private. Each new review needs new consent. [Review and planning limits](security.md#skill-approvals) apply even to Trusted skills.
 
 ## Write your own
 

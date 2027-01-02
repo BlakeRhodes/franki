@@ -1,6 +1,6 @@
 # Computer and MCP tools
 
-The host runs local tools under the Linux user running franki. Use **Chat** or **Talk** in a signed-in browser on the host or [a phone over WireGuard](install.md), or speak through the paired Echo.
+Local tools run as the Linux user running franki. Use **Chat**, **Talk** or the paired Echo. See [System monitoring and discovery](processes.md) for read-only checks.
 
 See [Web search and privacy](web-search.md) to connect a search provider and review what it receives.
 
@@ -8,7 +8,9 @@ See [Web search and privacy](web-search.md) to connect a search provider and rev
 
 ## How franki chooses tools
 
-franki checks connected tools and permissions at the start of a request. She sends the model a small set of common tools plus likely matches for your request. Naming an integration, such as “Search my Obsidian vault for garden notes,” helps narrow the selection.
+franki checks permissions and selects common tools and likely matches. Naming an integration helps narrow the selection.
+
+For reviews, explanations and plans, franki permits inspection only. A local review can use [one-time file access](skills.md#review-files-once) without a shell. Ask explicitly to implement a change afterward.
 
 If a tool is missing, franki can use `tool_search` to search the permitted catalog locally. Each search uses one tool attempt and returns up to five matches. Discovery never runs the selected actions or changes their permissions. Searches can add a round trip.
 
@@ -22,7 +24,7 @@ See [Feature flags](development.md) for memory search and tool selection.
 
 Open your project in PyCharm. Give `get_project_modules` **Allow** access and ask “Which modules are in the current PyCharm project?” franki checks open projects before supplying `projectPath`. With several open, name one or answer the numbered question in Chat or by voice. franki checks the selection again on reconnect. A closed project requires a fresh choice.
 
-franki stops an immediate repeat of a failed external operation or three consecutive external failures. Check **Debug log → Tools** and check for partial changes before retrying.
+Local files can be reviewed outside PyCharm. Give their full paths. franki blocks repeated failed reads and stops after three consecutive external failures.
 
 ## Check or change franki’s settings
 
@@ -42,7 +44,7 @@ These five utilities run on the host, require no API key or approval and work wi
 | `utilities.statistics` | “What are the mean and median of 4, 5, 7 and 20?” |
 | `utilities.count_compare` | “How many times does the letter r occur in strawberry?” |
 
-The calculator handles decimal arithmetic, percentages, integer powers, parentheses, pi, square roots, absolute values, floor and ceiling. It accepts a limited expression grammar. It cannot run programs. Unit conversion uses Pint. Specify US or imperial measures when they differ. Dates default to the host’s local zone. Calendar days and elapsed hours can differ across a daylight-saving change. For a repeated hour, give the UTC offset. Text matching is case-sensitive and counts non-overlapping matches. Spoken text is counted as transcribed, including any punctuation.
+The calculator supports decimal arithmetic, percentages, integer powers, parentheses, pi, square roots, absolute values, floor and ceiling. It cannot run programs. Unit conversion uses Pint. Specify US or imperial measures when they differ. Dates default to the host’s local zone. Calendar days and elapsed hours can differ across a daylight-saving change. For a repeated hour, give the UTC offset. Text matching is case-sensitive and counts non-overlapping matches. Spoken text is counted as transcribed, including any punctuation.
 
 For example, if a hypothetical load limit is 1,200 lb and each item weighs 8.75 g, the conversion gives 544,310.844 g. Rounding the quotient down gives 62,206 whole items. This example only considers weight. The model chooses inputs, formulas and which results to report. Verify important assumptions and check the input if a number looks wrong.
 
@@ -96,6 +98,8 @@ To review these moves and edits first, select **Memory & MCP tools → Require a
 
 Review the full command and working directory in **Debug log → Confirmations**. [Approve or cancel](security.md) in the original browser tab or on the requesting Echo. Approval covers the entire command once. A changed target or setting can invalidate it.
 
+See [Processes and desktop](processes.md) for persistent programs, status checks, termination and opening files or URLs.
+
 ## How the shell runs
 
 Shell commands start a fresh, noninteractive shell with `-c`. franki uses `$SHELL`, falling back to the account’s login shell and then `/bin/sh`. The starting directory defaults to home. Set `working_directory` to another directory by absolute path, relative to home or with `~/`. Commands can work across folders, links and mounted drives. Changes to shell variables and the current directory last for one call.
@@ -106,7 +110,7 @@ franki checks common shell operations and asks the model to flag destructive com
 
 The shell operates on the original files. Host file watchers see changes as they happen. Linux auditing can record executed programs and system calls according to your host configuration. franki does not add commands to your interactive shell history. franki’s persistent security log omits command text and output.
 
-franki checks common file changes locally. She can compare a copy or rename with the original, check literal text, inspect archive members and exclusions, and check CSV headers and rows. A successful exit alone cannot confirm the contents. The **Debug log** shows the kind of check, outcome, time and outstanding count.
+Local checks cover copies, renames, literal text, archive members and exclusions, and CSV headers and rows. franki parses Python outputs up to 256 KiB for syntax without running them. Syntax alone cannot establish correctness. See **Debug log** for outcomes.
 
 For scripts, the model can supply up to 32 literal output paths in `write_paths` for overwrite checks and verification. Optional `verification` entries add expectations for those outputs. With result sharing on, franki can request up to two read-only checks for unresolved work. She reports an observed mismatch or says what she couldn't confirm. Checks have time and size limits. Calculated paths, unfamiliar commands and requirements the model missed can escape detection.
 

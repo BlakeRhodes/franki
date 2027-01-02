@@ -10,13 +10,14 @@ from enum import StrEnum
 from pathlib import Path
 from time import monotonic
 
-from franki import settings_mcp
+from franki import advisory, probes, settings_mcp
+from franki.execution import launch_plan
 from franki.mcp_forms import ApprovalForm
 from franki.memory import MemoryStore
 from franki.orchestration import Phase
 from franki.policy import BUILTIN_SERVERS, Decision
 from franki.shell import plan_command
-from franki.skills import Bundle, SkillError
+from franki.skills import Activation, Bundle, SkillError
 from franki.verification import limitation
 
 WINDOW = 60
@@ -66,6 +67,8 @@ _ASSENT = {"yes", "yeah", "yep", "yup", "okay", "ok", "sure", "absolutely", "aff
 _COURTESY = {"please", "franki", "frankie"}
 _TARGET_VERBS = {
     ("settings", "install_skill"): {"install"},
+    ("settings", "activate_skill"): {"activate"},
+    ("settings", "read_files"): {"read"},
     ("computer", "delete"): {"delete", "remove"},
     ("computer", "write"): {"replace", "overwrite", "write", "save"},
     ("computer", "move"): {"move", "rename"},
@@ -144,9 +147,17 @@ async def details(box, server, tool, args):
             raise CannotConfirm from None
     if server == "computer":
         try:
-            plan = plan_command(**args)
+            if tool == "verify_installation":
+                state = probes.approval(args)
+                return (
+                    state,
+                    f"Run this installation check in {state['working_directory']}. {state['command']}",
+                )
+            plan = launch_plan(args) if tool == "start_process" else plan_command(**args)
         except (ValueError, TypeError, OSError, RuntimeError):
             raise CannotConfirm from None
+        if tool == "start_process":
+            return plan.approval(), f"Start this process in {plan.folder}. {plan.command}"
         if not plan.destructive:
             raise CannotConfirm
         targets = list(plan.state["targets"])
@@ -224,6 +235,7 @@ class Action:
     # prompt to the other, even when the option names coincide.
     prior_local_choice: str | None = None
     skill: dict | None = None
+    advisory: bool = False
 
     @property
     def local_tool(self):
@@ -232,8 +244,10 @@ class Action:
     @property
     def choices(self):
         if self.form:
+            if self.advisory or self.skill:
+                return {"ALLOW_ONCE": self.form.choices["ALLOW_ONCE"]}
             return self.form.choices
-        if self.local_tool:
+        if self.local_tool and not self.advisory and not self.skill:
             return {
                 "ALLOW_ONCE": "Allow once",
                 "ALLOW_TOOL_ALWAYS": "Always allow this tool on this host",
@@ -242,7 +256,7 @@ class Action:
 
     @property
     def guidance(self):
-        if self.local_tool:
+        if self.local_tool and self.choices:
             return (
                 "Say yes for this call, cancel, or always allow this tool "
                 "to allow future calls on this host."
@@ -262,7 +276,8 @@ class Action:
 
     @property
     def prompt(self):
-        return f"{self.summary}. After I finish, you have {WINDOW} seconds. {self.guidance}"
+        ending = "" if self.summary.endswith("?") else "."
+        return f"{self.summary}{ending} After I finish, you have {WINDOW} seconds. {self.guidance}"
 
 
 class VoiceConfirmations:
@@ -337,6 +352,9 @@ class VoiceConfirmations:
             and self.text == text
         )
 
+    def valid_deadline(self):
+        return self.deadline is not None and self.clock() < self.deadline
+
     def valid(self):
         return (
             self.action is not None
@@ -351,6 +369,12 @@ class VoiceConfirmations:
         detail = json.dumps(args, ensure_ascii=False)
         if isinstance(self.action.state, Bundle):
             detail = self.action.state.detail()
+        elif isinstance(self.action.state, advisory.FileAccess):
+            detail = "\n".join(args["files"])
+        elif isinstance(self.action.state, Activation):
+            detail = (
+                f"{self.action.state.name} · {self.action.state.version} · no extra permissions"
+            )
         elif self.action.server == "settings":
             detail = settings_mcp.summary(self.action.state)
         form = self.action.form
@@ -361,7 +385,7 @@ class VoiceConfirmations:
         )
         if getattr(self.original, "chat", False):
             prompt = form.question if form else self.action.summary
-            if self.action.local_tool:
+            if self.action.local_tool and self.action.choices:
                 prompt = (
                     f"Allow franki to call {self.action.server}.{self.action.tool}? "
                     "Always allow covers future calls with different arguments."
@@ -436,9 +460,42 @@ class VoiceConfirmations:
                 summary,
                 form,
                 skill=getattr(box.policy, "skill", None),
+                advisory=box.policy.intent != advisory.Intent.EXECUTE,
             ),
         )
         raise PromptRequired
+
+    def offer(self, timing, state, skill=None):
+        if isinstance(state, Activation):
+            tool = "activate_skill"
+            args = {"name": state.name}
+            summary = (
+                f"{state.name} is installed but inactive. Activate it in Restricted mode "
+                "with no additional permissions?"
+            )
+            timing.event("skill", f"{state.name} · Restricted activation requested")
+        else:
+            tool = "read_files"
+            paths = [str(path) for path, _ in state.files]
+            args = {"files": paths}
+            config = self.settings.response
+            summary = (
+                f"May I read {', '.join(paths)} once for this request? "
+                f"I'll share the contents with the configured reply model, {config.provider} {config.model}"
+            )
+        self.present_action(
+            timing,
+            Action(
+                "settings__" + tool,
+                "settings",
+                tool,
+                json.dumps(args),
+                "",
+                state,
+                summary,
+                skill=skill,
+            ),
+        )
 
     def present_action(self, timing, action):
         if self.timer:
@@ -454,7 +511,7 @@ class VoiceConfirmations:
             )
         if action.skill and not summary.startswith("Skill "):
             summary = f"Skill {action.skill['name']}. {summary}"
-        if len(summary) > 360:
+        if len(summary) > 360 and not isinstance(action.state, advisory.FileAccess):
             summary = f"{summary[:180]}. The full action is longer. Review it in the local interface first"
         self.action = replace(action, summary=summary)
         self.audit(
@@ -500,6 +557,7 @@ class VoiceConfirmations:
         if (
             live_reply
             and action.local_tool
+            and action.choices
             and not timing.chat
             and normalize_reply(text) == "always allow this tool"
         ):
@@ -518,12 +576,56 @@ class VoiceConfirmations:
         if reply is Reply.DECLINE:
             result["confirmation"] = "declined"
             self.reset()
+            if action and isinstance(action.state, advisory.FileAccess):
+                timing.event("inspection", "One-time read declined")
+                return "I didn't read the files. I can't verify the implementation without access."
+            if action and isinstance(action.state, Activation):
+                timing.event("skill", "Restricted activation declined")
             return CANCELLED
         self.action = None
         if timing.feedback and timing.feedback.active is timing:
             timing.feedback.refresh()
         dispatched = False
         try:
+            if isinstance(action.state, (Activation, advisory.FileAccess)):
+                if approved is None or timing.turn is not self.original.turn:
+                    return CHANGED
+                if isinstance(action.state, Activation) and timing.data["origin"] == "background":
+                    return CHANGED
+                if action.skill and not self.settings.skills.verified(action.skill):
+                    return CHANGED
+                if not self.settings.audit.record(
+                    "skills" if isinstance(action.state, Activation) else "computer",
+                    action.tool,
+                    decision="approved",
+                    status="started",
+                ):
+                    return "Security log unavailable. Nothing ran."
+                if not self.valid_deadline() or not self.fresh(timing, text):
+                    return CHANGED
+                if isinstance(action.state, Activation):
+                    try:
+                        skill = self.settings.skills.activate(action.state, self.valid_deadline)
+                    except (OSError, SkillError):
+                        timing.event("skill", "Activation invalidated")
+                        return "The skill or review changed. Check the Skills tab."
+                    timing.event("skill", f"{skill['name']} · activated Restricted · zero grants")
+                    approved["skill"] = skill
+                else:
+                    if not self.settings.response.share_files or not self.settings.computer_enabled:
+                        return CHANGED
+                    try:
+                        files = action.state.read()
+                    except advisory.READ_ERRORS as error:
+                        timing.event("inspection", "One-time read invalidated")
+                        return advisory.obstacle(error)
+                    if not self.valid_deadline():
+                        return CHANGED
+                    timing.event("inspection", f"One-time read completed · {len(files)} files")
+                    approved["files"] = files
+                dispatched = True
+                self.audit(action, "approved", "completed")
+                return ""
             if isinstance(action.state, Bundle):
                 # Only a direct, live skill request can stage these exact bytes.
                 dispatched = True
@@ -552,9 +654,11 @@ class VoiceConfirmations:
                     return CHANGED
                 args = json.loads(action.arguments)
                 if (
-                    box.policy.authorize(action.server, action.tool, args)
-                    is not action.required_decision
+                    action.tool in {"start_process", "verify_installation"}
+                    and action.server == "computer"
                 ):
+                    box.request = box.task.objective
+                if box.authorize(action.server, action.tool, args) is not action.required_decision:
                     return CHANGED
                 state, _ = await details(box, action.server, action.tool, args)
                 if (
@@ -575,6 +679,8 @@ class VoiceConfirmations:
                 box.is_current = still_approved
                 dispatched = True
                 output = json.loads(await box.execute_confirmed(action))
+                if not output.get("ok") and action.server == "computer":
+                    result["status"] = "partial"
                 if output.get("ok") and action.remember:
                     result["permission_notice"] = self.remember_permission(
                         action, box, timing, text
@@ -628,6 +734,8 @@ def outcome(action, output):
     if not output.get("ok"):
         if output.get("reason"):
             return output["error"]
+        if output.get("failure_detail"):
+            return output["failure_detail"]
         if isinstance(data, dict) and data.get("timed_out"):
             return "The command timed out. Check for partial changes before retrying."
         return "The action failed. Check for partial changes before retrying."
@@ -640,6 +748,8 @@ def outcome(action, output):
             return "I forgot the conversation and removed its original source files."
         return "I forgot that entry." if data.get("deleted") else "I couldn't find that entry."
     if action.server == "computer":
+        if action.tool == "verify_installation":
+            return data["summary"]
         if problem := limitation(data.get("verification", {})):
             return problem
         if data.get("removed") and action.state["operation"] == "delete":

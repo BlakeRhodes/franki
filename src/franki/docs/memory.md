@@ -2,6 +2,18 @@
 
 Chat, browser voice and the Echo share one local archive. With [memory sharing](providers.md) enabled, each Chat tab keeps its own conversation. Changing subjects or typing “start a new conversation” keeps you in that thread.
 
+## Reuse earlier work
+
+With computer access and memory, file and command sharing enabled, franki can recall verified work from other conversations. A record of a past operation helps her find relevant files and tools. It doesn't grant approval to repeat the operation.
+
+Try “Set up a Kotlin development environment.” If franki finds one, she lists the tools and asks whether to reuse it. Say “Yes” to select it in this conversation, or name the change you want. “Use JDK 21 instead” selects a matching installed JDK while keeping the Kotlin compiler and Gradle. If a version is missing or ambiguous, franki asks which one to use. “Check my Kotlin environment” checks the installed executables without installing anything.
+
+The check looks at executable locations, SDKMAN candidates and local JDK directories. Version labels come from local installation names. To check that a compiler works, ask franki to compile and run a small example. A recorded selection is checked again before use. If an installation changes, ask franki to check the environment and select it again.
+
+Selections apply to new shell commands and processes in that conversation. Other chats, already running programs, IDE settings and system defaults stay unchanged. Say “Use the default environment” to clear the selection. A new conversation can find the previous setup after a restart and ask before using it.
+
+The local record stores tool names, version labels and installation identities with the exchange. It omits shell startup scripts and environment variable values. Forgetting an exchange removes its record. A fresh check can still detect installed software.
+
 ## Saved chats sidebar
 
 With memory sharing on, the left panel shows conversations you can resume, newest activity first. Each row shows the conversation title and last activity in your browser’s time zone. The highlight marks the conversation selected in this tab.

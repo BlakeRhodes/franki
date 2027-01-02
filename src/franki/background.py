@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from uuid import uuid4
 
+from franki import advisory
 from franki.agent import ResponseError
 from franki.capabilities import Capabilities
 from franki.confirmation import CHANGED, CannotConfirm, PromptRequired, VoiceConfirmations
@@ -307,6 +308,8 @@ class BackgroundTurn(LiveTurn):
         self.queue, self.row = queue, row
         self.number = row["id"]
         self.text = text
+        parent = current.get()
+        self.request_log = parent if parent and parent.recording.name == row["recording"] else None
         self.task = TaskState(self.text)
         self.prompts = VoiceConfirmations(queue.settings)
         self.future = None
@@ -340,7 +343,7 @@ class BackgroundTurn(LiveTurn):
                 )
             yield
 
-    def context(self):
+    def build_context(self):
         row, store = self.row, self.queue.store
         window = History()
         if self.config.share_memory and (not self.skill or "memory.read" in self.skill["grants"]):
@@ -360,6 +363,7 @@ class BackgroundTurn(LiveTurn):
         path = self.queue.worker.directory / "recordings" / self.row["recording"]
         self.timing = TurnTiming(path, "background")
         self.timing.chat = True
+        self.timing.request_log = self.request_log
         self.timing.turn = self
         current.set(self.timing)
         self.prompts.begin(self)
@@ -380,7 +384,22 @@ class BackgroundTurn(LiveTurn):
         worker = self.queue.worker
         registry = worker.registry()
         if not choice:
-            self.skill = await worker.select_skill(self.text, self.config)
+            self.new_timing(self.text)
+            prior = advisory.previous(
+                self.queue.store, self.row["conversation_id"], self.row["recording"], self.config
+            )
+            self.intent = advisory.classify(self.text, prior)
+            if advisory.MATCH.search(self.text):
+                self.exposure |= SKILL_OUTPUT
+                return await worker.evaluate_previous(self.text, self.config, prior)
+            previous = None
+            if advisory.FOLLOWUP.search(self.text):
+                if not prior:
+                    raise ResponseError("Which installed skill should I use?")
+                previous = prior["request"]
+            self.skill = await worker.select_skill(self.text, self.config, previous=previous)
+            self.context = self.build_context()
+        registry.policy.intent = self.intent
         if self.skill:
             registry.policy.skill = self.skill
             self.exposure |= SKILL_OUTPUT
@@ -388,6 +407,7 @@ class BackgroundTurn(LiveTurn):
         if choice:
             if not self.prompts.valid():
                 raise ResponseError("The approval expired. Please request the task again.")
+            reading = isinstance(self.prompts.action.state, advisory.FileAccess)
             self.prompts.action = replace(self.prompts.action, choice=choice)
             self.new_timing("Yes")
             result = {}
@@ -397,7 +417,7 @@ class BackgroundTurn(LiveTurn):
                 "Yes",
                 result,
                 activity=self.activity,
-                approved=approved if self.continuation else None,
+                approved=approved if self.continuation or reading else None,
             )
             if answer == CHANGED or result.get("confirmation") == "declined":
                 raise ResponseError(answer)
@@ -407,11 +427,28 @@ class BackgroundTurn(LiveTurn):
                 self.notice = notice
                 self.row["configuration"] = configuration(self.queue.settings)
             if not approved:
-                if result.get("tools_used") and not result["tools_used"][-1].get("ok"):
+                if reading or (result.get("tools_used") and not result["tools_used"][-1].get("ok")):
                     raise ResponseError(answer)
                 return answer
+            if reading:
+                self.context.evidence = approved.pop("files")
         else:
-            self.new_timing(self.text)
+            try:
+                scope = advisory.scope(
+                    self.queue.settings,
+                    self.queue.store,
+                    self.context,
+                    self.row["recording"],
+                    self.text,
+                    self.intent,
+                )
+            except advisory.READ_ERRORS as error:
+                advisory.diagnostic(advisory.obstacle(error))
+                raise ResponseError(advisory.obstacle(error)) from None
+            if scope:
+                self.prompts.offer(self.timing, scope, self.skill)
+                return None
+        registry.policy.local_evidence = bool(self.context.evidence)
 
         async def propose(box, alias, args, *, form=None):
             await self.prompts.propose(box, alias, args, self.timing, self.prompts.text, form=form)
@@ -429,7 +466,7 @@ class BackgroundTurn(LiveTurn):
                         continuation=self.continuation,
                         approved=approved,
                     )
-                context = self.context()
+                context = self.context
                 await self.queue.fit_history(context, self.text, self.config, box)
                 if not self.valid():
                     raise CannotConfirm
@@ -476,7 +513,7 @@ class BackgroundTurn(LiveTurn):
                 error = (
                     str(exc)
                     if isinstance(exc, ResponseError)
-                    else "Task failed. Check for partial changes."
+                    else "Task failed." + (" Check for partial changes." if self.effects else "")
                 )
                 self.queue.finish(self.row, "failed", error)
                 self.queue.settings.audit.record("service", "background", status="failed")

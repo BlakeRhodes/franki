@@ -77,6 +77,21 @@ def reader(tool):
     return not (MUTATION.search(name) or EDIT.match(name))
 
 
+def advisory_reader(tool):
+    """A read hint must not make general command runners or mixed tools advisory."""
+    name = words(tool.name)
+    fields = tool.input_schema.get("properties", {})
+    return not (
+        re.search(
+            r"\b(?:run|shell|command|terminal|exec|eval|install|deploy|rename|move|"
+            r"copy|build|refactor|commit|submit|propose|reset|upload|publish|apply)\b",
+            name,
+        )
+        or EDIT.search(name)
+        or set(fields) & {"command", "shell", "script", "write_paths", "expectedContent"}
+    )
+
+
 def identity(args):
     for key in (*IDENTITY, *(k for k in args if k.endswith(("_id", "Id")))):
         value = args.get(key)

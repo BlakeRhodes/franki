@@ -771,6 +771,14 @@ test('chat renders plain text, prevents duplicate sends and binds decisions to t
   field('chat-approve').onclick();
   assert.deepEqual(sent.at(-1), {confirmation:prompt.recording, approve:true, choice:'ALLOW_TOOL_ALWAYS'});
   receive({status:'completed', text:'Done', conversation_id:topic.id});
+  input.value = "Replace my notes";
+  form.requestSubmit();
+  receive({status:"completed", text:"Review", confirmation:prompt});
+  input.value = "Cancel, just tell me what you would change.";
+  input.oninput();
+  enter();
+  assert.deepEqual(sent.at(-1), {text:"Cancel, just tell me what you would change.", conversation_id:topic.id});
+  receive({status:"completed", text:"Advice", conversation_id:topic.id});
   input.value = 'draft';
   field('chat-new').onclick();
   assert.equal(field('chat-title').textContent, '');
@@ -985,4 +993,23 @@ test('Skills reviews untrusted Markdown as text and installs only the reviewed p
   assert.equal(saved.review, 'revision-1');
   assert.equal(saved.trust, 'restricted');
   assert.deepEqual([...saved.grants], ['mcp:one']);
+});
+
+test('managed launch diagnostics show two dispatches, readiness and desktop handoff', () => {
+  const events = [
+    ['agent', 'Artifact · Resolved from conversation'],
+    ['tools', '#1 computer.start_process · started'],
+    ['agent', 'Readiness · HTTP verified'],
+    ['tools', '#2 computer.open_resource · started'],
+    ['agent', 'Desktop · Handoff accepted']
+  ].map(([component, message], elapsed) => ({
+    component, message, elapsed, level:'INFO', call:component === 'tools'
+  }));
+  const started_at = '2027-01-01T00:00:00Z';
+  const rows = context.logEntries([{
+    recording:'chat-launch.json', captured_at:started_at, timing:{started_at, events}
+  }], []);
+  assert.equal(context.filterEntries(rows, 'calls', 'INFO', 'computer.').length, 2);
+  assert.equal(context.filterEntries(rows, 'agent', 'INFO', 'HTTP verified').length, 1);
+  assert.equal(context.filterEntries(rows, 'agent', 'INFO', 'Handoff accepted').length, 1);
 });

@@ -390,3 +390,65 @@ async def test_atomic_replacement_checks_the_final_path(run, tmp_path):
     result = await run("awk '{print 3}' app.ini > app.tmp && mv app.tmp app.ini")
     assert result["status"] == "incomplete"
     assert [c["target"] for c in result["checks"] if c["passed"] is None] == [str(path)]
+
+
+async def test_python_parsed_without_execution(run, tmp_path):
+    good = await run("""printf "open('unexpected','w')" > script.py""")
+    assert any(c["check"] == "python_syntax" and c["passed"] for c in good["checks"])
+    assert not (tmp_path / "unexpected").exists()
+    bad = await run("printf 'print(' > invalid.py")
+    assert bad["status"] == "failed" and "Python" in verification.limitation(bad)
+
+
+async def test_large_expected_output_uses_local_comparison(run):
+    value = "abc" * 15000
+    script = f"""python3 -c 'from pathlib import Path; Path("page").write_text("{value}")'"""
+    report = await run(script)
+    assert report["status"] == "verified"
+    assert any(c["check"] == "content_matches" for c in report["checks"])
+    report = await run(
+        "head -c 45000 /dev/zero > other", verification=[{"path": "other", "exact_text": value}]
+    )
+    assert report["status"] == "failed"
+
+
+async def test_impossible_large_readback_is_reported_once(tmp_path, monkeypatch):
+    steps = [command("head -c 40000 /dev/zero > output"), reply("Done")]
+    async with echo(tmp_path, monkeypatch, steps) as h:
+        turn = await h.say("Create an output file")
+        assert h.provider.await_count == 2 and "couldn't verify" in h.result(turn)["text"]
+        assert len(h.result(turn)["tools_used"]) == 1
+
+
+def test_compiled_jar_checks_archive_and_main_class_without_text_readback(tmp_path):
+    jar = tmp_path / "hello.jar"
+    args = {
+        "command": "kotlinc Hello.kt -include-runtime -d hello.jar",
+        "working_directory": str(tmp_path),
+    }
+    plan = plan_command(**args)
+    assert not plan.destructive and str(jar) in plan.state["targets"]
+
+    def build(main, contents):
+        outputs = verification.prepare(plan, None, "")
+        with zipfile.ZipFile(jar, "w") as archive:
+            archive.writestr("META-INF/MANIFEST.MF", f"Manifest-Version: 1.0\nMain-Class: {main}\n")
+            archive.writestr("HelloKt.class", contents)
+            for index in range(1200):
+                archive.writestr(f"lib/{index}.class", b"\xca\xfe\xba\xbe" + b"X" * 35)
+        return verification.finish(outputs, {"exit_code": 0, "timed_out": False})
+
+    report = build("HelloKt", b"\xca\xfe\xba\xbe" + b"Z" * 40000)
+    assert report["status"] == "verified"
+    assert {c["check"] for c in report["checks"]} >= {
+        "jar_classes",
+        "jar_entry_point",
+        "compiler_output_changed",
+    }
+    assert plan_command(**args).destructive
+    assert build("Other", b"\xca\xfe\xba\xbe")["status"] == "failed"
+    assert build("HelloKt", b"no class data")["status"] == "failed"
+    unchanged = verification.prepare(plan_command(**args), None, "")
+    assert (
+        verification.finish(unchanged, {"exit_code": 0, "timed_out": False})["status"] == "failed"
+    )

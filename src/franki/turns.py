@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from weakref import WeakValueDictionary
 
+from franki import monitoring
+from franki.advisory import correction
 from franki.confirmation import CannotConfirm, PromptRequired
 from franki.conversation import FRESH
 from franki.policy import BUILTIN_SERVERS
@@ -18,6 +20,11 @@ class LiveTurn:
         self.manager = manager
         self.flags = manager.settings.feature_flags
         self.effects = set()
+        self.objective = ""
+        self.input_text = ""
+        self.recording = ""
+        self.context = None
+        self.intent = None
         self.in_flight = None
         self.superseded = False
 
@@ -41,7 +48,9 @@ class LiveTurn:
         )
         if read_only:
             effect = False
-        if server == "computer":
+        if server == "computer" and tool != "run_command":
+            effect = tool not in monitoring.TOOLS | {"inspect_process"}
+        elif server == "computer":
             plan = plan_command(**arguments)
             targets = [str(Path(p).resolve()) for p in plan.state["targets"]]
             effect = plan.destructive or bool(targets)
@@ -115,7 +124,7 @@ class VoiceTurns:
         text = transcript.get("text", "")
         if not text or not config.ready or not self.voice.fresh(timing, text):
             return await worker.process(path, config, timing, queued)
-        if self.voice.reply and not timing.chat and FRESH.match(text):
+        if self.voice.reply and (correction(text) or (not timing.chat and FRESH.match(text))):
             # A reset starts a separate turn and cannot inherit the proposed action.
             session = self.voice.session
             self.voice.reset()

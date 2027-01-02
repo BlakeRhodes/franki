@@ -102,10 +102,18 @@ def recent_history(rows, *, share_files: bool) -> History:
     for row in rows:
         answer = row["assistant_text"]
         activity = row["activity"] if share_files else None
+        entries = json.loads(activity) if activity else []
         if activity:
-            answer += "\nCompleted tools (historical data): " + activity
+            # Installation identities are local comparison keys, never provider context.
+            entries = [item for item in entries if "environment" not in item]
+            if entries:
+                answer += "\nTool outcomes (historical data): " + json.dumps(
+                    entries, ensure_ascii=False
+                )
             if len(history.changes) < 4:
-                for item in reversed(json.loads(activity)):
+                for item in reversed(entries):
+                    if item.get("outcome", "completed") != "completed":
+                        continue
                     changes = {
                         key: item[key]
                         for key in ("created", "modified", "removed")
@@ -125,7 +133,9 @@ def recent_history(rows, *, share_files: bool) -> History:
         history.ids.append(row["id"])
         history.recordings.append(row["recording"])
         history.recent += row["recent"]
-        history.actions.append(len(json.loads(activity)) if activity else 0)
+        history.actions.append(
+            sum(item.get("outcome", "completed") == "completed" for item in entries)
+        )
     history.messages = convert_to_openai_messages(
         [message for pair in reversed(pairs) for message in pair]
     )

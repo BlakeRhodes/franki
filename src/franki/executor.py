@@ -12,6 +12,8 @@ OUTPUT_LIMIT = 32_768
 
 
 async def capture(stream):
+    if stream is None:
+        return "", False
     data = bytearray()
     truncated = False
     while chunk := await stream.read(8192):
@@ -19,6 +21,43 @@ async def capture(stream):
         data.extend(chunk[:remaining])
         truncated |= len(chunk) > remaining
     return data.decode("utf-8", errors="replace"), truncated
+
+
+async def run(argv, folder, timeout, *, env=None, discard=False):
+    output = asyncio.subprocess.DEVNULL if discard else asyncio.subprocess.PIPE
+    process = await asyncio.create_subprocess_exec(
+        *argv,
+        cwd=folder,
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=output,
+        stderr=output,
+        start_new_session=True,
+    )
+    completion = asyncio.gather(process.wait(), capture(process.stdout), capture(process.stderr))
+    timed_out = False
+    try:
+        await asyncio.wait_for(asyncio.shield(completion), timeout)
+    except (TimeoutError, asyncio.CancelledError) as error:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        await completion
+        if isinstance(error, asyncio.CancelledError):
+            raise
+        timed_out = True
+
+    exit_code, (out, out_truncated), (err, err_truncated) = completion.result()
+    return {
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "stdout": out,
+        "stderr": err,
+        "stdout_truncated": out_truncated,
+        "stderr_truncated": err_truncated,
+        "working_directory": str(folder),
+    }
 
 
 async def execute(arguments, approved_state=None, *, request="", toolbox=None):
@@ -54,44 +93,24 @@ async def execute(arguments, approved_state=None, *, request="", toolbox=None):
     if (outputs or plan.argv) and current_plan() != plan:
         raise ValueError("Command or target changed before execution.")
     elapsed = monotonic() - started
-    process = await asyncio.create_subprocess_exec(
-        *(plan.argv or (plan.shell, "-c", plan.command)),
-        cwd=plan.folder,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
+    environment = getattr(toolbox, "environment", None)
+    result = await run(
+        plan.argv or (plan.shell, "-c", plan.command),
+        plan.folder,
+        plan.timeout,
+        env=environment.environment() if environment else None,
     )
-    completion = asyncio.gather(process.wait(), capture(process.stdout), capture(process.stderr))
-    timed_out = False
-    try:
-        await asyncio.wait_for(asyncio.shield(completion), plan.timeout)
-    except (TimeoutError, asyncio.CancelledError) as error:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        await completion
-        if isinstance(error, asyncio.CancelledError):
-            raise
-        timed_out = True
-
-    exit_code, (out, out_truncated), (err, err_truncated) = completion.result()
-    result = {
-        "exit_code": exit_code,
-        "timed_out": timed_out,
-        "stdout": out,
-        "stderr": err,
-        "stdout_truncated": out_truncated,
-        "stderr_truncated": err_truncated,
-        "working_directory": str(plan.folder),
-    }
-    if exit_code == 0 and not timed_out:
-        for path, before in plan.state["targets"].items():
-            after = snapshot(path)
-            if after != before:
-                change = "created" if before is None else "removed" if after is None else "modified"
+    for path, before in plan.state["targets"].items():
+        after = snapshot(path)
+        if after != before:
+            change = "created" if before is None else "removed" if after is None else "modified"
+            if result["exit_code"] == 0 and not result["timed_out"]:
                 result.setdefault(change, []).append(path)
+            else:
+                # A failed compound command may already have written files.
+                # Count observed effects without promoting them to usable artifacts.
+                changes = result.setdefault("partial_changes", {})
+                changes[change] = changes.get(change, 0) + 1
     started = monotonic()
     try:
         async with asyncio.timeout(verification.SECONDS):

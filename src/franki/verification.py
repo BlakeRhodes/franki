@@ -1,5 +1,6 @@
 """Bounded, read-only evidence for the built-in shell. Never execute a proposed check."""
 
+import ast
 import csv
 import gzip
 import hashlib
@@ -18,7 +19,16 @@ from time import monotonic
 
 import jsonschema
 
-from franki.shell import SUBSTITUTION, actions, archive_args, literal_path, operands, word
+from franki.shell import (
+    SUBSTITUTION,
+    actions,
+    archive_args,
+    compiler_jar,
+    literal_path,
+    operands,
+    python_outputs,
+    word,
+)
 from franki.storage import fingerprint
 
 TEXT = {"type": "string", "maxLength": 4096}
@@ -35,7 +45,7 @@ SCHEMA = {
         "additionalProperties": False,
         "properties": {
             "path": {**TEXT, "minLength": 1, "pattern": "^[^\\u0000]+$"},
-            "exact_text": {"type": "string", "maxLength": 32768},
+            "exact_text": {"type": "string", "maxLength": 8 * 1024 * 1024},
             "required_members": STRINGS,
             "exclude": STRINGS,
             "csv_headers": STRINGS,
@@ -121,10 +131,12 @@ def content(stream, size, budget, *, raw=False):
     return digest.hexdigest()
 
 
-def read(path, budget, *, raw=False, link=False):
+def read(path, budget, *, raw=False, link=False, expected=None):
     before = info(path)
     if before is None:
         raise FileNotFoundError
+    if expected is not None and fingerprint(before) != expected:
+        raise Limit
     with directory(path.parent) as parent:
         if link and stat.S_ISLNK(before.st_mode):
             return ("link", os.readlink(path.name, dir_fd=parent))
@@ -139,6 +151,19 @@ def read(path, budget, *, raw=False, link=False):
     if not after or fingerprint(after) != fingerprint(before):
         raise Limit
     return data
+
+
+def matches_text(path, text, expected):
+    """Compare exact bytes under the same identity and budget as shell verification."""
+    if len(text) > MAX_ARCHIVE:
+        return False
+    try:
+        data = text.encode()
+        return (
+            len(data) <= MAX_ARCHIVE and read(path, Budget(), raw=True, expected=expected) == data
+        )
+    except (OSError, Limit, ValueError):
+        return False
 
 
 def children(path, budget):
@@ -172,7 +197,7 @@ def tree(path, name, patterns, budget):
         yield name, read(path, budget)
 
 
-def members(path, budget, selected=None):
+def members(path, budget, selected=None, *, jar=False):
     """Read regular members only. Never unpack a path or follow an archive link."""
     data = read(path, budget, raw=True)
     result = {}
@@ -186,14 +211,19 @@ def members(path, budget, selected=None):
         if name in result or name.startswith("/") or ".." in Path(name).parts:
             raise ValueError
         with stream:
-            result[name] = content(stream, size, budget)
+            result[name] = content(stream, size, budget, raw=jar)
 
-    if path.suffix.lower() == ".zip" or data.startswith(b"PK"):
-        if data.count(b"PK\x01\x02") > MAX_FILES:
+    if jar or path.suffix.lower() == ".zip" or data.startswith(b"PK"):
+        # A Kotlin runtime bundles thousands of small classes. Retain the
+        # same compressed, expanded, total byte and time limits.
+        limit = 4096 if jar else MAX_FILES
+        if data.count(b"PK\x01\x02") > limit:
             raise Limit
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            if len(archive.filelist) > limit:
+                raise Limit
             for item in archive.infolist():
-                budget.spend(entries=1)
+                budget.spend(entries=0 if jar else 1)
                 if item.is_dir() or (selected and item.filename != selected):
                     continue
                 if stat.S_ISLNK(item.external_attr >> 16):
@@ -338,19 +368,48 @@ class Output:
         self.check("destination_exists", True)
         if self.operation == "archive":
             self.archive(budget)
+        elif self.operation == "compile":
+            self.check("compiler_output_changed", identity(self.path) != self.expected)
+            files = members(self.path, budget, jar=True)
+            manifest = files.get("META-INF/MANIFEST.MF", b"")
+            classes = {p for p in files if p.endswith(".class")}
+            self.check(
+                "jar_classes",
+                bool(classes)
+                and manifest.startswith(b"Manifest-Version:")
+                and all(files[p].startswith(b"\xca\xfe\xba\xbe") for p in classes),
+            )
+            main = re.search(rb"(?im)^Main-Class: ([^\r\n]+)", manifest)
+            if main:
+                self.check(
+                    "jar_entry_point", main[1].decode().replace(".", "/") + ".class" in classes
+                )
         elif self.expected is not None:
             label = {
                 "move": "destination_matches_source",
                 "copy": "destination_matches_source",
                 "extract": "matches_archive_member",
             }.get(self.operation, "content_matches")
-            self.check(label, read(self.path, budget, link=moving_link) == self.expected)
+            expected = self.expected
+            if isinstance(expected, bytes) and len(expected) > SMALL:
+                expected = hashlib.sha256(expected).hexdigest()
+            self.check(label, read(self.path, budget, link=moving_link) == expected)
             if self.operation == "copy":
                 self.check("source_preserved", read(self.source, budget) == self.expected)
         if self.operation != "archive" and any(
             "required_members" in s or "exclude" in s for s in self.specs
         ):
             self.archive(budget)
+        if self.path.suffix.lower() in {".py", ".pyw"} and not moving_link:
+            if st.st_size > SMALL:
+                self.check("python_syntax", None)
+            else:
+                try:
+                    ast.parse(read(self.path, budget, raw=True))
+                except (SyntaxError, ValueError, RecursionError, OverflowError):
+                    self.check("python_syntax", False)
+                else:
+                    self.check("python_syntax", True)
         texts = [s["exact_text"] for s in self.specs if "exact_text" in s]
         if texts:
             actual = read(self.path, budget, raw=True)
@@ -361,7 +420,7 @@ class Output:
             self.expected is None
             and not texts
             and not self.unavailable
-            and self.operation not in {"touch", "archive"}
+            and self.operation not in {"touch", "archive", "compile"}
         ):
             self.check("review_contents", None)
 
@@ -442,7 +501,15 @@ def infer(plan, budget):
             continue
         previous = node, name, args
         paths = list(operands(args))
-        if archive := archive_args(name, args):
+        if name in {"python", "python3"}:
+            for path, expected in python_outputs(node, args, folder):
+                # A literal new file can be checked directly. An overwrite also
+                # needs review of what was preserved, unless exact_text was supplied.
+                if path and expected is not None and not info(path):
+                    yield Output("write", path, expected=expected)
+        elif jar := compiler_jar(name, args, folder):
+            yield Output("compile", jar, expected=identity(jar))
+        elif archive := archive_args(name, args):
             target, sources, patterns = archive
             dest = literal_path(target, folder)
             if not dest:
@@ -676,6 +743,7 @@ def discrepancy(check):
         "csv_headers": "has the wrong CSV headers",
         "csv_rows": "has unexpected CSV rows",
         "csv_row_count": "has the wrong number of rows",
+        "python_syntax": "could not be parsed as Python",
         "valid_format": "has an invalid format",
         "content_matches": "does not contain the expected text",
         "exact_text": "does not contain the expected text",

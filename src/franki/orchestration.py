@@ -4,7 +4,9 @@ import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from franki.ide_projects import Projects
+from franki.artifacts import Artifact, Artifacts
+from franki.execution import MANAGED, requested
+from franki.ide_projects import Projects, choice
 from franki.mcp_edits import EDIT, Edits, Interview
 from franki.timing import current
 
@@ -47,6 +49,65 @@ class TaskState:
     evidence: list[ToolEvidence] = field(default_factory=list)
     session: str | None = None
     details: str = ""
+    artifacts: Artifacts = field(default_factory=Artifacts)
+    selected: Artifact | None = None
+    options: list[Artifact] = field(default_factory=list)
+    failed: str = ""
+    process_id: str = ""
+    resumed: bool = False
+
+    @property
+    def retain(self):
+        return bool(self.projects.selected or self.artifacts.recent or self.process_id)
+
+    def next_task(self, text):
+        return TaskState(
+            text, projects=self.projects, artifacts=self.artifacts, sources=self.sources.copy()
+        )
+
+    def select_artifact(self, text):
+        if self.options:
+            path = choice(text, [str(a.path) for a in self.options])
+            self.selected = next((a for a in self.options if str(a.path) == path), None)
+            if self.selected:
+                self.options.clear()
+        elif not self.selected:
+            matches = self.artifacts.candidates(self.objective)
+            if len(matches) == 1:
+                self.selected = matches[0]
+            else:
+                self.options = matches
+        if self.options:
+            self.transition(Phase.INFORMATION, "choose artifact")
+            event("Artifact · Ambiguous")
+            return "Which one should I use? " + ", ".join(
+                f"{i}. {a.path}" for i, a in enumerate(self.options, 1)
+            )
+        if self.selected:
+            if not self.selected.current():
+                self.transition(Phase.BLOCKED, blocker="stale artifact")
+                event("Artifact · Missing or replaced")
+                return f"{self.selected.path} is missing or has changed. Which file should I use?"
+            event("Artifact · Resolved from conversation")
+
+    def working_context(self):
+        data = {}
+        if self.selected:
+            data["selected_artifact"] = self.selected.context()
+            data["working_directory"] = str(self.selected.folder)
+        elif self.artifacts.recent:
+            recent = [a for a in self.artifacts.recent if a.current()]
+            if recent:
+                data["working_directory"] = str(recent[0].folder)
+                data["recent_artifacts"] = [a.context() for a in recent[:6]]
+        if self.projects.selected:
+            data["projects"] = self.projects.selected
+        if self.resumed:
+            data["last_failed_operation"] = self.failed
+            data["completed_steps"] = [
+                e.tool for e in self.evidence if e.outcome in {"completed", "verified"}
+            ][-8:]
+        return data
 
     def transition(self, phase, step="", blocker=""):
         if step:
@@ -57,6 +118,10 @@ class TaskState:
 
     def record(self, server, tool, operation, outcome):
         self.evidence.append(ToolEvidence(server, tool, operation, outcome))
+        if outcome in {"blocked", "failed", "interrupted", "unverified", "result_too_large"}:
+            self.failed = tool
+        elif outcome in {"completed", "verified"} and tool == self.failed:
+            self.failed = ""
         if outcome == "pending":
             self.transition(Phase.APPROVAL, "await approval")
         elif outcome == "started":
@@ -69,6 +134,9 @@ class TaskState:
 
     def finish(self, edits):
         if self.phase in {Phase.CANCELLED, Phase.APPROVAL}:
+            return
+        if self.options:
+            self.transition(Phase.INFORMATION, "choose artifact")
             return
         if self.projects.pending:
             self.transition(Phase.INFORMATION, "choose project")
@@ -88,8 +156,13 @@ class TaskState:
             self.transition(Phase.BLOCKED, "resolve blocker", edits.reason)
         elif self.target.server:
             self.transition(Phase.INFORMATION, "collect details")
+        elif self.failed in MANAGED:
+            self.transition(Phase.BLOCKED, blocker="operation failed")
         elif self.phase != Phase.BLOCKED:
             self.transition(Phase.COMPLETED, "finished")
+            # Only failed objectives need their original request for a retry.
+            if not requested(self.objective):
+                self.objective = ""
         del self.evidence[:-64]
 
 
@@ -131,7 +204,7 @@ class TaskBook:
             if (
                 cid not in topics
                 or state.phase == Phase.CANCELLED
-                or (state.phase == Phase.COMPLETED and not state.projects.selected)
+                or (state.phase == Phase.COMPLETED and not state.retain)
             ):
                 del self.tasks[cid]
                 continue
@@ -149,11 +222,42 @@ class TaskBook:
         shared = config.share_memory and config.share_files and not getattr(context, "skill", None)
         state = self.tasks.get(cid) if shared else None
         completed = state and state.phase == Phase.COMPLETED
-        if completed:
-            # Retain only the conversation's selection, never a prior approval or objective.
-            state = TaskState(text, projects=state.projects, sources=state.sources.copy())
-            self.tasks[cid] = state
         normal = phrase(text)
+        retry = bool(state and state.phase == Phase.BLOCKED and RETRY.fullmatch(normal))
+        resume = bool(
+            state
+            and (retry or state.options)
+            and requested(state.objective)
+            and not requested(text)
+            and normal not in {"cancel", "stop", "never mind"}
+        )
+        if resume:
+            state.resumed = True
+            event("Task · Resuming original objective")
+        elif state and (
+            completed
+            or requested(text)
+            or (
+                requested(state.objective)
+                and normal
+                not in {"why", "what happened", "what do you mean", "cancel", "stop", "never mind"}
+            )
+        ):
+            state = state.next_task(text)
+            self.tasks[cid] = state
+            completed = True
+        if requested(text) or resume:
+            if not state:
+                state = TaskState(text)
+            state.sources.add(timing.recording.name)
+            if shared:
+                self.tasks[cid] = state
+            if requested(state.objective) & {"open_resource", "start_process"}:
+                event("Task · Open existing work")
+                if answer := state.select_artifact(text):
+                    return state, None, answer
+            state.transition(Phase.PLANNING)
+            return state, None, ""
         if (
             state
             and state.phase == Phase.BLOCKED

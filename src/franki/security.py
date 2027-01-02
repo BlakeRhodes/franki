@@ -9,6 +9,8 @@ import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
+from franki import monitoring
+from franki.execution import MANAGED
 from franki.policy import UTILITY_TOOLS
 from franki.timing import current
 
@@ -81,7 +83,10 @@ class Audit:
 
     def tool(self, server, tool, args, **event):
         if (
-            (server == "computer" and tool == "run_command")
+            (
+                server == "computer"
+                and tool in MANAGED | monitoring.TOOLS | {"run_command", "verify_installation"}
+            )
             or (server == "memory" and tool in MEMORY)
             or (server == "settings" and tool in {"get", "list", "options", "update", "reset"})
             or (server == "docs" and tool == "lookup")
@@ -108,6 +113,11 @@ class Audit:
                     "memory_id",
                     "working_directory",
                     "command",
+                    "target",
+                    "process_id",
+                    "executable",
+                    "tool_id",
+                    "check",
                     "remove_sources",
                 )
             ]

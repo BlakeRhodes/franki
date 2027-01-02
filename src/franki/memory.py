@@ -176,6 +176,70 @@ class MemoryStore:
             or {}
         )
 
+    def previous_work(self, text, cid):
+        """Recall observed outcomes across topics, never instructions or approval state."""
+        words = set(recall_query(text).split())
+        actions = {
+            "set",
+            "setup",
+            "reuse",
+            "configured",
+            "configure",
+            "installed",
+            "install",
+            "previously",
+            "built",
+            "finished",
+            "already",
+            "prepared",
+        }
+        if not words.intersection(actions):
+            return []
+        words -= actions | {
+            "development",
+            "environment",
+            "dev",
+            "tools",
+            "project",
+            "computer",
+            "machine",
+            "work",
+            "use",
+        }
+        if not words:
+            return []
+        query = " AND ".join(f'"{word}"' for word in sorted(words))
+        rows = self.rows(
+            """SELECT e.id,e.created_at,e.user_text,e.activity FROM documents_search
+            JOIN documents d ON d.rowid=documents_search.rowid JOIN exchanges e ON e.id=d.id
+            WHERE documents_search MATCH ? AND d.complete AND (e.exposure & ~3)=0
+            AND e.conversation_id!=? AND e.activity IS NOT NULL ORDER BY e.seq DESC LIMIT 12""",
+            query,
+            cid,
+        )
+        results = []
+        for row in rows:
+            if not words.issubset(recall_query(row["user_text"]).split()):
+                continue
+            for entry in reversed(json.loads(row["activity"])):
+                if entry.get("outcome", "completed") != "completed":
+                    continue
+                if entry.get("verification") != "verified":
+                    continue
+                summary = {
+                    k: entry[k]
+                    for k in ("tool", "programs", "operation", "verification")
+                    if k in entry
+                }
+                for key in ("created", "modified", "removed"):
+                    if paths := entry.get(key):
+                        summary[key] = [p[:256] for p in paths[:3]]
+                results.append({"exchange": row["id"], "time": row["created_at"], **summary})
+                break
+            if len(results) == 3:
+                break
+        return results
+
     async def recall(self, text, recording, *, mask, embedding=None):
         query = recall_query(text)
         if not query:
@@ -531,6 +595,33 @@ class MemoryStore:
         )
         if not item:
             return {"found": False}
+        if item["kind"] == "conversation" and self.sharing_mask & 3 == 3:
+            row = self.one("SELECT activity FROM exchanges WHERE id=?", memory_id)
+            if row and row["activity"]:
+                # Only bounded host diagnostics. Omit arguments, paths and tool content.
+                outcomes = [
+                    {
+                        key: entry[key]
+                        for key in (
+                            "step",
+                            "operation",
+                            "outcome",
+                            "authorization",
+                            "programs",
+                            "exit_code",
+                            "reason",
+                            "missing_program",
+                            "partial_changes",
+                            "verification",
+                            "check",
+                        )
+                        if key in entry
+                    }
+                    for entry in json.loads(row["activity"])
+                    if entry.get("tool") == "computer__run_command" and "outcome" in entry
+                ]
+                if outcomes:
+                    item["command_outcomes"] = outcomes[-12:]
         if item["kind"] == "note":
             item.update(
                 self.one(

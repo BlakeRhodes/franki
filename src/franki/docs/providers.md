@@ -43,7 +43,7 @@ Both providers can make multiple model requests and tool calls in one conversati
 
 ## Decide what the provider may receive
 
-> **All three sharing options start enabled.** When generating an answer, franki sends the current message or transcript and character prompt to the selected provider. Computer status, directory listings and file reads are all shell output. They reach the model only when both file and command sharing are enabled. These controls govern what franki returns to the provider. A shell command can itself use the network and read any data available to the account. Disable [computer tools](tools.md) separately to prevent shell execution.
+> **All three sharing options start enabled.** When generating an answer, franki sends the current message or transcript and character prompt to the selected provider. System readings, shell output and file reads reach the model only when both file and command sharing are enabled. These controls govern what franki returns to the provider. A shell command can itself use the network and read any data available to the account. Disable [computer tools](tools.md) separately to prevent shell execution.
 
 | Under Provider privacy | What clearing the box does |
 | --- | --- |
@@ -53,7 +53,7 @@ Both providers can make multiple model requests and tool calls in one conversati
 
 Even with all three options off, the reply model can receive [settings results](settings.md) as well as [documentation and utility results](tools.md). A configuration lookup can include service addresses, the character prompt, integration names and permissions. Keep secrets out of these fields. franki handles approvals locally. Eligible exchanges can appear in later conversation history.
 
-If either file or command sharing is off, a shell call ends the request with a local response. franki cannot pass its output back to the model for further steps or verification.
+If either file or command sharing is off, a shell or system monitoring call ends the request with a local response. franki cannot pass its output back to the model for further steps or verification.
 
 The choices apply to future requests. franki conservatively filters older entries when their source is uncertain. Changes cannot retract data already sent or delete local archives. The signed-in [Memory tab](memory.md) can browse the archive and search by keyword locally, even when sharing is off. Turning off memory sharing also pauses automatic indexing and learning.
 

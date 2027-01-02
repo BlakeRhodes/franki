@@ -47,11 +47,17 @@ franki uses owner-only files for sensitive settings. Anyone controlling that acc
 
 ## Skill approvals
 
-Approving an installation saves an **Unreviewed**, inactive copy for this host. Only the signed-in **Skills** tab can activate it or grant additional access. Start with **Restricted** and leave the permission boxes unchecked. **Trusted** also permits automatic selection. [Review skill permissions and changed files](skills.md) before granting access.
+Approving an installation saves an **Unreviewed**, inactive copy for this host. A direct request by name in Chat or voice can prompt for **Restricted** activation with zero extra permissions. Approval is tied to the installed files and current review. Only the signed-in **Skills** tab can choose **Trusted**, add lasting skill permissions or restore disabled or suspended skills. [Review skill permissions and changed files](skills.md) before granting access.
 
 A skill needs a separate grant for each external MCP tool, even if the host already allows it. A grant cannot override **Deny**, skip **Confirm** or answer a server approval. **Every shell command requested by a skill requires confirmation**, including commands that would ordinarily run immediately. Review the command and skill name carefully. An approved command runs with your Linux account’s access.
 
+Reviews, explanations and plans allow inspection only. Shell commands, settings changes, memory writes and external edits are blocked. External readers still need permission and a read-only declaration. Use servers you trust to honor it. To make changes, send a new explicit instruction. To cancel a pending edit and ask for advice, say or type “Cancel, just tell me what you would change.”
+
+[One-time file approval](skills.md#review-files-once) covers the exact paths and versions shown for this request. franki rejects links, special files and changed targets. Approval ends after the read. Cancelling or disconnecting a foreground request before approval discards the proposal. Already shared data remains subject to the reply provider’s retention policy.
+
 ## Which commands need confirmation?
+
+Direct requests to start, inspect or stop a [managed process](processes.md) or open a resource normally run immediately. The routine edit preference does not change this. Privileged and destructive operations still need approval. Skills and tool results cannot authorize a launch.
 
 With [shell access](tools.md) enabled, routine commands such as `date`, listings, reads and new file creation can run immediately. By default, franki can also run simple copies and requested moves that cannot overwrite another file. She can make a literal text substitution in a regular file named in your edit request. **Edits leave no recovery copy.** To review these moves and edits first, turn on **Require approval for routine moves and edits** under **Memory & MCP tools**. The setting applies to both Chat and voice.
 

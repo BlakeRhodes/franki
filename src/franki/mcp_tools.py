@@ -16,16 +16,18 @@ from langsmith import tracing_context
 from mcp import Client, types
 from mcp.client.streamable_http import streamable_http_client
 
-from franki import ide_projects, mcp_oauth, settings_mcp
+from franki import advisory, diagnostics, ide_projects, mcp_oauth, monitoring, settings_mcp
 from franki.computer_mcp import create_server as create_computer_server
 from franki.confirmation import CannotConfirm, PromptRequired, ServerApprovalRequired
 from franki.destinations import mcp_client, mcp_headers, validate_url
 from franki.docs_mcp import create_server as create_docs_server
-from franki.mcp_edits import failure, reader
+from franki.execution import MANAGED, existing_only, local_preview, requested, required_steps
+from franki.mcp_edits import advisory_reader, failure, reader
 from franki.mcp_forms import ApprovalForm, decline_unsolicited
 from franki.memory_mcp import create_server
 from franki.orchestration import TaskState
 from franki.policy import BUILTIN_SERVERS, Decision, ToolPolicy
+from franki.processes import ProcessManager
 from franki.resources import Usage, action_signature
 from franki.settings import ProviderModelError
 from franki.shell import MAX_TIMEOUT
@@ -47,10 +49,19 @@ class LocalReply(Exception):
         self.exposure = 3
         data = output.get("result")
         if not output["ok"] or not isinstance(data, dict):
-            self.answer = "The local action failed. Check for partial changes before retrying."
+            self.answer = (
+                output["error"]
+                if output.get("reason")
+                else output.get(
+                    "failure_detail",
+                    "The local action failed. Check for partial changes before retrying.",
+                )
+            )
         else:
             self.answer = (
-                limitation(data.get("verification", {}))
+                data.get("summary")
+                or data.get("status")
+                or limitation(data.get("verification", {}))
                 or data.get("stdout", "").strip()[:500]
                 or "The command completed."
             )
@@ -89,7 +100,7 @@ def tool_alias(server: str, tool: str) -> str:
 def completed_activity(server, tool, result):
     """Retain observed path changes, never the command or its output."""
     entry = {"tool": tool_alias(server, tool)}
-    if server == "computer" and isinstance(result, dict):
+    if server == "computer" and tool == "run_command" and isinstance(result, dict):
         for key in ("created", "modified", "removed"):
             if result.get(key):
                 entry["working_directory"] = result["working_directory"]
@@ -136,9 +147,18 @@ class Toolbox:
         self.readers = set()
         self.projects = ide_projects.Resolver()
         self.failures: list[str | None] = []
+        self.failed_reads = set()
+        self.read_problem = ""
+        self.read_success = False
+        self.possible_change = False
         turn = getattr(timing, "turn", None)
         self.edits = getattr(turn, "edits", None)
         self.task = getattr(turn, "task", None) or TaskState("")
+        context = getattr(turn, "context", None)
+        choice = getattr(context, "environment", None)
+        self.environment = choice.selection if choice else None
+        self.owner = context.topic["id"] if context else None
+        self.processes = None
         self.policy = policy
         self._tools: dict[str, MCPTool] = {}
         self.routes: dict = {}
@@ -159,6 +179,8 @@ class Toolbox:
                 raise ValueError("MCP tool alias collision")
             if name not in BUILTIN_SERVERS and reader(tool):
                 self.readers.add(alias)
+                if advisory_reader(tool):
+                    self.policy.readers.add((name, tool.name))
             routes[alias] = (name, tool.name, session)
             decision = self.policy.classify(name, tool.name)
             descriptor = [tool.description, tool.input_schema, alias in self.readers]
@@ -187,11 +209,47 @@ class Toolbox:
         self._tools.update(tools)
         self.routes.update(routes)
 
+    def active_processes(self):
+        if self.processes and self.owner:
+            return self.processes.active(self.owner)
+        return []
+
+    def in_scope(self, server, tool):
+        if server == "computer" and tool in monitoring.TOOLS:
+            return monitoring.requested(tool, self.request)
+        if server == "computer" and tool == "verify_installation":
+            return monitoring.requested(
+                "discover_development_tools", self.request
+            ) or monitoring.requested("discover_agents", self.request)
+        if server == "computer" and tool in MANAGED:
+            return tool in requested(self.request)
+        if not existing_only(self.request):
+            return True
+        if server not in BUILTIN_SERVERS:
+            return tool_alias(server, tool) in self.readers
+        if server == "computer":
+            return not required_steps(self.request, self.task.selected is not None)
+        return tool not in {"remember_memory", "forget_memory", "update", "reset"}
+
+    def authorize(self, server, tool, arguments):
+        if not self.in_scope(server, tool):
+            return Decision.DENY
+        return self.policy.authorize(
+            server,
+            tool,
+            arguments,
+            request=self.request,
+            task=self.task,
+            processes=self.active_processes(),
+        )
+
     def _eligible(self):
         allowed = {}
         for name, tool in self._tools.items():
             server, original, _ = self.routes[name]
             decision = self.policy.classify(server, original)
+            if not self.in_scope(server, original):
+                continue
             if (
                 self.edits
                 and self.edits.inspect_only
@@ -259,7 +317,7 @@ class Toolbox:
         # Keep the server's original JSON schema, including nested references.
         tools = [
             {"name": tool.name, "description": tool.description, "parameters": tool.args_schema}
-            for tool in (self._eligible() if self.capabilities else self._tools).values()
+            for tool in self._eligible().values()
             if self._visible is None or tool.name in self._visible
         ]
         if self._visible and SEARCH["name"] in self._visible:
@@ -318,11 +376,29 @@ class Toolbox:
                 trace.finish("completed")
             return result
 
+    def project_obstacle(self, problem):
+        advisory.diagnostic("IDE inspection failed · " + ide_projects.reason(problem))
+        settings = self.policy.settings
+        if (
+            problem != ide_projects.NO_ACCESS
+            and not self.task.projects.pending
+            and settings
+            and settings.computer_enabled
+            and settings.response.share_files
+        ):
+            advisory.diagnostic("Fallback · request exact local paths")
+            return problem.split(".")[0] + ". Which local file paths should I inspect instead?"
+        return problem
+
     def stop_failures(self, reason):
-        self.halt = f"I stopped because {reason}. Check for partial changes before retrying."
+        self.halt = f"I stopped because {reason}."
+        if self.read_problem:
+            self.halt += " " + self.read_problem
+        if self.possible_change:
+            self.halt += " Check for partial changes before retrying."
         self.task.last_problem = self.halt
         if timing := current.get():
-            timing.event("agent", "External tool retry limit reached", "WARN")
+            timing.event("agent", "Tool retry limit reached", "WARN")
 
     async def _invoke(self, name, arguments, call_id):
         # Count external calls only. Local tool discovery is not an attempt.
@@ -333,10 +409,27 @@ class Toolbox:
                 arguments = None
         mapped = self.capabilities and self.capabilities.bindings.get(name)
         route = self.routes.get(mapped[0] if mapped else name)
-        if not route or route[0] in BUILTIN_SERVERS:
+        if not route or (route[0] in BUILTIN_SERVERS and route[0] != "computer"):
             return await self._invoke_once(name, arguments, call_id)
+        if route[0] == "computer" and isinstance(arguments, dict):
+            preview = local_preview(self.request, self.task.selected)
+            if (
+                preview
+                and route[1] == "start_process"
+                and arguments.get("executable") in ("python3", "/usr/bin/python3", "python")
+                and isinstance(arguments.get("args"), list)
+                and "http.server" in arguments["args"]
+                and not arguments.get("destructive")
+            ):
+                # The local plan supplies every launch operand. Never splice
+                # provider flags, document text or inferred directories into it.
+                arguments = {**arguments, **preview}
+            if preview and route[1] == "open_resource" and self.task.process_id:
+                for item in self.active_processes():
+                    if item["process_id"] == self.task.process_id and len(item["endpoints"]) == 1:
+                        arguments = {**arguments, "target": item["endpoints"][0]}
         signature = action_signature(*route[:2], arguments)
-        if self.failures and signature == self.failures[-1]:
+        if signature in self.failed_reads or (self.failures and signature == self.failures[-1]):
             self.stop_failures("the same failed operation was requested again")
             return ToolMessage(
                 content=json.dumps({"ok": False, "error": self.halt}),
@@ -346,11 +439,19 @@ class Toolbox:
             )
         start = len(self.trace)
         result = await self._invoke_once(name, arguments, call_id)
+        if route[0] == "computer":
+            if result.status == "success":
+                self.read_problem = ""
+            elif json.loads(result.content).get("reason"):
+                self.failed_reads.add(signature)
+            return result
         if result.status == "success":
             self.failures.clear()
         elif not self.halt:
             # Unavailable calls still count, but must not poison an authorized retry.
             ran = len(self.trace) > start and not self.trace[-1].get("decision")
+            if ran and (mapped[0] if mapped else name) in self.readers:
+                self.failed_reads.add(signature)
             self.failures.append(signature if ran else None)
             if len(self.failures) >= 3:
                 self.stop_failures("three integration calls failed in a row")
@@ -443,6 +544,33 @@ class Toolbox:
     def calls(self):
         return self.usage.tools
 
+    def observe_managed(self, tool, output, timing):
+        data = output.get("result")
+        data = data if isinstance(data, dict) else {}
+        if not output["ok"]:
+            reason = data.get("reason", "handoff_failed" if tool == "open_resource" else "failed")
+            self.halt = data.get("error", "The host could not complete that operation.")
+            if "Address already in use" in data.get("stderr", ""):
+                self.halt = (
+                    "The requested port is already in use. The existing listener was left running."
+                )
+            if self.task.process_id and tool == "open_resource":
+                self.halt += " The process started. Retry to open it again."
+            self.task.last_problem = self.halt
+            self.usage.reason = reason
+            if timing:
+                timing.event("agent", f"{tool} · {reason}", "WARN")
+            return
+        if tool == "start_process":
+            self.task.process_id = data["process_id"]
+        if timing:
+            if tool == "open_resource":
+                timing.event("agent", "Desktop · Handoff accepted")
+            else:
+                timing.event("agent", "Process · " + data["status"].capitalize())
+                if data.get("ready"):
+                    timing.event("agent", "Readiness · " + data["readiness"].upper() + " verified")
+
     async def _dispatch(self, name, arguments, action=None):
         route = self.routes.get(name)
         timing = current.get()
@@ -463,7 +591,7 @@ class Toolbox:
         if reading and edits and edits.task.pending:
             operation = "verification"
         elif server == "computer":
-            operation = "command"
+            operation = "command" if original == "run_command" else original
         elif server == "utilities":
             operation = "calculation"
         elif (
@@ -529,7 +657,7 @@ class Toolbox:
             decision = (
                 Decision.DENY
                 if (self.is_current is not None and not self.is_current())
-                else self.policy.authorize(server, original, arguments, request=self.request)
+                else self.authorize(server, original, arguments)
             )
             if inspection and not (reading and server == self.edits.task.server):
                 self.edits.stop(
@@ -544,6 +672,8 @@ class Toolbox:
                 if problem:
                     if action:
                         raise CannotConfirm
+                    if reading and self.policy.intent != advisory.Intent.EXECUTE:
+                        problem = self.project_obstacle(problem)
                     self.halt = problem
                     self.task.last_problem = problem
                     log("deny", "unverified")
@@ -551,7 +681,7 @@ class Toolbox:
                     return json.dumps(
                         {"ok": False, "error": problem, "reason": ide_projects.reason(problem)}
                     )
-                decision = self.policy.authorize(server, original, arguments, request=self.request)
+                decision = self.authorize(server, original, arguments)
             turn = timing.turn if timing else None
             if (
                 turn
@@ -641,8 +771,7 @@ class Toolbox:
                 # An earlier command could have changed the target while we waited for its lock.
                 if turn and (
                     (self.is_current and not self.is_current())
-                    or self.policy.authorize(server, original, arguments, request=self.request)
-                    != decision
+                    or self.authorize(server, original, arguments) != decision
                 ):
                     raise CannotConfirm
                 authorization = "approved" if action else "allow"
@@ -651,6 +780,10 @@ class Toolbox:
                     return json.dumps(
                         {"ok": False, "error": "Security log unavailable. Nothing ran."}
                     )
+                if timing and server == "computer" and original in MANAGED and not action:
+                    timing.event("agent", "Authorization · User requested")
+                if external and not reading:
+                    self.possible_change = True
                 with stage("tool_calls", ("tools", label)):
                     if action is not None and action.form:
                         result = await session.call_tool(
@@ -709,6 +842,15 @@ class Toolbox:
                     )
                 output = {"ok": ok, "result": payload}
                 if (
+                    server == "computer"
+                    and original == "run_command"
+                    and not ok
+                    and (failure_info := advisory.command_read_failure(arguments, payload))
+                ):
+                    code, self.read_problem = failure_info
+                    output.update(reason=code, error=self.read_problem)
+                    advisory.diagnostic("Local read failed · " + code)
+                if (
                     external
                     and isinstance(payload, dict)
                     and (
@@ -721,6 +863,8 @@ class Toolbox:
                 if external and not ok:
                     if name in self.projects.tools and ide_projects.project_error(payload):
                         self.halt = ide_projects.CHANGED
+                        if reading and self.policy.intent != advisory.Intent.EXECUTE:
+                            self.halt = self.project_obstacle(self.halt)
                         self.task.last_problem = self.halt
                         ide_projects.diagnostic("project no longer available")
                         output = {"ok": False, "error": self.halt, "reason": "project_changed"}
@@ -742,6 +886,43 @@ class Toolbox:
             if external:
                 ok = False
                 output = failure(None, "timeout" if isinstance(error, TimeoutError) else "failed")
+        command = None
+        if (
+            server == "computer"
+            and original == "run_command"
+            and isinstance(data := output.get("result"), dict)
+            and isinstance(data.get("exit_code"), int)
+        ):
+            command = diagnostics.command_record(arguments, data, self.calls, action is not None)
+            if not ok:
+                output["failure_detail"] = diagnostics.explain(command)
+                if timing:
+                    timing.event("verify", output["failure_detail"], "WARN")
+        if server == "computer" and original in MANAGED:
+            self.observe_managed(original, output, timing)
+        if reading and not ok:
+            code = output["reason"]
+            if code == "timeout":
+                output["error"] = "The read timed out."
+            elif code == "failed":
+                output["error"] = "The integration could not read the requested item."
+            self.read_problem = output["error"]
+            advisory.diagnostic("Read failed · " + code)
+            if (
+                code in {"permission_denied", "unauthorized"}
+                and self.policy.intent != advisory.Intent.EXECUTE
+            ):
+                self.halt = self.read_problem
+            elif not self.halt and self.policy.intent != advisory.Intent.EXECUTE:
+                alternatives = sorted(
+                    alias
+                    for alias in self.readers.intersection(self._eligible())
+                    if self.routes[alias][0] == server and alias != name
+                )
+                if alternatives and self.selection:
+                    self.selection.loaded.update(alternatives[:5])
+                    output["alternatives"] = alternatives[:5]
+                    advisory.diagnostic("Fallback · other authorized readers on same integration")
         if edits and not ok:
             edits.problem = output["error"]
             edits.reason = output["reason"]
@@ -765,6 +946,16 @@ class Toolbox:
             self.trace.append({**trace, "ok": ok})
             raise LocalReply(output)
         encoded = json.dumps(output, ensure_ascii=False)
+        if ok and server == "computer" and original in {"start_process", "inspect_process"}:
+            # JSON escaping can expand binary diagnostics beyond the transport budget.
+            while len(encoded.encode()) > MAX_TOOL_BYTES and (
+                payload["stdout"] or payload["stderr"]
+            ):
+                for stream in ("stdout", "stderr"):
+                    if payload[stream]:
+                        payload[stream] = payload[stream][len(payload[stream]) // 2 + 1 :]
+                        payload[stream + "_truncated"] = True
+                encoded = json.dumps(output, ensure_ascii=False)
         if len(encoded.encode()) > MAX_TOOL_BYTES:
             log(authorization, "result_too_large")
             self.trace.append({**trace, "ok": False})
@@ -774,17 +965,55 @@ class Toolbox:
                     "error": "Result exceeded 128 KiB. Do not repeat an action. Request a smaller range for reads.",
                 }
             )
+        if reading and ok:
+            self.read_success = True
+            self.read_problem = ""
         if edits and reading and ok and not edits.task.pending and not edits.completed_change:
             edits.observe(server, name, arguments, payload, self.schemas[name])
         log(authorization, "completed" if ok else "failed")
         self.trace.append({**trace, "ok": ok})
         privacy = self.policy.privacy
         if (
-            ok
+            (ok or command)
             and (privacy is None or (privacy.share_memory and privacy.share_files))
             and not self.policy.local_only(server, original)
         ):
             entry = completed_activity(server, original, payload)
+            if command:
+                entry.update(command)
+            recording = timing.recording.name if timing else ""
+            if (
+                ok
+                and server == "computer"
+                and original == "run_command"
+                and isinstance(payload, dict)
+            ):
+                self.task.artifacts.computer(payload, recording)
+            elif external and not reading:
+                project = (
+                    self.task.projects.selected.get(server) if name in self.projects.tools else None
+                )
+                items = await asyncio.to_thread(
+                    self.task.artifacts.integration, server, original, arguments, recording, project
+                )
+                if (
+                    project
+                    and original == "create_new_file"
+                    and (
+                        not items
+                        or (isinstance(arguments.get("text"), str) and not items[0].verified)
+                    )
+                ):
+                    self.halt = "The IDE reported creation, but I couldn’t verify the local file and its contents."
+                    self.usage.reason = "verification incomplete"
+                    self.task.record(server, original, "verification", "unverified")
+                if items:
+                    key = "created" if original.startswith("create") else "modified"
+                    entry[key] = [str(a.path) for a in items]
+                    entry["working_directory"] = self.task.artifacts.folder
+                    entry["verification"] = (
+                        "verified" if all(a.verified for a in items) else "observed"
+                    )
             if changing and (edits.verified or edits.task.pending):
                 entry["verification"] = "verified" if edits.verified else "unverified"
             self.activity.append(entry)
@@ -900,6 +1129,8 @@ class MCPRegistry:
             s for s in self.external_servers if s["name"] not in self.conflicts
         ]
         self.policy = ToolPolicy(self.external_servers, settings)
+        self.processes = ProcessManager()
+        self.monitor = monitoring.Monitor(self.database.parent)
 
     @asynccontextmanager
     async def memory_session(self):
@@ -927,7 +1158,10 @@ class MCPRegistry:
     async def open(self, propose=None, *, is_current=None):
         toolbox = Toolbox(self.policy, propose, is_current=is_current)
         toolbox.database = self.database
+        toolbox.processes = self.processes
+        toolbox.monitor = self.monitor
         timing = current.get()
+        self.policy.readers.clear()
         for name in self.conflicts:
             toolbox.errors.append(f"External MCP server {name} is disabled. Rename it in settings.")
         async with AsyncExitStack() as stack:
@@ -947,15 +1181,17 @@ class MCPRegistry:
             specs = [{"name": name} for name in builtins]
             if not self.policy.privacy or self.policy.privacy.share_files:
                 specs.extend(self.external_servers[:8])
-            if self.policy.skill:
+            if self.policy.local_evidence:
+                specs = [s for s in specs if s["name"] in BUILTIN_SERVERS]
+            elif self.policy.skill:
                 # Opening an external connection itself reveals activity to that server.
                 specs = [
                     s
                     for s in specs
                     if s["name"] in BUILTIN_SERVERS
                     or any(
-                        self.policy.classify(s["name"], t) != Decision.DENY
-                        for t in s.get("permissions", {})
+                        self.policy.skill_allows(s["name"], t) and mode in ("allow", "confirm")
+                        for t, mode in s.get("permissions", {}).items()
                     )
                 ]
             if timing:

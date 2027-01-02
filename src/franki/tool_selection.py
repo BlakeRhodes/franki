@@ -4,6 +4,7 @@ import re
 
 from langchain.agents.middleware import BM25ToolRetriever
 
+from franki.execution import requested
 from franki.policy import UTILITY_TOOLS
 
 SEARCH = {
@@ -37,6 +38,12 @@ ENTRY_POINTS = {
     "settings__reset": "defaults reset restore",
     "settings__update": "settings change configure adjust turn enable disable lower raise quieter louder grumble grumbling grumbles sounds volume recording record timeout archive model personality provider sharing privacy retention permissions routing",
     "memory__forget": "forget erase",
+    "computer__discover_system": "host system hardware inventory linux environment machine kernel cpu gpu toolchains startup",
+    "computer__discover_development_tools": "development environments developer tools sdk jdk kotlin java gradle maven node nvm python rust go docker installed versions compiler toolchains",
+    "computer__discover_agents": "local coding agents installed available capabilities recommend debug project codex claude gemini opencode aider copilot goose",
+    "computer__verify_installation": "verify check installation version ready readiness authenticated login codex claude ollama models",
+    "computer__system_status": "system load uptime performance slow usage cpu ram memory disk storage swap resources startup",
+    "computer__top_processes": "processes programs apps busiest consuming cpu ram",
     "computer__run_command": "shell terminal directory folder rename mkdir software packages package manager upgrade",
     "memory__forget_memory": "forget erase",
 }
@@ -51,6 +58,9 @@ class ToolSelection:
     def __init__(self, tools, query):
         self.retriever = BM25ToolRetriever(k=5)
         self.loaded = CORE.intersection(tools)
+        self.loaded.update(
+            "computer__" + name for name in requested(query) if "computer__" + name in tools
+        )
         terms = set(re.findall(r"[a-z0-9]+", query.lower()))
         words = terms - GENERIC
         if "find" in terms:

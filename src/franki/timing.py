@@ -27,6 +27,7 @@ class TurnTiming:
         self.chat = origin == "chat"
         self.device_session = None
         self.speaker = None
+        self.request_log = None
         self.on_result = None
         self.usage = Usage()
         self.recording = recording
@@ -118,6 +119,8 @@ class TurnTiming:
 
     def event(self, component, message, level="INFO", *, call=False):
         # Only diagnostic labels and counters belong here, never a prompt or tool payload.
+        if self.request_log and component in {"agent", "skill", "inspection"}:
+            self.request_log.event(component, "Background · " + message, level, call=call)
         events = self.data.setdefault("events", [])
         events.append(
             {

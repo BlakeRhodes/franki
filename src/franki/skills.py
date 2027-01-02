@@ -326,6 +326,13 @@ def words(value):
     return " ".join(re.findall(r"[a-z0-9]+", value.lower()))
 
 
+@dataclass(frozen=True)
+class Activation:
+    name: str
+    version: str
+    review: str
+
+
 def choose(text, catalog):
     """Prefer explicit names, then an unambiguous phrase or description match."""
     command = re.match(r"^\s*(?:/skill\s+|[$/])([\w-]+)\b", text, re.IGNORECASE)
@@ -334,17 +341,29 @@ def choose(text, catalog):
     ):
         return command[1].lower(), True
     normalized = words(text)
-    spoken = re.match(
-        r"^(?:(?:hey )?frankie? )?(?:(?:can|could|would) you )?(?:please )?use (?:the )?(.{1,90}?) skill\b",
-        normalized,
-    )
-    if spoken:
-        return spoken[1].replace(" ", "-"), True
     if re.search(
         r"\b(?:without|ignore|avoid|don t use|do not use) (?:the |any )?(?:[a-z0-9 ]+ )?skills?\b",
         normalized,
     ):
         return None, False
+    if re.search(r"\b(?:don t|do not|never|not to) (?:use|apply|try)\b", normalized):
+        return None, False
+    matches = []
+    for name in catalog:
+        phrase = re.escape(words(name))
+        if re.search(
+            rf"\b(?:use|using|apply|try|invoke|with|activate) (?:(?:the|your|my|our|installed) )*(?:skill )?{phrase}\b"
+            rf"|\b{phrase}(?: s)? skill\b",
+            normalized,
+        ) or re.search(rf"(?<!\S)(?:/skill\s+|\$){re.escape(name)}\b", text, re.IGNORECASE):
+            matches.append(name)
+    if len(matches) > 1:
+        raise SkillError("Which installed skill should I use? Please name one.")
+    if matches:
+        return matches[0], True
+    spoken = re.search(r"\buse (?:(?:your|the|my) )?(.{1,90}?) skill\b", normalized)
+    if spoken and spoken[1] not in {"that", "this", "same", "previous"}:
+        return spoken[1].replace(" ", "-"), True
     terms = set(normalized.split())
     stop = {
         "with",
@@ -532,12 +551,45 @@ class SkillLibrary:
             ),
         }
 
-    def select(self, text, share_files):
+    def activate(self, proposal, timely):
+        catalog = self.catalog(verify=False)
+        bundle, item = self.detail(proposal.name, catalog)
+        if (
+            not timely()
+            or item["changed"]
+            or item["trust"] != "unreviewed"
+            or not self.settings.response.share_files
+        ):
+            raise SkillError("This skill needs manual review in Skills.")
+        self.review(
+            bundle,
+            item,
+            {
+                "version": proposal.version,
+                "review": proposal.review,
+                "trust": "restricted",
+                "grants": [],
+            },
+        )
+        return self.select("/skill " + proposal.name, True)
+
+    def select(self, text, share_files, *, offer=False, previous=None):
         catalog = self.catalog(verify=False)
         name, explicit = choose(text, catalog)
+        if previous and not explicit:
+            if re.search(r"\b(?:without|avoid|don t|do not|never)\b", words(text)):
+                return None
+            name, explicit = choose(previous, catalog)
+            if not explicit:
+                if "skill" not in words(text).split():
+                    return None
+                raise SkillError("Which installed skill should I use?")
         if not name:
             return None
-        if not catalog.get(name, {}).get("enabled"):
+        item = catalog.get(name, {})
+        if not item.get("enabled") and not (
+            offer and explicit and item.get("trust") == "unreviewed" and not item["changed"]
+        ):
             raise SkillError(
                 f"Skill {name} needs review, is missing or disabled. Check the Skills tab."
             )
@@ -551,6 +603,8 @@ class SkillLibrary:
             raise SkillError("Skill unavailable or changed. Review it in Skills.") from None
         if item["changed"]:
             raise SkillError("Skill files changed. Review the new version in Skills.")
+        if item["trust"] == "unreviewed":
+            return Activation(name, bundle.version, item["review"])
         return {
             **item,
             "markdown": bundle.markdown,

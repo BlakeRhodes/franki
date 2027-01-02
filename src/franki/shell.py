@@ -236,7 +236,27 @@ def python_outputs(node, args, folder):
                 target = path(fn.value if method else call.args[0] if call.args else None)
             else:
                 continue
-            yield folder / target if target and folder else None
+            expected = None
+            if (
+                isinstance(fn, ast.Attribute)
+                and fn.attr in {"write_text", "write_bytes"}
+                and len(call.args) == 1
+                and isinstance(call.args[0], ast.Constant)
+                and not call.keywords
+            ):
+                value = call.args[0].value
+                if isinstance(value, (bytes, str)):
+                    expected = value.encode() if isinstance(value, str) else value
+            yield (folder / target if target and folder else None), expected
+
+
+def compiler_jar(name, args, folder):
+    if name == "kotlinc":
+        for index, flag in enumerate(args[:-1]):
+            if word(flag) == "-d":
+                path = literal_path(args[index + 1], folder)
+                if path and path.suffix.lower() == ".jar":
+                    return path
 
 
 def changes(command, start, depth=0):
@@ -254,8 +274,11 @@ def changes(command, start, depth=0):
                 yield "write", [literal_path(destination, folder)], False
             continue
         if name in {"python", "python3"}:
-            for path in python_outputs(node, args, folder):
+            for path, _ in python_outputs(node, args, folder):
                 yield "write", [path], False
+            continue
+        if jar := compiler_jar(name, args, folder):
+            yield "write", [jar], False
             continue
         if archive := archive_args(name, args):
             yield "write", [literal_path(archive[0], folder)], False

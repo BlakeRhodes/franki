@@ -4,7 +4,7 @@ Start at **Debug log** in the signed-in browser. Select **Latest request** to fo
 
 ## Read the console
 
-The newest lines are at the bottom. **Live** checks about once a second while the log is visible. Several events can arrive in one update. The log sorts them by when they happened, including fractions of a millisecond that the display rounds down. Scroll up, select text or press **Live** to pause. Press **Paused** to resume at the latest page. **Wrap** switches line wrapping. **Copy** includes matching lines, including private chat messages, transcripts and replies. It omits the temporary line with live approval details.
+The newest lines appear at the bottom in time order. **Live** refreshes about once a second. Scroll up, select text or press **Live** to pause. Press **Paused** to resume. **Wrap** switches line wrapping. **Copy** includes matching lines, including private chat messages, transcripts and replies. It omits the temporary line with live approval details.
 
 - **INFO+** shows the normal flow, warnings and errors. Choose **WARN+** or **ERROR** to narrow it down. **DEBUG+** adds stage times.
 - **Older** and **Newer** page through 20 requests at a time. The newest page also includes up to 50 security events. Select **Security** to see these alone.
@@ -19,7 +19,7 @@ The newest lines are at the bottom. **Live** checks about once a second while th
 
 ## An external edit did not save
 
-Check **Debug log** for the write and a separate verification event. A successful lookup, approval or completed tool call alone cannot establish that the requested values were saved. Look under **Agent and working sounds** for task transitions. A blocked section edit with `missing_section_read` means franki needs a read of that exact section. Reading the whole document is insufficient. A `proposal_mismatch` means the proposed original text differed from the read result. Only a server response can establish that the server rejected a stale edit.
+Check **Debug log** for the write and a separate verification event. A successful lookup or approval alone cannot establish that the values were saved. A blocked section edit with `missing_section_read` means franki needs a read of that exact section. Reading the whole document is insufficient. A `proposal_mismatch` means the proposed original text differed from the read result. Only a server response can establish that the server rejected a stale edit.
 
 - **Target not verified** — give the full path or record ID and a unique section. Check the integration's read-only tools and permissions.
 - **Target changed** — read the latest version and review a fresh proposal.
@@ -57,7 +57,7 @@ See [editing existing records and documents](tools.md) for supported tools.
 
 ## Skill inactive or suspended
 
-Open **Skills → Review**. Check [trust, file changes and permissions](skills.md). Skill use also needs file sharing under **Provider privacy**.
+Check **Debug log → Tools** for skill recognition, activation, one-time reads and fallback choices. Check intent under **Agent and working sounds**. Name the skill directly and enable file sharing. For disabled or suspended skills, open [Skills → Review](skills.md). If a file changed, ask again with its full path. For ambiguous or closed IDE projects, specify the project or local paths.
 
 ## Settings change failed
 

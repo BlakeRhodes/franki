@@ -1146,6 +1146,7 @@ async def serve(args):
                 phone = await start_phone(receiver, directory, args.setup_port)
             except (OSError, ValueError) as error:
                 print(f"WireGuard browser disabled: {error}", file=sys.stderr)
+        await responses.monitor.startup(settings)
         await speech.start()
         await responses.start()
         await transcriptions.start()

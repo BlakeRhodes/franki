@@ -12,6 +12,8 @@ Each tab starts with an empty Chat. With [memory sharing](providers.md) on, mess
 
 **New chat** clears the visible messages and starts a fresh conversation on your next send. [Memory](memory.md) can still supply learned knowledge and search past discussions when asked. Reloading or signing out clears the view. Find saved exchanges under **Memory → Conversations**.
 
+To check system resources, launch a server, open a file or stop a running program, see [Processes and desktop](processes.md).
+
 Choose [Run in background](memory.md#background-tasks) to keep working after you leave. Finish a foreground request before switching between chat and voice. **Stop** interrupts a chat request. A command already running may finish. For [actions that need approval](security.md), review the details and choose **Approve** or **Cancel** in the same chat within 60 seconds.
 
 Open [Skills](skills.md) or ask “Find skills for CSV” in Chat. New skills start **Unreviewed** and inactive. To try one by name, choose **Review → Restricted → Save permissions** under **Installed**. Leave the extra permissions unchecked for a first run.

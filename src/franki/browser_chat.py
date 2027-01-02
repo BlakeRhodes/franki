@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from aiohttp import WSMsgType
 
+from franki.advisory import correction
 from franki.conversation import CHAT_UNAVAILABLE
 from franki.storage import write_private
 from franki.timing import TurnTiming, current
@@ -84,7 +85,12 @@ class BrowserChat:
             if not text or len(text) > 8192 or "\x00" in text:
                 return "Enter a message of up to 8,192 characters."
             text.encode("utf-8")  # Reject unpaired surrogates before storage.
-            if prompts.valid():
+            if prompts.valid() and not (
+                prompts.session is self.socket
+                and correction(text)
+                and not event.get("new_chat")
+                and event.get("conversation_id", self.topic_id) == self.topic_id
+            ):
                 return "Resolve the pending approval where it was requested first."
         else:
             raise ValueError

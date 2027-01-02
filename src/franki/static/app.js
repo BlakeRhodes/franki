@@ -306,8 +306,8 @@ function filterEntries(entries, source, level, search, request = '') {
     (source === 'all' || entry.source === source || (source === 'confirmation' && entry.logger === 'confirm') ||
       (source === 'calls' && (entry.call || entry.logger === 'tools' ||
         (entry.logger === 'agent' && /model request \d+/i.test(entry.line)))) ||
-      (source === 'tools' && ['tools','mcp','capability'].includes(entry.logger)) ||
-      (source === 'agent' && ['agent', 'audio', 'verify', 'capability'].includes(entry.logger)) ||
+      (source === 'tools' && ['tools','mcp','capability','inspection','skill'].includes(entry.logger)) ||
+      (source === 'agent' && ['agent', 'audio', 'verify', 'capability', 'skill', 'inspection'].includes(entry.logger)) ||
       (source === 'context' && ['topic', 'context'].includes(entry.logger))) &&
     levels.indexOf(entry.level) >= levels.indexOf(level) &&
     (!query || entry.line.toLowerCase().includes(query)));

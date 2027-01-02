@@ -584,6 +584,13 @@ async def test_move_and_delete_need_separate_confirmations(flow, tmp_path):
             "tool": "computer__run_command",
             "working_directory": str(tmp_path),
             "removed": [str(destination)],
+            "step": 0,
+            "operation": "delete",
+            "exit_code": 0,
+            "verification": "verified",
+            "outcome": "completed",
+            "authorization": "approved",
+            "programs": ["rm"],
         }
     ]
     destination.write_text("new file")
