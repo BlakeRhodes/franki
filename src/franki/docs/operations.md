@@ -104,6 +104,6 @@ For a lost, compromised or expiring CA, stop franki, move the old `tls/` directo
 
 Check the [debug log](troubleshooting.md) after recovery. franki does not automatically retry interrupted chats. Check for completed actions before sending a message again.
 
-For voice, franki can finish pending transcriptions and generate replies for them. She also checks the newest recording for an unanswered transcript. A configured provider can receive these transcripts. Startup recovery has no tool access. Recovered browser replies appear in the log without playback. If reply generation was interrupted, franki marks the latest attempt as an error and waits for an explicit retry.
+For voice, franki can finish pending transcriptions and generate replies for them. On startup, franki also checks the newest recording for an unanswered transcript. A configured provider can receive these transcripts. Startup recovery has no tool access. Recovered browser replies appear in the log without playback. If reply generation was interrupted, franki marks the latest attempt as an error and waits for an explicit retry.
 
 No approval survives a restart. If a command may already have run, check its effects before giving a new request.

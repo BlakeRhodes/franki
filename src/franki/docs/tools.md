@@ -112,7 +112,7 @@ The shell operates on the original files. Host file watchers see changes as they
 
 Local checks cover copies, renames, literal text, archive members and exclusions, and CSV headers and rows. franki parses Python outputs up to 256 KiB for syntax without running them. Syntax alone cannot establish correctness. See **Debug log** for outcomes.
 
-For scripts, the model can supply up to 32 literal output paths in `write_paths` for overwrite checks and verification. Optional `verification` entries add expectations for those outputs. With result sharing on, franki can request up to two read-only checks for unresolved work. She reports an observed mismatch or says what she couldn't confirm. Checks have time and size limits. Calculated paths, unfamiliar commands and requirements the model missed can escape detection.
+For scripts, the model can supply up to 32 literal output paths in `write_paths` for overwrite checks and verification. Optional `verification` entries add expectations for those outputs. With result sharing on, franki can request up to two read-only checks for unresolved work. franki reports any mismatch found or explains what remains unconfirmed. Checks have time and size limits. Calculated paths, unfamiliar commands and requirements the model missed can escape detection.
 
 The default timeout is 30 seconds, adjustable from 1 to 3,600 seconds per call. A timeout or cancellation stops the command’s process group. Prior changes can remain, and detached jobs can continue. Check the result before repeating a command.
 
@@ -148,7 +148,7 @@ Changing a server’s name or URL resets grants and credentials and can disable 
 
 The server defines the required fields. For example, a knowledge service can accept a title, body and sources for a new proposal and assign an ID after submission. A pending proposal still needs review before publication.
 
-When changing an existing item, include its name or ID and the values to change. If franki has already read the exact record or section using an allowed read-only tool, she can repeat that lookup after a replacement. A **verified** reply means the returned text or fields matched the submitted values. If verification fails, say “check again” in the same conversation to repeat the read. Other tools can run without a matching lookup.
+When changing an existing item, include its name or ID and the values to change. After a replacement, franki can repeat an earlier lookup of that exact record or section if the lookup used an allowed read-only tool. A **verified** reply means the returned text or fields matched the submitted values. If verification fails, say “check again” in the same conversation to repeat the read. Other tools can run without a matching lookup.
 
 ### Example with an external Obsidian MCP server
 

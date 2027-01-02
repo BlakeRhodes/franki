@@ -2,7 +2,7 @@
 
 franki is a Linux assistant with browser chat and voice. Use **Chat** or **Talk** in a browser on the host or on a [phone over WireGuard](src/franki/docs/install.md#use-a-phone-over-wireguard). You can also speak through a paired **M5Stack ATOM Echo**. OpenAI or Ollama generates replies. For voice, Whisper transcribes English speech on the host and Piper speaks the reply on the device you used.
 
-franki can remember conversations, [check and change her settings](src/franki/docs/settings.md), run shell commands and use external Model Context Protocol (MCP) tools. With memory sharing enabled, each Chat tab has its own conversation. Talk and Echo share a voice conversation until you say “Start a new conversation” or go 30 minutes without voice input.
+franki can remember conversations, [check and change settings](src/franki/docs/settings.md), run shell commands and use external Model Context Protocol (MCP) tools. With memory sharing enabled, each Chat tab has its own conversation. Talk and Echo share a voice conversation until you say “Start a new conversation” or go 30 minutes without voice input.
 
 Use **+** in Chat to compare images with a vision-capable reply model. To draw from Chat, Talk or Echo, enable [image generation](src/franki/docs/providers.md#images) separately. The optional local engine runs independently of Ollama. Open **Images** to preview, download, reuse or delete pictures.
 
