@@ -73,7 +73,7 @@ class BrowserChat:
                     return "This option is unavailable."
             text = "Yes" if event["approve"] else "Cancel"
         elif (
-            not event.keys() - {"text", "new_chat", "conversation_id"}
+            not event.keys() - {"text", "new_chat", "conversation_id", "images"}
             and isinstance(event.get("text"), str)
             and type(event.get("new_chat", False)) is bool
         ):
@@ -99,6 +99,11 @@ class BrowserChat:
             return "Choose a reply model in franki configuration and save settings first."
         topic_id = "" if event.get("new_chat") else event.get("conversation_id", self.topic_id)
         config = host.settings.response
+        if "images" in event:
+            try:
+                host.responses.images.validate(event["images"])
+            except ValueError as exc:
+                return str(exc)
         if not decision and topic_id:
             store = host.responses.conversations.store
             if not config.share_memory or not store.active_topics(
@@ -125,6 +130,7 @@ class BrowserChat:
         timing = TurnTiming(path, "chat")
         timing.device_session = self.session
         timing.chat_topic = topic_id
+        timing.image_ids = event.get("images", [])
         timing.on_result = self.report
         timing.data["metadata"]["source"] = "chat"
         prompts.begin(self.socket)
@@ -148,7 +154,7 @@ class BrowserChat:
         if not timing or timing.recording.name != recording:
             return
         self.host.chat_pending = None
-        reply = {key: result[key] for key in ("status", "text", "error") if key in result}
+        reply = {key: result[key] for key in ("status", "text", "error", "images") if key in result}
         if reply.get("error") == CHAT_UNAVAILABLE:
             # The topic may have expired while the embedding request was running.
             reply = {"error": CHAT_UNAVAILABLE}

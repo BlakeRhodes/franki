@@ -138,6 +138,7 @@ class Toolbox:
         self.halt = ""
         self.capabilities = None
         self.selection = None
+        self.image_tool = None
         self._visible = None
         self._provider_calls: set[str] = set()
         self.request = ""
@@ -263,7 +264,9 @@ class Toolbox:
             if decision == Decision.ALLOW or (decision == Decision.CONFIRM and self.propose):
                 allowed[name] = tool
         if self.capabilities:
-            return self.capabilities.catalog(allowed)
+            allowed = self.capabilities.catalog(allowed)
+        if self.image_tool and not self.policy.skill:
+            allowed["image_generate"] = self.image_tool
         return allowed
 
     def select_tools(self, query):
@@ -360,7 +363,9 @@ class Toolbox:
         # and virtual tools can finish without entering dispatch.
         if name in self.routes:
             return await self._invoke(name, arguments, call_id)
-        known = name == SEARCH["name"] or (self.capabilities and name in self.capabilities.virtual)
+        known = name in (SEARCH["name"], "image_generate") or (
+            self.capabilities and name in self.capabilities.virtual
+        )
         with CallTrace.tool(self.usage, name if known else "unknown tool") as trace:
             try:
                 result = await self._invoke(name, arguments, call_id)
@@ -493,6 +498,27 @@ class Toolbox:
                 tool_call_id=call_id,
                 status="success" if result["ok"] else "error",
             )
+        if (
+            name == "image_generate"
+            and self.image_tool
+            and name in self._eligible()
+            and (self._visible is None or name in self._visible)
+            and isinstance(arguments, dict)
+        ):
+            with tracing_context(enabled=False, parent=False):
+                reply = await self.image_tool.ainvoke(
+                    tool_call(name=name, args=arguments, id=call_id)
+                )
+            ok = reply.status == "success"
+            self.trace.append({"server": "images", "tool": name, "ok": ok})
+            self.task.record("images", name, "request", "completed" if ok else "failed")
+            if ok:
+                self.image_id = reply.artifact["image_id"]
+                self.activity.append({"tool": name})
+                self.halt = "I’ve created the image. You can find it in the Images gallery."
+            else:
+                self.halt = json.loads(reply.content)["error"]
+            return reply
         if self.capabilities:
             tool = self._eligible().get(name)
             if (

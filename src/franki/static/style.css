@@ -439,3 +439,29 @@ main:has(#console:not([hidden]) #panel-chat:not([hidden])) {
 #skill-external { margin-top: 16px; padding-top: 12px }
 #panel-skills #skill-save { margin-top: 18px }
 #skill-content { max-height: 30vh }
+
+/* Image attachments, gallery and full-size viewer */
+.tabs { overflow-x:auto; scrollbar-width:thin }
+.tabs button { white-space:nowrap }
+#panel-chat #image-attach { margin:0; border:0; border-radius:50%; font-size:24px; line-height:1; width:40px; height:40px; padding:0 }
+.image-strip, .image-bar { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+.image-strip:not(:empty) { padding:8px 0 }
+.image-bar h2, .image-bar strong { margin:0 auto 0 0 }
+.image-bar button, .image-bar select { width:auto; margin:0 }
+#image-gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(175px,45%),1fr)); gap:14px }
+.image-tile { display:inline-flex; align-items:center; max-width:min(100%,280px); padding:4px; margin:6px 6px 0 0; border-radius:12px; background:#1b2228; vertical-align:top }
+.image-tile img { display:block; width:100%; max-height:290px; object-fit:contain; border-radius:8px }
+.image-tile:hover { border-color:#86cfac }
+.image-strip .image-tile img { width:72px; height:64px; object-fit:cover }
+#image-gallery button { flex-direction:column; margin:0; gap:7px; padding:7px; font-size:13px; color:#bac2c9; max-width:100%; min-width:0; overflow-wrap:anywhere }
+#image-gallery img { aspect-ratio:1; object-fit:cover }
+#image-preview { width:min(850px,90vw); max-height:90dvh; background:#161c21; color:#e7e9eb; border:1px solid #485761; border-radius:14px; overflow-wrap:anywhere }
+#image-preview::backdrop { background:#080c10dc }
+#image-full { display:block; max-width:100%; max-height:62dvh; object-fit:contain; margin:14px auto }
+#image-links { margin-bottom:16px }
+#image-links pre, #image-manifest { white-space:pre-wrap; overflow-wrap:anywhere; max-height:35dvh; overflow:auto }
+#image-delete { color:#f1b5a8; background:transparent }
+#config-images input[type=checkbox] { width:auto; margin-right:8px }
+#config-images fieldset { margin:16px 0; border:1px solid #35404a; min-width:0 }
+#config-images details { margin:10px 0 }
+#config-images summary { color:#abe5c7; cursor:pointer }

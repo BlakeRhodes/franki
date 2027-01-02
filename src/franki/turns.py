@@ -105,7 +105,7 @@ class VoiceTurns:
         turn.interrupted.set_result(None)
         # Let an already dispatched command finish under its path locks. The
         # previous turn cannot issue another call or speak over the new one.
-        if not turn.in_flight:
+        if not turn.in_flight or getattr(turn, "generating_image", False):
             turn.runner.cancel()
 
     def disconnect(self, session=None):

@@ -9,6 +9,7 @@ from pathlib import Path
 from franki import working
 from franki.destinations import mcp_headers, validate_url
 from franki.embeddings import SemanticSettings
+from franki.image_engines import ImageSettings
 from franki.policy import BUILTIN_SERVERS, external_decision
 from franki.retention import DEFAULTS, validate
 from franki.security import Audit
@@ -152,6 +153,13 @@ class SettingsDraft:
     def response(self) -> ResponseSettings:
         saved = self.data.get("response", {}).copy()
         return ResponseSettings(**saved)
+
+    @property
+    def images(self):
+        return ImageSettings(**self.data.get("images", {}))
+
+    def save_images(self, values):
+        self.commit({**self.data, "images": asdict(self.images.updated(values))})
 
     @property
     def mcp_servers(self) -> list[dict]:

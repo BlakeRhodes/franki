@@ -25,6 +25,7 @@ dependencies = [
     "langchain>=1.7.1,<2",
     "numpy==2.6.0",
     "pint>=0.24,<1",
+    "pillow>=12,<14",
 ]
 
 [project.scripts]

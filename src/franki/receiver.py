@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from aiohttp import WSMsgType, web
 
-from franki import browser_voice, documentation, echo_tls, retention, working
+from franki import browser_voice, documentation, echo_tls, image_api, retention, working
 from franki.admin import BROWSER_SESSION, Administration
 from franki.browser_chat import BrowserChat
 from franki.confirmation import VoiceConfirmations
@@ -560,11 +560,13 @@ class Receiver:
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'"
+                "default-src 'self'; img-src 'self' blob:; script-src 'self'; style-src 'self'; frame-ancestors 'none'"
             )
 
         app = web.Application(middlewares=[browser_access], client_max_size=512 * 1024)
         app.on_response_prepare.append(protect_response)
+        if getattr(self.responses, "images", None):
+            image_api.routes(app, self)
 
         async def browser(request):
             return await self.browser_socket(request, admin)
@@ -939,11 +941,12 @@ class Receiver:
                     if not topics:
                         return web.json_response({"error": CHAT_UNAVAILABLE}, status=404)
                     turns = store.rows(
-                        """SELECT user_text,assistant_text FROM exchanges
+                        """SELECT user_text,assistant_text,recording FROM exchanges
                         WHERE conversation_id=? AND (exposure & ~?)=0 ORDER BY seq""",
                         body["id"],
                         mask | SKILL_OUTPUT,
                     )
+                    self.responses.images.decorate_turns(body["id"], turns)
                     return web.json_response({"topic": topics[0], "turns": turns})
                 if request.path == "/memory/conversations":
                     offset = body.get("offset", 0)

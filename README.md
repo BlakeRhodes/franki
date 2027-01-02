@@ -4,6 +4,8 @@ franki is a Linux assistant with browser chat and voice. Use **Chat** or **Talk*
 
 franki can remember conversations, [check and change her settings](src/franki/docs/settings.md), run shell commands and use external Model Context Protocol (MCP) tools. With memory sharing enabled, each Chat tab has its own conversation. Talk and Echo share a voice conversation until you say “Start a new conversation” or go 30 minutes without voice input.
 
+Use **+** in Chat to compare images with a vision-capable reply model. To draw from Chat, Talk or Echo, enable [image generation](src/franki/docs/providers.md#images) separately. The optional local engine runs independently of Ollama. Open **Images** to preview, download, reuse or delete pictures.
+
 By default, franki archives a conversation after six hours of inactivity. It leaves **Saved chats** and stays searchable in [Memory](src/franki/docs/memory.md). An archive timeout under 30 minutes can also end a voice conversation early.
 
 [Documentation](src/franki/docs/index.md) · [Privacy and permissions](src/franki/docs/security.md) · [Troubleshooting](src/franki/docs/troubleshooting.md) · [Development](src/franki/docs/development.md)

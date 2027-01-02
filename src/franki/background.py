@@ -11,6 +11,7 @@ from franki.agent import ResponseError
 from franki.capabilities import Capabilities
 from franki.confirmation import CHANGED, CannotConfirm, PromptRequired, VoiceConfirmations
 from franki.conversation import TopicContext
+from franki.image_tools import bind_images
 from franki.mcp_tools import LocalReply
 from franki.memory import SKILL_OUTPUT
 from franki.orchestration import TaskState
@@ -34,7 +35,7 @@ PREFIX = re.compile(
 SUFFIX = re.compile(
     rf"^{POLITE}"
     r"(?P<task>(?:research|find|look up|check|review|run|build|write|create|prepare|compare|"
-    r"investigate|analy[sz]e|summari[sz]e|search|calculate|test|update|generate|read|"
+    r"investigate|analy[sz]e|summari[sz]e|search|calculate|test|update|generate|draw|paint|read|"
     r"/skill|use (?:the )?[\w -]+ skill|work on|do|list|count|make|draft|compile|process|monitor)\s+.+?)"
     r"[, ]+in (?:the )?background(?:,? please)?[.!?]*$",
     re.IGNORECASE | re.DOTALL,
@@ -115,6 +116,7 @@ def configuration(settings):
             k: settings.data.get(k)
             for k in (
                 "response",
+                "images",
                 "mcp_servers",
                 "computer_enabled",
                 "strict_computer_approvals",
@@ -269,6 +271,7 @@ class BackgroundTasks:
                 "request": row["user_text"],
                 "status": row["status"],
                 "answer": row["assistant_text"],
+                "images": self.worker.images.refs(row["recording"], "assistant"),
             }
         if set(body) == {"id", "cancel"} and body["cancel"] is True:
             self.cancel(number)
@@ -455,6 +458,7 @@ class BackgroundTurn(LiveTurn):
 
         async with registry.open(propose=propose, is_current=self.valid) as box:
             box.request = self.text
+            bind_images(box, worker.images, self, self.row["recording"], self.context, self.config)
             if any(self.flags.public().values()) or self.queue.settings.web_search.get("server"):
                 Capabilities(box, self.flags, self.text)
             try:

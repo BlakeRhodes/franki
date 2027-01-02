@@ -22,7 +22,7 @@ class BrowserVoice:
         if self.socket.closed:
             return
         # Only displayable fields from sidecars, never tool arguments or live prompts.
-        event = {key: result[key] for key in ("status", "text", "error") if key in result}
+        event = {key: result[key] for key in ("status", "text", "error", "images") if key in result}
         try:
             async with asyncio.timeout(1):
                 await self.socket.send_json({"type": kind, "recording": recording, **event})

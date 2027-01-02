@@ -18,6 +18,8 @@ franki stores private state in `.local/` under its working directory by default.
 | `recordings/chat-*` | Typed messages (transcript retention), replies and timings (response retention). Chat creates no audio files. |
 | `recordings/*.events.jsonl` | Timestamped events for chat and voice requests. These follow response retention and count toward recording storage. |
 | `speech/` | Synthesized reply WAVs |
+| `images/uploads/`, `images/generated/`, `images/thumbnails/` | Private image files. Keep these with the matching metadata and exchange links in `memory.sqlite3`. |
+| `engines/stable-diffusion-cpp/`, `models/images/` | Optional local image runtime, cached archive and weights |
 | `memory.sqlite3` | Current voice conversation and last voice input time, conversations, exchanges, summaries, knowledge with supporting sources, maintenance jobs, local indexes and forgotten-recording markers |
 | `security.sqlite3` | Security events |
 | `models/`, `voices/` | Downloaded Whisper and Piper files |
@@ -37,7 +39,9 @@ Go to **franki configuration → Storage and retention**. Set how long to keep a
 
 - **0 days** keeps a category indefinitely. This is the default.
 - **1–3650 days** permanently removes expired data, including existing files. Cleanup runs at startup and hourly when idle. File age follows modification time. A content-free status can remain beside a WAV to prevent automatic reprocessing.
-- **Recording storage limit** defaults to 2048 MiB across recordings and speech. It accepts 64–65536 MiB. franki reserves room for pending work and checks for at least 128 MiB of additional free space. It can reject a message, recording or retry near the limit. Lowering the limit does not immediately free space.
+- **Recording and image storage limit** defaults to 2048 MiB across recordings, speech, images and thumbnails. It accepts 64–65536 MiB. franki reserves room for pending work and checks for at least 128 MiB of additional free space. It can reject a message, recording or retry near the limit. Lowering the limit does not immediately free space.
+
+Images survive recording cleanup and forgotten exchanges. Confirm **Delete permanently** in **Images** to remove a picture, its thumbnail and all its links. Conversation text, downloaded copies and backups remain.
 
 These settings leave [long-term memory](memory.md), backups and model caches alone. Stored replies can contain provider output and private tool results. Saving retention settings interrupts the active request and clears any pending confirmation.
 

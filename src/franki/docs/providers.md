@@ -33,6 +33,38 @@ Set context length in Ollama. franki reads the [loaded model’s allocation](htt
 
 For local inference use a locally installed model on the host. A remote server or [cloud model](https://docs.ollama.com/quickstart) can send data off this computer. Use a trusted HTTPS endpoint for a remote service. Enter the final base URL without credentials, query parameters or `/api/chat`. franki does not follow redirects.
 
+## Images
+
+### Ask about images
+
+Choose a reply model with vision support and enable file sharing under **Provider privacy**. In Chat, choose **+**, paste an image or drop files into the thread. Attach up to four still PNG, JPEG or WebP files, each at most 12 MiB, 16 megapixels and 8,192 pixels per side. Type a question and send it. For example, try “How do the two layouts differ?” and then “Which has more windows?”
+
+Uploads enter **Images** immediately. Removing a draft attachment leaves that copy in the gallery. The reply provider receives resized copies with the message. With memory sharing enabled, a request can include up to four images across the current request and recent eligible exchanges, newest exchanges first. This includes generated pictures. Changing the reply provider can therefore share recent images with another service. Turn off memory sharing to omit earlier images or file sharing to stop image input. The gallery keeps originals, which can include embedded metadata. Text replies and descriptions follow the usual memory rules.
+
+### Generate locally
+
+Generation starts disabled. Choose **franki configuration → Image generation** and leave the engine on **stable-diffusion.cpp**. Select **Z-Image-Turbo** or **FLUX.2 Klein 4B**, open **Manage models**, review sizes, licenses and free space, then choose **Install and verify**. The managed Linux x86-64 CUDA build needs a compatible NVIDIA driver and `/usr/bin/unzip`. The initial Z-Image installation needs about 9.5 GB including the cached archive. For command-line installation, preview first and then run the second command to download.
+
+```sh
+uv run --no-sync python -m franki.image_assets
+uv run --no-sync python -m franki.image_assets --install
+```
+
+Add `--model "FLUX.2 Klein 4B"` for the other profile or `--data-dir PATH` for a custom data directory. The installer verifies pinned SHA-256 digests including cached downloads. Alternatively, expand **Existing installation** and enter trusted absolute paths for sd-cli and matching weights. Blank fields use managed files. See the upstream [Z-Image](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/models/z_image.md) and [FLUX.2](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/models/flux2.md) component guides.
+
+Enable generation, save and choose **Test engine**. **Generate test image** saves a real picture. Balanced uses eight Euler steps for Z-Image-Turbo or four for Klein, with guidance 1.0 and a default size of 1024 × 1024. Leave the seed blank for a random value. Automatic selects the NVIDIA GPU with the most free memory. For allocation errors, enable CPU offloading, choose another GPU or reduce the resolution. CPU-only inference can exceed the five-minute limit. Each job runs in its own process, one at a time. Local generation uses installed files offline and never switches to a cloud engine. For fully local requests also choose a local reply model and keep remote integrations disabled.
+
+Try “Draw a watercolor of a mountain village” in **Chat**, **Talk** or on the Echo. The reply model writes the prompt. The host selects the engine and model. To keep talking during generation, select **Run in background** or say “Run a background task to draw a mountain village.” Check **Tasks** and **Images**. **Stop** interrupts a foreground chat. Cancelling a remote request may still incur charges.
+
+### Use another generator
+
+Changing the image engine leaves the reply model unchanged. A remote generator receives the generated prompt, which can include details from the conversation. Enable file sharing for remote generation from the agent.
+
+- For an **OpenAI-compatible server**, enter the API base URL including any version prefix, model name and optional bearer token. Remote bearer tokens require HTTPS. The server must list the model through `GET /models` and return one `b64_json` image from `POST /images/generations`. Changing the server clears its saved credential unless you supply a new one.
+- **OpenAI Images** uses the OpenAI key saved under **Model & character**. Enter the GPT Image model, select quality and acknowledge prompt sharing and API costs. See the [OpenAI image guide](https://developers.openai.com/api/docs/guides/image-generation).
+
+**Test engine** checks availability without ordering an image. **Generate test image** uses the saved engine and can incur charges. Use **Images** to filter uploads and results, inspect prompts and dimensions, open linked conversations, download originals, reattach images or confirm permanent deletion.
+
 ## Web search and privacy
 
 An external search service can receive queries and full URLs even when your reply model runs locally. Review [what leaves the host](web-search.md) before enabling search.

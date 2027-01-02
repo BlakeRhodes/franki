@@ -65,7 +65,7 @@ function browserSpeaker(context, send, changed) {
   return {receive, play, stop};
 }
 
-function setupTalk(field, policyRequest) {
+function setupTalk(field, policyRequest, images) {
   const button = field('talk-button');
   const cancel = field('talk-cancel');
   const status = field('talk-status');
@@ -175,6 +175,11 @@ function setupTalk(field, policyRequest) {
     if (event.type === 'transcript') {
       message = event.text ? 'Thinking…' : 'No speech detected. Try again.';
     } else {
+      if (images) {
+        const strip = field('talk-images');
+        strip.replaceChildren();
+        images.inline(strip, event.images);
+      }
       const states = {
         completed:'Preparing audio…',
         no_speech:'No speech detected. Try again.',

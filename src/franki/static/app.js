@@ -365,6 +365,7 @@ function selectTab(selected) {
     tab.tabIndex = active ? 0 : -1;
     field(tab.getAttribute('aria-controls')).hidden = !active;
   });
+  if (selected.id === 'tab-images') images.refresh();
   if (selected.id === 'tab-tasks') tasks.refresh();
   if (selected.id === 'tab-skills') skills.refresh();
 }
@@ -1310,9 +1311,10 @@ field('memory-search').onsubmit = event => {
 field('memory-kind').onchange = () => loadMemory();
 
 setupConfigNavigation();
-const talk = setupTalk(field, policyRequest);
-const chat = setupChat(field, policyRequest);
-const tasks = setupTasks(field, policyRequest);
+const images = setupImages(field, api, policyRequest);
+const talk = setupTalk(field, policyRequest, images);
+const chat = setupChat(field, policyRequest, images);
+const tasks = setupTasks(field, policyRequest, images);
 const skills = setupSkills(field, policyRequest);
 
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -1416,6 +1418,7 @@ async function signIn(body, failure) {
   }
   poll();
   loadResponseSettings();
+  images.configure();
   loadSounds();
   loadMemorySettings();
   loadRecordingSettings();

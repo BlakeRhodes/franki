@@ -31,6 +31,7 @@
       </div>
     </div>
   </header>
+  <div id="talk-images" class="image-strip"></div>
   <form id="login" class="log-entry" method="post">
     <h3>Sign in to manage franki</h3>
     <div id="key-login" hidden>
@@ -45,6 +46,7 @@
   <div id="console" hidden>
   <nav class="tabs" role="tablist" aria-label="franki sections">
     <button id="tab-chat" type="button" role="tab" aria-controls="panel-chat" aria-selected="true">Chat</button>
+    <button id="tab-images" type="button" role="tab" aria-controls="panel-images" aria-selected="false" tabindex="-1">Images</button>
     <button id="tab-tasks" type="button" role="tab" aria-controls="panel-tasks" aria-selected="false" tabindex="-1" aria-describedby="task-summary">Tasks<span id="task-count" aria-hidden="true"></span></button>
     <button id="tab-skills" type="button" role="tab" aria-controls="panel-skills" aria-selected="false" tabindex="-1">Skills</button>
     <button id="tab-debug" type="button" role="tab" aria-controls="panel-debug" aria-selected="false" tabindex="-1">Debug log</button>
@@ -97,7 +99,10 @@
         <span id="chat-countdown"></span>
       </div>
       <div id="chat-status" role="status"></div>
+      <div class="image-strip" id="chat-images"></div>
       <form id="chat-form">
+        <input id="image-files" type="file" multiple accept="image/png,image/jpeg,image/webp" hidden>
+        <button type="button" id="image-attach" aria-label="Attach images" title="Attach, paste or drop up to four images">+</button>
         <textarea id="chat-input" rows="1" maxlength="8192" autocomplete="off" aria-label="Message franki" aria-describedby="chat-hint" placeholder="Message franki…" required></textarea>
         <button type="submit" id="chat-send" disabled>Send
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
@@ -110,6 +115,28 @@
       </div>
     </div>
   </section>
+  <section id="panel-images" class="tab-panel" role="tabpanel" aria-labelledby="tab-images" hidden>
+    <div class="image-bar"><h2>Images</h2>
+      <select id="image-filter" aria-label="Filter images"><option value="">All images</option><option value="uploads">Uploaded</option><option value="generated">Generated</option></select>
+      <button id="image-refresh" type="button">Refresh</button>
+    </div>
+    <p class="hint">Uploads and generated images stay here until you delete them.</p>
+    <div id="image-gallery"></div>
+    <p id="image-status" role="status"></p>
+    <button id="image-more" type="button" hidden>Show more</button>
+  </section>
+  <dialog id="image-preview" aria-label="Image preview">
+    <div class="image-bar"><strong id="image-caption"></strong><button id="image-close" type="button">Close</button></div>
+    <img id="image-full" alt="Full-size preview">
+    <p id="image-description"></p>
+    <div id="image-links"></div>
+    <div class="image-bar">
+      <a id="image-download" download>Download full size</a>
+      <button type="button" id="image-reuse">Attach to Chat</button>
+      <button type="button" id="image-delete">Delete permanently</button>
+    </div>
+    <p id="image-error" role="status"></p>
+  </dialog>
   <section id="panel-skills" class="tab-panel" role="tabpanel" aria-labelledby="tab-skills" hidden>
     <div class="skill-line">
       <h2>Skills</h2>
@@ -273,6 +300,7 @@
       <nav class="config-nav" aria-label="Configuration sections">
         <div class="config-links">
           <button type="button" aria-controls="config-model" aria-current="true">Model &amp; character</button>
+          <button type="button" aria-controls="config-images">Image generation</button>
           <button type="button" aria-controls="config-conversation">Conversation &amp; memory</button>
           <button type="button" aria-controls="config-semantic">Semantic search</button>
           <button type="button" aria-controls="config-privacy">Provider privacy</button>
@@ -334,6 +362,50 @@
             <p class="hint">Saves model, character and privacy together. Interrupts the current request and clears pending approvals.</p>
           </div>
           <p id="response-settings-status" role="status"></p>
+        </form>
+        <form id="config-images" hidden>
+          <h3>Image generation</h3>
+          <label><input type="checkbox" name="enabled"> Enable image generation in Chat, Talk and Echo</label>
+          <label>Engine<select name="engine"><option>stable-diffusion.cpp</option><option value="compatible">OpenAI-compatible server</option><option value="openai">OpenAI Images</option></select></label>
+          <fieldset id="image-local">
+            <legend>Local installation</legend>
+            <label>Model profile<select name="profile"></select></label>
+            <button id="image-manage" type="button">Manage models</button>
+            <div id="image-assets" hidden><pre id="image-manifest"></pre><button id="image-install" type="button">Install and verify</button></div>
+            <p class="hint">One local generation at a time. Automatic selects the GPU with the most free memory.</p>
+            <label>Device<select name="device"></select></label>
+            <label><input name="offload" type="checkbox"> Enable CPU offloading</label>
+            <label>Seed<input type="number" name="seed" min="0" max="2147483647" placeholder="Random"></label>
+            <details><summary>Existing installation</summary>
+              <p class="hint">Leave paths blank to use managed files. Only choose a trusted executable.</p>
+              <label>Executable<input name="executable" placeholder="/absolute/path/to/sd-cli"></label>
+              <label>Diffusion weights<input name="diffusion"></label>
+              <label>Text encoder<input name="encoder"></label>
+              <label>VAE<input name="vae"></label>
+            </details>
+          </fieldset>
+          <fieldset id="image-compatible" hidden>
+            <legend>Compatible server</legend>
+            <p class="hint">Generation prompts go to this server. It must return base64 image data and may charge for requests.</p>
+            <label>API base URL<input name="server" placeholder="http://127.0.0.1:8080/v1"></label>
+            <label>Model name<input name="server_model"></label>
+            <label>Optional bearer token<input name="token" type="password" autocomplete="new-password"></label>
+            <label><input name="clear_token" type="checkbox"> Remove saved token</label>
+          </fieldset>
+          <fieldset id="image-openai" hidden>
+            <legend>OpenAI Images</legend>
+            <label>GPT Image model<input name="openai_model"></label>
+            <p class="hint">Uses the saved OpenAI API key. Draft, Balanced and High use low, medium and high quality.</p>
+            <label><input name="acknowledge" type="checkbox"> I understand that prompts go to OpenAI and generation incurs API charges.</label>
+          </fieldset>
+          <label>Resolution<select name="size"><option>1024x1024</option><option>1536x1024</option><option>1024x1536</option><option>512x512</option></select></label>
+          <label id="image-quality">Quality<select name="quality"><option>Draft</option><option>Balanced</option><option>High</option></select></label>
+          <div class="config-save"><button type="submit">Save image settings</button></div>
+          <p class="hint">Tests use saved settings. Test engine checks availability without generating an image.</p>
+          <button id="image-check" type="button">Test engine</button>
+          <button id="image-test" type="button">Generate test image</button>
+          <p id="image-settings-status" role="status"></p>
+          <div id="image-test-result"></div>
         </form>
         <form id="config-conversation" hidden>
           <h3>Conversation &amp; memory</h3>
@@ -433,8 +505,8 @@
             <label>Replies and timings<input id="keep-responses" type="number" min="0" max="3650" required></label>
             <label>Security events<input id="keep-audit" type="number" min="0" max="3650" required></label>
           </div>
-          <label>Recording storage limit in MiB<input id="keep-storage_mib" type="number" min="64" max="65536" required></label>
-          <p class="hint">franki reserves space for work in progress and stops accepting recordings near the limit. Lowering the limit alone never removes a recording.</p>
+          <label>Recording and image storage limit in MiB<input id="keep-storage_mib" type="number" min="64" max="65536" required></label>
+          <p class="hint">franki reserves space for work in progress and stops accepting recordings near the limit. Images count toward this limit and stay in the gallery until you delete them.</p>
           <button id="save-retention" type="submit" disabled>Save retention settings</button>
           <p role="status" id="retention-status"></p>
         </form>
@@ -508,6 +580,7 @@
   </section>
   </div>
 </main>
+<script src="/static/images.js?v=1"></script>
 <script src="/static/talk.js?v=recording1"></script>
 <script src="/static/chat.js?v=tasks2"></script>
 <script src="/static/skills.js?v=2"></script>

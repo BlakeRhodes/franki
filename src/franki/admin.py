@@ -26,6 +26,7 @@ PUBLIC = (
             "/static/style.css",
             "/static/app.js",
             "/static/chat.js",
+            "/static/images.js",
             "/static/skills.js",
             "/static/talk.js",
             "/static/microphone.js",

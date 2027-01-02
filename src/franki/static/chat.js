@@ -1,5 +1,5 @@
 // Only this signed-in tab holds the visible transcript and pending action.
-function setupChat(field, policyRequest) {
+function setupChat(field, policyRequest, images) {
   const form = field('chat-form');
   const input = field('chat-input');
   const status = field('chat-status');
@@ -95,18 +95,24 @@ function setupChat(field, policyRequest) {
 
   function finish(reply) {
     if (!pending) return;
-    const {row, text} = pending;
+    const {row, text, attachments} = pending;
     pending = null;
     status.textContent = '';
     if (!reply.status && reply.error) {
       // Rejected before processing. Leave the draft available for editing.
       row.remove();
+      for (const id of attachments || []) {
+        if (images.ids.length < 4 && !field('image-attach').disabled) images.attach(id);
+      }
       if (text && !input.value) input.value = text;
       if (!text) close(); // Release a proposal if the host rejected our decision.
     } else {
       newChat = false;
       if (reply.conversation_id) conversationId = reply.conversation_id;
-      if (reply.text) append('franki', reply.text);
+      if (reply.text || reply.images) {
+        const answer = append('franki', reply.text || '');
+        images?.inline(answer, reply.images);
+      }
     }
     if (reply.confirmation) present(reply.confirmation);
     else if (reply.conversation_id) refresh();
@@ -131,6 +137,11 @@ function setupChat(field, policyRequest) {
     const text = event.text;
     if (text) input.value = '';
     const turn = pending = {text, row:append('You', text || (event.approve ? 'Approve' : 'Cancel'))};
+    if (event.images) {
+      turn.attachments = event.images;
+      images.inline(turn.row,event.images);
+      images.clear();
+    }
     dismiss();
     status.textContent = 'franki is thinking…';
     input.focus();
@@ -177,6 +188,7 @@ function setupChat(field, policyRequest) {
   fresh.onclick = () => {
     cancelOpen();
     field('chat-background').checked = false;
+    images?.clear();
     messages.replaceChildren();
     conversationId = null;
     title.textContent = '';
@@ -236,12 +248,19 @@ function setupChat(field, policyRequest) {
       if (version !== openVersion) return;
       const transcript = document.createDocumentFragment();
       for (const turn of turns) {
-        if (turn.user_text) append('You', turn.user_text, transcript);
-        if (turn.assistant_text) append('franki', turn.assistant_text, transcript);
+        if (turn.user_text) {
+          const row = append('You', turn.user_text, transcript);
+          images?.inline(row,turn.user_images);
+        }
+        if (turn.assistant_text || turn.assistant_images) {
+          const row = append('franki', turn.assistant_text || '', transcript);
+          images?.inline(row,turn.assistant_images);
+        }
       }
       field('chat-background').checked = false;
       conversationId = topic.id;
       title.textContent = topic.title;
+      images?.clear();
       messages.replaceChildren(transcript);
       newChat = false;
       status.textContent = listStatus.textContent = '';
@@ -304,6 +323,8 @@ function setupChat(field, policyRequest) {
         status.textContent = 'Shorten the task to 8,180 characters.';
         return;
       }
+      if (images?.busy) { status.textContent = 'Wait for the uploads to finish.'; return; }
+      if (images?.ids.length) event.images = images.ids;
       background.checked = false;
       if (newChat) event.new_chat = true;
       else if (conversationId) event.conversation_id = conversationId;
@@ -312,6 +333,7 @@ function setupChat(field, policyRequest) {
   };
   window.addEventListener('pagehide', close);
   function configure(settings) {
+    images?.share(settings.share_files);
     const changed = sharing !== settings.share_memory;
     sharing = settings.share_memory;
     if (changed) showSidebar(!narrow.matches && expanded);
@@ -324,7 +346,7 @@ function setupChat(field, policyRequest) {
 }
 
 // A task belongs to the signed-in host. Its approval never uses the live chat socket.
-function setupTasks(field, request) {
+function setupTasks(field, request, images) {
   const panel = field('panel-tasks');
   const summary = field('task-summary');
   const list = field('task-list');
@@ -419,6 +441,7 @@ function setupTasks(field, request) {
       field('task-request').textContent = data.request.replace(/^\/background\s+/i, '');
       running = data.status === 'running' || data.status === 'queued';
       field('task-result').textContent = data.answer.replace(/^Task [0-9]+ · [^\n]+\n/, '') || data.progress;
+      images?.inline(field('task-result'),data.images);
       field('task-review').hidden = data.status !== 'awaiting approval';
       field('task-cancel').hidden = !['queued', 'running', 'awaiting approval'].includes(data.status);
     } catch (error) {

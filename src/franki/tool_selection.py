@@ -22,6 +22,7 @@ SEARCH = {
     },
 }
 CORE = {
+    "image_generate",
     *("utilities__" + name for name in UTILITY_TOOLS),
     "docs__lookup",
     "settings__get",

@@ -67,7 +67,11 @@ def remove_sources(directory, recording, expected):
 
 def usage(directory):
     total = 0
-    for folder in (directory / "recordings", directory / "speech"):
+    for folder in (
+        directory / "recordings",
+        directory / "speech",
+        *(directory / "images" / part for part in ("uploads", "generated", "thumbnails")),
+    ):
         if folder.is_symlink():
             raise ValueError("Unsafe recording folder.")
         if folder.is_dir():

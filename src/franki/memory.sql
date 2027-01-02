@@ -23,6 +23,18 @@ CREATE TABLE IF NOT EXISTS exchanges (
     origin REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ordered ON exchanges(conversation_id,seq);
+CREATE TABLE IF NOT EXISTS images (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('uploads','generated')),
+    format TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+    created_at REAL NOT NULL, engine TEXT, model TEXT, prompt TEXT, seed INTEGER
+);
+CREATE TABLE IF NOT EXISTS exchange_images (
+    recording TEXT NOT NULL REFERENCES exchanges(recording) ON DELETE CASCADE,
+    image_id TEXT NOT NULL REFERENCES images(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+    PRIMARY KEY(recording, image_id, role)
+);
+CREATE INDEX IF NOT EXISTS image_links ON exchange_images(image_id);
 -- The request and result live in the original, forgettable exchange.
 CREATE TABLE IF NOT EXISTS background_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
