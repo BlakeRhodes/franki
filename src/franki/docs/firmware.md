@@ -87,7 +87,7 @@ Keep a trusted existing key unless it was exposed. Replace any key previously se
 
 **Tap to talk.** When the Echo is green, press and release the front button in less than 0.8 seconds. You can let go while the light is still blue. Wait for red, then speak. The microphone stays on while the light is red.
 
-If you pause while talking, franki stops listening after about 2½ seconds of quiet. To stop recording and send early, tap again while the light is red. If franki detects no speech in the first six seconds, she ends the recording. Background voices can delay automatic stopping.
+If you pause while talking, franki stops listening after about 2½ seconds of quiet. To stop recording and send early, tap again while the light is red. franki ends the recording if no speech is detected in the first six seconds. Background voices can delay automatic stopping.
 
 **Hold to talk.** For longer pauses, keep the button down while you speak. Hold for at least 0.8 seconds and release to send. Both modes send automatically at the limit under **franki configuration → Voice recording** (three minutes by default). If your Echo still stops at 29 seconds, build and upload the current firmware once. Later adjustments apply at the start of the next recording. Both modes work for [spoken confirmations](security.md). Only the words you say can approve an action.
 

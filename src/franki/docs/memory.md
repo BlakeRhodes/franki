@@ -4,9 +4,9 @@ Chat, browser voice and the Echo share one local archive. With [memory sharing](
 
 ## Reuse earlier work
 
-With computer access and memory, file and command sharing enabled, franki can recall verified work from other conversations. A record of a past operation helps her find relevant files and tools. It doesn't grant approval to repeat the operation.
+With computer access and memory, file and command sharing enabled, franki can recall verified work from other conversations. A record of a past operation helps franki find relevant files and tools. It doesn't grant approval to repeat the operation.
 
-Try “Set up a Kotlin development environment.” If franki finds one, she lists the tools and asks whether to reuse it. Say “Yes” to select it in this conversation, or name the change you want. “Use JDK 21 instead” selects a matching installed JDK while keeping the Kotlin compiler and Gradle. If a version is missing or ambiguous, franki asks which one to use. “Check my Kotlin environment” checks the installed executables without installing anything.
+Try “Set up a Kotlin development environment.” When franki finds an existing environment, the reply lists its tools and asks whether to reuse it. Say “Yes” to select it in this conversation, or name the change you want. “Use JDK 21 instead” selects a matching installed JDK while keeping the Kotlin compiler and Gradle. If a version is missing or ambiguous, franki asks which one to use. “Check my Kotlin environment” checks the installed executables without installing anything.
 
 The check looks at executable locations, SDKMAN candidates and local JDK directories. Version labels come from local installation names. To check that a compiler works, ask franki to compile and run a small example. A recorded selection is checked again before use. If an installation changes, ask franki to check the environment and select it again.
 
@@ -70,7 +70,7 @@ After restart, queued work and eligible interrupted requests start again from th
 
 With memory and file sharing enabled, unfinished edits stay with their original conversation. Use “check again” in that conversation or open it in **Saved chats** and type a follow-up. A new conversation starts without the previous task. Approve actions on the original connection within 60 seconds.
 
-If franki needs more information before changing something, answer her question in the same conversation. For example, if she asks where a new field belongs, you can say “A column in the Devices table. Leave the cells blank.” A simple “try again” repeats an outstanding question. For other blocked tasks you can say “Okay, try again.” External services may require additional approval after franki checks your [tool permissions](tools.md). If a change may have already run, use “check again” to verify it first.
+If franki asks for more information before making a change, reply in the same conversation. For example, to specify where a new field belongs, you can say “A column in the Devices table. Leave the cells blank.” A simple “try again” repeats an outstanding question. For other blocked tasks you can say “Okay, try again.” External services may require additional approval after franki checks your [tool permissions](tools.md). If a change may have already run, use “check again” to verify it first.
 
 franki keeps task progress in memory. Expiration, forgetting a supporting exchange, changes to sharing or connection settings, and restarting the host can discard it. After a restart, continue an eligible voice thread or select the conversation in **Saved chats**. franki can use a recent request in the selected conversation to identify the integration and inspect the current resource. Give the exact name or ID again if needed. Previous replies cannot establish whether a change succeeded.
 

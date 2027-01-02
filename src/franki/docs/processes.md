@@ -24,7 +24,7 @@ The security log records `startup_snapshot`. Look in **Debug log → Latest requ
 
 Try “Open it” after creating a document, or give an absolute file path, directory or HTTP or HTTPS URL. The window opens **on the Linux host**, even if you asked from a phone or Echo. A successful desktop handoff means that `xdg-open` accepted the request. The application may still fail to display the resource. Executable files and desktop launchers are excluded.
 
-With sharing enabled, franki tracks up to 16 recent local files and directories per conversation in memory. She checks their identity before reuse. Finding a file and verifying its contents are separate checks. Choose between ambiguous files by name or number. If a file has disappeared or changed, give its current path. A launch request does not authorize rebuilding the file.
+With sharing enabled, franki tracks up to 16 recent local files and directories per conversation in memory and checks their identity before reuse. Finding a file and verifying its contents are separate checks. Choose between ambiguous files by name or number. If a file has disappeared or changed, give its current path. A launch request does not authorize rebuilding the file.
 
 ## Inspect or stop a process
 
@@ -36,7 +36,7 @@ franki manages up to eight processes. Each runs with your Linux account’s acce
 
 Look in **Debug log → Latest request**. A typical launch shows `computer.start_process`, HTTP readiness and `computer.open_resource`. A port check uses the process group’s actual listening sockets. HTTP readiness also requires a successful response or redirect from the local endpoint. The host does these checks internally.
 
-If opening failed, restore the graphical session and say “Try again.” franki can reuse the running process. If startup failed, she can use the same file again. Retry rechecks current permissions. [Security and approvals](security.md) and [provider privacy](providers.md) also apply to these operations.
+If opening failed, restore the graphical session and say “Try again.” franki can reuse the running process. If startup failed, franki can use the same file again. Retry rechecks current permissions. [Security and approvals](security.md) and [provider privacy](providers.md) also apply to these operations.
 
 ## Understand a failed command
 

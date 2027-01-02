@@ -6,7 +6,7 @@ Ask in **Chat**, **Talk** or on the paired Echo. Changes apply to everyone using
 
 To check a saved value, ask “What’s my recording limit?” or “Which tools are allowed on my Obsidian server?” Use the integration name you saved. To compare choices, ask “Which reply models are available for OpenAI?” franki lists the built-in choices. Account access can vary.
 
-franki can save these three preferences immediately when she recognizes a direct request. If the wording is unclear, she may ask for confirmation.
+If you ask directly, franki can save these three preferences immediately. If the wording is unclear, franki may ask for confirmation.
 
 | Try asking | What changes |
 | --- | --- |
